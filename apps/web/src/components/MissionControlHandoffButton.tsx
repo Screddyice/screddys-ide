@@ -172,7 +172,8 @@ function taskBrief(item: MissionControlItem) {
 const grokSendNotes: Record<NonNullable<GrokBotPromptResult["reason"]>, string> = {
   "not-shown": "The task did not appear in Grok Bot's message box within a minute.",
   "not-confirmed": "Screddy pressed Send, but the task is still in the box.",
-  "helper-busy": "Grok Bot is using the computer, so Screddy left Send to you.",
+  "helper-busy":
+    "Grok Bot refused a background press while its computer-use helper was running, so Screddy left Send to you.",
   "driver-unavailable": "Sending for you needs Cua Driver running on this Mac.",
   unsupported: "Sending for you works on macOS only.",
   "open-failed": "Grok Bot could not be opened.",

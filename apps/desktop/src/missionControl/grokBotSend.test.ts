@@ -25,7 +25,10 @@ const box = (value: string): Element => ({
 /** Runs the real script against a stand-in for Cua Driver and Grok Bot's window. */
 async function runAgainst(
   screens: readonly (readonly Element[])[],
-  { refuseBackground = false } = {},
+  {
+    refuseBackground = false,
+    mode = "background",
+  }: { refuseBackground?: boolean; mode?: "background" | "foreground" } = {},
 ) {
   let clock = 0;
   let screen = 0;
@@ -50,7 +53,7 @@ async function runAgainst(
     },
   };
   const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
-  const run = new AsyncFunction("cua", "Date", grokBotSendScript(task));
+  const run = new AsyncFunction("cua", "Date", grokBotSendScript(task, mode));
   const value = await run(cua, { now: () => clock });
   return { value, clicks };
 }
@@ -65,15 +68,18 @@ describe("grokBotSendScript", () => {
     expect(result).toEqual({ value: "sent", clicks: ["s1:9"] });
   });
 
-  it("presses Send in the front window when Grok Bot refuses a background press", async () => {
+  it("reports a refused background press without touching the front window", async () => {
+    const result = await runAgainst([[sendButton, box(task)]], { refuseBackground: true });
+    expect(result).toEqual({ value: "refused", clicks: [] });
+  });
+
+  it("presses Send in the front window in foreground mode", async () => {
     const result = await runAgainst(
       [
         [sendButton, box(task)],
         [sendButton, box("")],
       ],
-      {
-        refuseBackground: true,
-      },
+      { mode: "foreground" },
     );
     expect(result).toEqual({ value: "sent", clicks: ["click:foreground:s1:9"] });
   });
@@ -117,13 +123,37 @@ describe("sendGrokBotPrompt", () => {
     expect(d.open).not.toHaveBeenCalled();
   });
 
-  it("stays out while Grok Bot's computer-use helper is running", async () => {
+  // Grok Bot starts its computer-use helper whenever it opens and leaves it idle for minutes,
+  // so a running helper alone must not stop the send.
+  it("presses Send in the background while Grok Bot's computer-use helper is running", async () => {
     const d = deps({ helperBusy: vi.fn(async () => true) });
+    await expect(sendGrokBotPrompt(link, d)).resolves.toEqual({ outcome: "sent" });
+    expect(d.runScript).toHaveBeenCalledOnce();
+    expect(vi.mocked(d.runScript!).mock.calls[0]![0]).not.toContain('"foreground"');
+  });
+
+  it("leaves Send to you when the helper is running and Grok Bot refuses a background press", async () => {
+    const d = deps({
+      helperBusy: vi.fn(async () => true),
+      runScript: vi.fn(async () => ({ ok: true, value: "refused" })),
+    });
     await expect(sendGrokBotPrompt(link, d)).resolves.toEqual({
       outcome: "typed",
       reason: "helper-busy",
     });
-    expect(d.runScript).not.toHaveBeenCalled();
+    expect(d.runScript).toHaveBeenCalledOnce();
+  });
+
+  it("presses Send in the front window when a background press is refused and the helper is idle", async () => {
+    const runScript = vi
+      .fn<NonNullable<GrokBotSendDeps["runScript"]>>()
+      .mockResolvedValueOnce({ ok: true, value: "refused" })
+      .mockResolvedValueOnce({ ok: true, value: "sent" });
+    const d = deps({ runScript });
+    await expect(sendGrokBotPrompt(link, d)).resolves.toEqual({ outcome: "sent" });
+    expect(runScript).toHaveBeenCalledTimes(2);
+    expect(runScript.mock.calls[0]![0]).not.toContain('"foreground"');
+    expect(runScript.mock.calls[1]![0]).toContain('"foreground"');
   });
 
   it.each([
