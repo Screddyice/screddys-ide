@@ -1,0 +1,177 @@
+// Pure logic for the iMessage bridge: config, BlueBubbles payloads, commands, and replies.
+// bridge.mjs does the I/O.
+import * as NodePath from "node:path";
+
+const MAX_REPLY_CHARS = 4000;
+const MORE = "\n\n… Open Screddy for the rest.";
+
+export const HELP_TEXT = [
+  "Text me to drive Screddy:",
+  "new: <task> — start a thread in your default project",
+  "new <project>: <task> — start one in a named project",
+  "status — the current thread's state",
+  "forget — stop sending texts to the current thread",
+  "Anything else goes to the current thread.",
+].join("\n");
+
+const fail = (field, why) => {
+  throw new Error(`imessage-bridge config: ${field} ${why}`);
+};
+
+const absolute = (value, field) => {
+  if (typeof value !== "string" || !NodePath.isAbsolute(value))
+    fail(field, "must be an absolute path");
+  return value;
+};
+
+/** Validates the config file. Every setting that decides who gets in or what runs is required. */
+export function loadConfig(raw, home) {
+  if (raw === null || typeof raw !== "object") fail("file", "must hold a JSON object");
+  if (typeof raw.blueBubblesUrl !== "string" || !/^https?:\/\//.test(raw.blueBubblesUrl)) {
+    fail("blueBubblesUrl", "must be the BlueBubbles server's http(s) URL");
+  }
+  if (typeof raw.webhookToken !== "string" || raw.webhookToken.length < 32) {
+    fail("webhookToken", "must be a random string of at least 32 characters");
+  }
+  if (
+    !Array.isArray(raw.allowedSenders) ||
+    raw.allowedSenders.length === 0 ||
+    !raw.allowedSenders.every((sender) => typeof sender === "string" && normalizeHandle(sender))
+  ) {
+    fail("allowedSenders", "must list the phone numbers or emails allowed to text Screddy");
+  }
+  const baseDir = absolute(raw.baseDir ?? NodePath.join(home, ".screddys-ide"), "baseDir");
+  // The desktop app writes this launcher for its bundled CLI.
+  const rawCommand = raw.t3Command ?? NodePath.join(baseDir, "bin", "t3");
+  const t3Command = Array.isArray(rawCommand) ? rawCommand : [rawCommand];
+  absolute(t3Command[0], "t3Command");
+  if (!t3Command.every((part) => typeof part === "string")) fail("t3Command", "must be strings");
+  const listenHost = raw.listenHost ?? "127.0.0.1";
+  if (listenHost !== "127.0.0.1" && listenHost !== "::1") {
+    fail("listenHost", "must be 127.0.0.1 or ::1, because webhooks carry no signature");
+  }
+  const projects = {};
+  for (const [name, dir] of Object.entries(raw.projects ?? {})) {
+    projects[name.toLowerCase()] = absolute(dir, `projects.${name}`);
+  }
+  const listenPort = raw.listenPort ?? 4319;
+  if (!Number.isInteger(listenPort) || listenPort < 1 || listenPort > 65535) {
+    fail("listenPort", "must be a port number");
+  }
+  return {
+    blueBubblesUrl: raw.blueBubblesUrl.replace(/\/+$/, ""),
+    blueBubblesPasswordFile: absolute(raw.blueBubblesPasswordFile, "blueBubblesPasswordFile"),
+    webhookToken: raw.webhookToken,
+    allowedSenders: raw.allowedSenders.map(normalizeHandle),
+    t3Command,
+    baseDir,
+    defaultProject: absolute(raw.defaultProject, "defaultProject"),
+    projects,
+    listenHost,
+    listenPort,
+  };
+}
+
+/** Phone numbers compare by digits, so "+1 (555) 555-0123" matches "+15555550123". Emails compare without case. */
+function normalizeHandle(handle) {
+  const value = handle.trim().toLowerCase();
+  if (value.includes("@")) return value;
+  const digits = value.replace(/[^\d]/g, "");
+  return digits.length >= 7 ? `+${digits}` : "";
+}
+
+export function isAllowedSender(sender, allowedSenders) {
+  if (typeof sender !== "string") return false;
+  const handle = normalizeHandle(sender);
+  return handle !== "" && allowedSenders.includes(handle);
+}
+
+/** Returns the incoming text from a BlueBubbles webhook, or undefined for anything to ignore. */
+export function incomingFromWebhook(body) {
+  if (body?.type !== "new-message") return undefined;
+  const data = body.data;
+  if (!data || data.isFromMe) return undefined;
+  const text = typeof data.text === "string" ? data.text.trim() : "";
+  const sender = data.handle?.address;
+  if (!text || typeof sender !== "string" || typeof data.guid !== "string") return undefined;
+  // BlueBubbles adds `chats` to most message events; a direct chat's guid is
+  // derived from the sender when it does not.
+  const chatGuid = data.chats?.[0]?.guid ?? `iMessage;-;${sender}`;
+  return { guid: data.guid, text, sender, chatGuid };
+}
+
+export function parseCommand(text) {
+  const lower = text.trim().toLowerCase();
+  if (lower === "help" || lower === "?") return { kind: "help" };
+  if (lower === "status") return { kind: "status" };
+  if (lower === "forget") return { kind: "forget" };
+  const start = /^new(?:\s+([\w.-]+))?\s*:\s*([\s\S]*)$/i.exec(text.trim());
+  if (start) {
+    const message = start[2].trim();
+    return message ? { kind: "new", project: start[1], message } : { kind: "help" };
+  }
+  return { kind: "send", message: text.trim() };
+}
+
+/** Arguments for `t3`. The message itself goes on stdin ("-"), never on the command line. */
+export function threadArgs(config, action) {
+  // Without --log-level the CLI can print migration logs to stdout ahead of its JSON.
+  const tail = ["-", "--wait", "--json", "--base-dir", config.baseDir, "--log-level", "error"];
+  if (action.kind === "send") return ["thread", "send", action.threadId, ...tail];
+  if (action.kind !== "new") throw new Error(`"${action.kind}" does not run a thread.`);
+  let project = config.defaultProject;
+  if (action.project !== undefined) {
+    project = config.projects[action.project.toLowerCase()];
+    if (project === undefined)
+      throw new Error(`No project named "${action.project}" in the bridge config.`);
+  }
+  return ["thread", "start", project, ...tail];
+}
+
+const shorten = (text) =>
+  text.length <= MAX_REPLY_CHARS ? text : text.slice(0, MAX_REPLY_CHARS - MORE.length) + MORE;
+
+/**
+ * Turns a finished `t3 thread … --wait --json` into the text to send back.
+ * Exit 2 means the agent is waiting for an answer; exit 1 with no JSON means the CLI itself failed.
+ */
+export function replyFromRun({ code, stdout, stderr }) {
+  // The result is the last line; anything a log printed before it is skipped.
+  const last = stdout.trim().split("\n").at(-1) ?? "";
+  let result;
+  try {
+    result = last.startsWith("{") ? JSON.parse(last) : undefined;
+  } catch {
+    result = undefined;
+  }
+  const threadId = typeof result?.threadId === "string" ? result.threadId : undefined;
+  if (result === undefined) {
+    const detail = stderr.trim().split("\n").at(-1) || `t3 exited with code ${code}`;
+    return { threadId, text: `Screddy couldn't run that: ${detail}` };
+  }
+  if (code === 2 || result.status === "waiting") {
+    return { threadId, text: "The agent is waiting for your answer. Open Screddy to respond." };
+  }
+  if (result.status === "completed") {
+    return { threadId, text: shorten(result.reply?.trim() || "Done, with no reply text.") };
+  }
+  const reason = result.error ? `: ${result.error}` : ".";
+  return { threadId, text: shorten(`The run stopped (${result.status})${reason}`) };
+}
+
+/** Runs jobs one at a time per key, so two texts in one chat never race. */
+export function keyedQueue() {
+  const tails = new Map();
+  return (key, job) => {
+    const run = (tails.get(key) ?? Promise.resolve()).then(job);
+    const tail = run.then(
+      () => {},
+      () => {},
+    );
+    tails.set(key, tail);
+    void tail.then(() => {
+      if (tails.get(key) === tail) tails.delete(key);
+    });
+    return run;
+  };
+}

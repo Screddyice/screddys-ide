@@ -1,0 +1,243 @@
+#!/usr/bin/env node
+// Lets you text Screddy over iMessage through a BlueBubbles server on the same Mac.
+//   node integrations/imessage-bridge/bridge.mjs            run the bridge
+//   node integrations/imessage-bridge/bridge.mjs webhook-url print the URL to add in BlueBubbles
+// Config: ~/.screddys-ide/imessage-bridge.json, or the path in SCREDDY_IMESSAGE_CONFIG.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeHttp from "node:http";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+
+import {
+  HELP_TEXT,
+  incomingFromWebhook,
+  isAllowedSender,
+  keyedQueue,
+  loadConfig,
+  parseCommand,
+  replyFromRun,
+  threadArgs,
+} from "./core.mjs";
+
+const MAX_BODY_BYTES = 1024 * 1024;
+const SEEN_LIMIT = 500;
+
+const log = (line) => console.log(`[imessage-bridge] ${line}`);
+
+function readConfig() {
+  const home = NodeOS.homedir();
+  const path =
+    process.env.SCREDDY_IMESSAGE_CONFIG?.trim() ||
+    NodePath.join(home, ".screddys-ide", "imessage-bridge.json");
+  const config = loadConfig(JSON.parse(NodeFS.readFileSync(path, "utf8")), home);
+  const password = NodeFS.readFileSync(config.blueBubblesPasswordFile, "utf8").trim();
+  if (!password) throw new Error(`imessage-bridge: ${config.blueBubblesPasswordFile} is empty`);
+  return {
+    config,
+    password,
+    statePath: NodePath.join(config.baseDir, "imessage-bridge-state.json"),
+  };
+}
+
+function webhookPath(config) {
+  return `/bluebubbles/${config.webhookToken}`;
+}
+
+/** Which thread each chat is talking to, kept across restarts. */
+function threadStore(path) {
+  let chats = {};
+  try {
+    chats = JSON.parse(NodeFS.readFileSync(path, "utf8")).chats ?? {};
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  const save = () => {
+    const temp = `${path}.${process.pid}.tmp`;
+    NodeFS.writeFileSync(temp, JSON.stringify({ chats }, null, 2), { mode: 0o600 });
+    NodeFS.renameSync(temp, path);
+  };
+  return {
+    get: (chatGuid) => chats[chatGuid],
+    set: (chatGuid, threadId) => {
+      chats[chatGuid] = threadId;
+      save();
+    },
+    clear: (chatGuid) => {
+      delete chats[chatGuid];
+      save();
+    },
+  };
+}
+
+function runT3(config, args, stdin) {
+  return new Promise((resolve) => {
+    const [command, ...prefix] = config.t3Command;
+    const child = NodeChildProcess.spawn(command, [...prefix, ...args], {
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk) => (stdout += chunk));
+    child.stderr.on("data", (chunk) => (stderr += chunk));
+    child.on("error", (error) => resolve({ code: 1, stdout: "", stderr: error.message }));
+    child.on("close", (code) => resolve({ code: code ?? 1, stdout, stderr }));
+    child.stdin.end(stdin ?? "");
+  });
+}
+
+async function sendText(config, password, chatGuid, message) {
+  const url = new URL("/api/v1/message/text", config.blueBubblesUrl);
+  url.searchParams.set("password", password);
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      chatGuid,
+      tempGuid: NodeCrypto.randomUUID(),
+      message,
+      method: "apple-script",
+    }),
+  });
+  if (!response.ok) {
+    // The URL holds the password, so only the status is logged.
+    log(`BlueBubbles refused a reply: HTTP ${response.status}`);
+  }
+}
+
+async function threadStatus(config, threadId) {
+  const run = await runT3(config, [
+    "thread",
+    "show",
+    threadId,
+    "--messages",
+    "1",
+    "--json",
+    "--base-dir",
+    config.baseDir,
+    "--log-level",
+    "error",
+  ]);
+  try {
+    const { thread } = JSON.parse(run.stdout.trim().split("\n").at(-1) ?? "");
+    const waiting =
+      thread.pendingRequestCount > 0 ? `, waiting for ${thread.pendingRequestCount} answer(s)` : "";
+    return `${thread.title}: ${thread.status}${waiting}.`;
+  } catch {
+    return `Screddy couldn't read the thread: ${run.stderr.trim() || `exit ${run.code}`}`;
+  }
+}
+
+async function handle(context, incoming) {
+  const { config, password, threads } = context;
+  const reply = (text) => sendText(config, password, incoming.chatGuid, text);
+  const command = parseCommand(incoming.text);
+  const current = threads.get(incoming.chatGuid);
+
+  if (command.kind === "help") return reply(HELP_TEXT);
+  if (command.kind === "forget") {
+    threads.clear(incoming.chatGuid);
+    return reply("OK. Start the next thread with new: <task>.");
+  }
+  if (command.kind === "status") {
+    return reply(
+      current
+        ? await threadStatus(config, current)
+        : "No current thread. Text new: <task> to start one.",
+    );
+  }
+  if (command.kind === "send" && !current) {
+    return reply("No current thread. Text new: <task> to start one, or help.");
+  }
+
+  let args;
+  try {
+    args = threadArgs(
+      config,
+      command.kind === "send" ? { ...command, threadId: current } : command,
+    );
+  } catch (error) {
+    return reply(error.message);
+  }
+  if (command.kind === "new") await reply("Started. I'll text you when the agent finishes.");
+  const result = replyFromRun(await runT3(config, args, command.message));
+  if (result.threadId) threads.set(incoming.chatGuid, result.threadId);
+  return reply(result.text);
+}
+
+function readBody(request) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    request.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        reject(new Error("body too large"));
+        request.destroy();
+      } else chunks.push(chunk);
+    });
+    request.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    request.on("error", reject);
+  });
+}
+
+const sameToken = (a, b) => {
+  const left = Buffer.from(a);
+  const right = Buffer.from(b);
+  return left.length === right.length && NodeCrypto.timingSafeEqual(left, right);
+};
+
+function serve() {
+  const { config, password, statePath } = readConfig();
+  const context = { config, password, threads: threadStore(statePath) };
+  const enqueue = keyedQueue();
+  const seen = new Set();
+  const expectedPath = webhookPath(config);
+
+  const server = NodeHttp.createServer(async (request, response) => {
+    const path = new URL(request.url ?? "/", "http://localhost").pathname;
+    if (request.method !== "POST" || !sameToken(path, expectedPath)) {
+      response.writeHead(404).end();
+      return;
+    }
+    let body;
+    try {
+      body = JSON.parse(await readBody(request));
+    } catch {
+      response.writeHead(400).end();
+      return;
+    }
+    // Answer BlueBubbles at once; agent runs take minutes.
+    response.writeHead(204).end();
+
+    const incoming = incomingFromWebhook(body);
+    if (!incoming || seen.has(incoming.guid)) return;
+    seen.add(incoming.guid);
+    if (seen.size > SEEN_LIMIT) seen.delete(seen.values().next().value);
+    if (!isAllowedSender(incoming.sender, config.allowedSenders)) {
+      log("ignored a message from a sender not in allowedSenders");
+      return;
+    }
+    enqueue(incoming.chatGuid, () => handle(context, incoming)).catch((error) =>
+      log(`a message failed: ${error.message}`),
+    );
+  });
+
+  server.listen(config.listenPort, config.listenHost, () =>
+    log(`listening on http://${config.listenHost}:${config.listenPort}`),
+  );
+}
+
+const isMain =
+  process.argv[1] &&
+  NodeURL.fileURLToPath(import.meta.url) === NodeFS.realpathSync(process.argv[1]);
+if (isMain) {
+  if (process.argv[2] === "webhook-url") {
+    const { config } = readConfig();
+    console.log(`http://${config.listenHost}:${config.listenPort}${webhookPath(config)}`);
+  } else {
+    serve();
+  }
+}
