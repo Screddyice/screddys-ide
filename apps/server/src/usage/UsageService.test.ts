@@ -2177,6 +2177,43 @@ describe("UsageService", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.live("counts transcripts Agent Sync reports from profiles nothing else points at", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      const prefix = "usage-service-agent-sync-test";
+      const profile = NodePath.join(home, "claude-work");
+      const profileTranscript = NodePath.join(profile, "projects", "p", "work-session.jsonl");
+      const syncDir = NodePath.join(home, prefix, "userdata", "agent-sync");
+      yield* Effect.promise(async () => {
+        await NodeFSP.writeFile(transcript, claudeLine(1, 5));
+        await NodeFSP.mkdir(NodePath.dirname(profileTranscript), { recursive: true });
+        await NodeFSP.writeFile(profileTranscript, claudeLine(2, 7, "claude-fable-5", "work"));
+        await NodeFSP.mkdir(syncDir, { recursive: true });
+        const event = (sessionId: string, transcriptPath: string) =>
+          encodeUnknownJsonString({
+            v: 1,
+            provider: "claude",
+            event: "stop",
+            sessionId,
+            at: Date.parse("2026-08-01T10:00:00Z"),
+            transcriptPath,
+          });
+        // The default profile's own transcript is reported too and must not count twice.
+        await NodeFSP.writeFile(
+          NodePath.join(syncDir, "2026-08-01.jsonl"),
+          `${event("work", profileTranscript)}\n${event("session", transcript)}\n{"torn":\n`,
+        );
+      });
+      const service = yield* UsageService.make.pipe(
+        Effect.provide(layerService({ prefix, home, settings })),
+        Effect.provideService(HostProcess.HomeDirectory, home),
+      );
+      const summary = yield* service.readSummary(WINDOW);
+      assert.strictEqual(totalOutputTokens(summary), 5 + 7);
+      assert.isArray(summary.agentSessions);
+    }).pipe(Effect.scoped),
+  );
+
   it.live("leaves out a folder whose usage account is turned off, even one read by default", () =>
     Effect.gen(function* () {
       const { transcript, settings, home } = yield* setup;

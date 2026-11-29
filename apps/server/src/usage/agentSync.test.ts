@@ -1,0 +1,101 @@
+import { describe, expect, it } from "@effect/vitest";
+
+import {
+  agentSessions,
+  parseAgentSyncLines,
+  transcriptRoot,
+  type AgentSyncEvent,
+} from "./agentSync.ts";
+
+const MINUTE = 60_000;
+const NOW = Date.parse("2026-11-29T12:00:00Z");
+
+const event = (
+  sessionId: string,
+  kind: AgentSyncEvent["event"],
+  minutesAgo: number,
+  extra: Partial<AgentSyncEvent> = {},
+): AgentSyncEvent => ({
+  v: 1,
+  provider: "claude",
+  event: kind,
+  sessionId,
+  at: NOW - minutesAgo * MINUTE,
+  ...extra,
+});
+
+describe("parseAgentSyncLines", () => {
+  it("keeps well-formed lines and skips torn, foreign and newer-version ones", () => {
+    const good = JSON.stringify(event("a", "stop", 1));
+    const text = [
+      good,
+      '{"v":1,"provider":"claude","event":"stop"',
+      JSON.stringify({ ...event("b", "stop", 1), v: 2 }),
+      JSON.stringify({ ...event("c", "stop", 1), provider: "grok" }),
+      "",
+    ].join("\n");
+    expect(parseAgentSyncLines(text).map(({ sessionId }) => sessionId)).toEqual(["a"]);
+  });
+});
+
+describe("transcriptRoot", () => {
+  it.each([
+    ["/u/.claude-work/projects/proj/s.jsonl", "projects", "/u/.claude-work/projects"],
+    ["/u/.codex/sessions/2026/11/29/rollout.jsonl", "sessions", "/u/.codex/sessions"],
+    ["/u/projects/a/projects/p/s.jsonl", "projects", "/u/projects/a/projects"],
+    ["/u/.claude/projects", "projects", undefined],
+    ["/u/other/s.jsonl", "projects", undefined],
+  ])("%s under %s is %s", (path, folder, root) => {
+    expect(transcriptRoot(path, folder, "/")).toBe(root);
+  });
+});
+
+describe("agentSessions", () => {
+  it("derives state, turns, latest model and cwd, and drops ended and stale sessions", () => {
+    const sessions = agentSessions(
+      [
+        event("working", "sessionStart", 200, { model: "opus", cwd: "/repo/a" }),
+        event("working", "promptSubmit", 190),
+        event("working", "stop", 150),
+        event("working", "promptSubmit", 120, { model: "sonnet" }),
+        event("idle", "promptSubmit", 30, { provider: "cursor", cwd: "/repo/b" }),
+        event("idle", "stop", 20, { provider: "cursor" }),
+        event("ended", "promptSubmit", 5),
+        event("ended", "sessionEnd", 4),
+        event("stale-idle", "stop", 61),
+        event("stale-working", "promptSubmit", 361),
+      ],
+      NOW,
+    );
+    expect(sessions).toEqual([
+      {
+        provider: "cursor",
+        sessionId: "idle",
+        cwd: "/repo/b",
+        model: null,
+        state: "idle",
+        startedAt: "2026-11-29T11:30:00.000Z",
+        lastEventAt: "2026-11-29T11:40:00.000Z",
+        turns: 1,
+      },
+      {
+        provider: "claude",
+        sessionId: "working",
+        cwd: "/repo/a",
+        model: "sonnet",
+        state: "working",
+        startedAt: "2026-11-29T08:40:00.000Z",
+        lastEventAt: "2026-11-29T10:00:00.000Z",
+        turns: 2,
+      },
+    ]);
+  });
+
+  it("keeps a Claude and a Cursor session with the same id apart", () => {
+    const sessions = agentSessions(
+      [event("same", "stop", 1), event("same", "stop", 2, { provider: "cursor" })],
+      NOW,
+    );
+    expect(sessions.map(({ provider }) => provider)).toEqual(["claude", "cursor"]);
+  });
+});

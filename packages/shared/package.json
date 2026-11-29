@@ -383,6 +383,10 @@
       "types": "./src/devProxy.ts",
       "import": "./src/devProxy.ts"
     },
+    "./usageAgentSessions": {
+      "types": "./src/usageAgentSessions.ts",
+      "import": "./src/usageAgentSessions.ts"
+    },
     "./usageMerge": {
       "types": "./src/usageMerge.ts",
       "import": "./src/usageMerge.ts"

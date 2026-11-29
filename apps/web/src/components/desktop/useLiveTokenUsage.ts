@@ -8,7 +8,7 @@ import { useUsageRange } from "./useUsageRange";
 
 const REFRESH_MS = 60_000;
 
-/** The menu bar's usage report and throughput, re-read every minute while the caller is mounted. */
+/** The menu bar's usage report, throughput and the reads behind them, re-read every minute while mounted. */
 export function useLiveTokenUsage(plans?: ReadonlyMap<UsageProviderKind, string>) {
   const { range, rollOver } = useUsageRange();
   const { environments, refresh } = useUsage(range.month);
@@ -32,5 +32,5 @@ export function useLiveTokenUsage(plans?: ReadonlyMap<UsageProviderKind, string>
     return () => window.clearInterval(timer);
   }, []);
 
-  return { snapshot, rate };
+  return { snapshot, rate, environments };
 }
