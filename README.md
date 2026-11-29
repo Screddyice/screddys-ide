@@ -69,11 +69,11 @@ The iMessage bridge lets you start and steer threads by texting. It runs on the 
    ```json
    {
      "blueBubblesUrl": "http://127.0.0.1:1234",
-     "blueBubblesPasswordFile": "/Users/you/.screddys-ide/bluebubbles-password",
+     "blueBubblesPasswordFile": "<absolute path to the password file>",
      "webhookToken": "<output of: openssl rand -hex 24>",
      "allowedSenders": ["+15555550123"],
-     "defaultProject": "/Users/you/projects/app",
-     "projects": { "nebos": "/Users/you/projects/nebos" }
+     "defaultProject": "<absolute path to your default project>",
+     "projects": { "nebos": "<absolute path to that project>" }
    }
    ```
 

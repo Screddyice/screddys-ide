@@ -2,7 +2,7 @@
 // Lets you text Screddy over iMessage through a BlueBubbles server on the same Mac.
 //   node integrations/imessage-bridge/bridge.mjs            run the bridge
 //   node integrations/imessage-bridge/bridge.mjs webhook-url print the URL to add in BlueBubbles
-// Config: ~/.screddys-ide/imessage-bridge.json, or the path in SCREDDY_IMESSAGE_CONFIG.
+// Config: ~/.screddys-ide/imessage-bridge.json, or the file after --config <path>.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -29,9 +29,12 @@ const log = (line) => console.log(`[imessage-bridge] ${line}`);
 
 function readConfig() {
   const home = NodeOS.homedir();
+  const flag = process.argv.indexOf("--config");
   const path =
-    process.env.SCREDDY_IMESSAGE_CONFIG?.trim() ||
-    NodePath.join(home, ".screddys-ide", "imessage-bridge.json");
+    flag === -1
+      ? NodePath.join(home, ".screddys-ide", "imessage-bridge.json")
+      : process.argv[flag + 1];
+  if (!path) throw new Error("imessage-bridge: --config needs a path");
   const config = loadConfig(JSON.parse(NodeFS.readFileSync(path, "utf8")), home);
   const password = NodeFS.readFileSync(config.blueBubblesPasswordFile, "utf8").trim();
   if (!password) throw new Error(`imessage-bridge: ${config.blueBubblesPasswordFile} is empty`);
@@ -234,7 +237,7 @@ const isMain =
   process.argv[1] &&
   NodeURL.fileURLToPath(import.meta.url) === NodeFS.realpathSync(process.argv[1]);
 if (isMain) {
-  if (process.argv[2] === "webhook-url") {
+  if (process.argv.includes("webhook-url")) {
     const { config } = readConfig();
     console.log(`http://${config.listenHost}:${config.listenPort}${webhookPath(config)}`);
   } else {

@@ -10,23 +10,23 @@ import {
   threadArgs,
 } from "./core.mjs";
 
-const home = "/Users/me";
+const home = "/home/me";
 const config = loadConfig(
   {
     blueBubblesUrl: "http://127.0.0.1:1234",
-    blueBubblesPasswordFile: "/Users/me/.screddys-ide/bluebubbles-password",
+    blueBubblesPasswordFile: "/home/me/.screddys-ide/bluebubbles-password",
     webhookToken: "a".repeat(32),
     allowedSenders: ["+1 (555) 555-0123", "Me@iCloud.com"],
     t3Command: "/Applications/Screddy.app/Contents/Resources/t3",
-    defaultProject: "/Users/me/projects/app",
-    projects: { nebos: "/Users/me/projects/nebos" },
+    defaultProject: "/home/me/projects/app",
+    projects: { nebos: "/home/me/projects/nebos" },
   },
   home,
 );
 
 describe("loadConfig", () => {
   it("fills defaults and expands the base dir", () => {
-    expect(config.baseDir).toBe("/Users/me/.screddys-ide");
+    expect(config.baseDir).toBe("/home/me/.screddys-ide");
     expect(config.listenHost).toBe("127.0.0.1");
     expect(config.t3Command).toEqual(["/Applications/Screddy.app/Contents/Resources/t3"]);
   });
@@ -44,7 +44,7 @@ describe("loadConfig", () => {
     expect(() => loadConfig({ ...valid, webhookToken: "short" }, home)).toThrow(/webhookToken/);
     expect(() => loadConfig({ ...valid, t3Command: "t3" }, home)).toThrow(/t3Command/);
     const { t3Command: _command, ...withoutCommand } = valid;
-    expect(loadConfig(withoutCommand, home).t3Command).toEqual(["/Users/me/.screddys-ide/bin/t3"]);
+    expect(loadConfig(withoutCommand, home).t3Command).toEqual(["/home/me/.screddys-ide/bin/t3"]);
     expect(() => loadConfig({ ...valid, defaultProject: "repo" }, home)).toThrow(/defaultProject/);
     expect(() => loadConfig({ ...valid, listenHost: "0.0.0.0" }, home)).toThrow(/listenHost/);
     expect(() => loadConfig({ ...valid, listenPort: "4319" }, home)).toThrow(/listenPort/);
@@ -121,20 +121,20 @@ describe("threadArgs", () => {
     expect(threadArgs(config, { kind: "new", project: "nebos", message: "hi" })).toEqual([
       "thread",
       "start",
-      "/Users/me/projects/nebos",
+      "/home/me/projects/nebos",
       "-",
       "--wait",
       "--json",
       "--base-dir",
-      "/Users/me/.screddys-ide",
+      "/home/me/.screddys-ide",
       "--log-level",
       "error",
     ]);
     expect(threadArgs(config, { kind: "new", project: undefined, message: "hi" })[2]).toBe(
-      "/Users/me/projects/app",
+      "/home/me/projects/app",
     );
     expect(threadArgs(config, { kind: "new", project: "NEBOS", message: "hi" })[2]).toBe(
-      "/Users/me/projects/nebos",
+      "/home/me/projects/nebos",
     );
     expect(threadArgs(config, { kind: "send", threadId: "t-1", message: "hi" })).toEqual([
       "thread",
@@ -144,7 +144,7 @@ describe("threadArgs", () => {
       "--wait",
       "--json",
       "--base-dir",
-      "/Users/me/.screddys-ide",
+      "/home/me/.screddys-ide",
       "--log-level",
       "error",
     ]);
