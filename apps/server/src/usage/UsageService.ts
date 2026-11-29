@@ -40,6 +40,14 @@ import type {
   TranscriptUsageFormat,
   UsageRecord,
 } from "@t3tools/provider-core/server/usage";
+import {
+  AGENT_SYNC_DAY_FILE,
+  AGENT_SYNC_DIRECTORY,
+  agentSessions,
+  parseAgentSyncLines,
+  transcriptRoots,
+  type AgentSyncEvent,
+} from "./agentSync.ts";
 import { canonicalModelFilter, resolveModelAliases, UsageAggregator } from "./usageAggregation.ts";
 import { createOverrideRateTable, parseRateTable, type RateTable } from "./usagePricing.ts";
 import {
@@ -172,6 +180,40 @@ export const make = Effect.gen(function* () {
     const relative = path.relative(dir, filePath);
     return relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative);
   };
+
+  const agentSyncPath = path.join(config.stateDir, AGENT_SYNC_DIRECTORY);
+  const agentSyncFiles = new Map<
+    string,
+    { readonly size: bigint; readonly mtimeMs: number; readonly events: AgentSyncEvent[] }
+  >();
+  /** Every retained Agent Sync event, or null when its hooks never wrote here. */
+  const readAgentSyncEvents = Effect.fn("UsageService.readAgentSyncEvents")(function* () {
+    const names = yield* fileSystem.readDirectory(agentSyncPath).pipe(Effect.option);
+    if (Option.isNone(names)) return null;
+    const dayFiles = names.value.filter((name) => AGENT_SYNC_DAY_FILE.test(name));
+    for (const name of agentSyncFiles.keys()) {
+      if (!dayFiles.includes(name)) agentSyncFiles.delete(name);
+    }
+    const events: AgentSyncEvent[] = [];
+    for (const name of dayFiles) {
+      const filePath = path.join(agentSyncPath, name);
+      const info = yield* fileSystem.stat(filePath).pipe(Effect.option);
+      if (Option.isNone(info) || info.value.type !== "File") continue;
+      const mtimeMs = Option.match(info.value.mtime, {
+        onNone: () => 0,
+        onSome: (date) => date.getTime(),
+      });
+      let cached = agentSyncFiles.get(name);
+      if (cached?.size !== info.value.size || cached.mtimeMs !== mtimeMs) {
+        const text = yield* fileSystem.readFileString(filePath).pipe(Effect.option);
+        if (Option.isNone(text)) continue;
+        cached = { size: info.value.size, mtimeMs, events: parseAgentSyncLines(text.value) };
+        agentSyncFiles.set(name, cached);
+      }
+      events.push(...cached.events);
+    }
+    return events;
+  });
 
   const ratesCachePath = path.join(config.stateDir, "usage-model-rates.json");
   const scanCachePath = path.join(config.stateDir, SCAN_CACHE_FILE_NAME);
@@ -332,6 +374,7 @@ export const make = Effect.gen(function* () {
   const resolveTranscriptDirs = Effect.fn("UsageService.resolveTranscriptDirs")(function* (
     settings: ServerSettingsValue,
     retentionCutoffMs: number,
+    agentSyncEvents: readonly AgentSyncEvent[],
   ) {
     const dirs: Array<TranscriptSource> = [];
     const seen = new Set<string>();
@@ -360,6 +403,15 @@ export const make = Effect.gen(function* () {
           ...(accountFolder.fileName === undefined ? {} : { fileName: accountFolder.fileName }),
           account: account.label,
         });
+      }
+      // Agent Sync names the folders of profiles no instance or account points at.
+      if (accountFolder !== undefined) {
+        for (const dir of transcriptRoots(agentSyncEvents, provider, accountFolder.dir, path.sep)) {
+          directories.push({
+            dir,
+            ...(accountFolder.fileName === undefined ? {} : { fileName: accountFolder.fileName }),
+          });
+        }
       }
       for (const { dir: directory, fileName, account } of directories) {
         if (excluded.has(directory)) continue;
@@ -684,8 +736,9 @@ export const make = Effect.gen(function* () {
     settings: ServerSettingsValue,
     retentionCutoffMs: number,
     awaitRefresh: boolean,
+    agentSyncEvents: readonly AgentSyncEvent[],
   ) {
-    const dirs = yield* resolveTranscriptDirs(settings, retentionCutoffMs).pipe(
+    const dirs = yield* resolveTranscriptDirs(settings, retentionCutoffMs, agentSyncEvents).pipe(
       Effect.provideContext(readerContext),
     );
 
@@ -784,10 +837,17 @@ export const make = Effect.gen(function* () {
 
     const retentionCutoffMs = startedAtMs - CACHE_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 
+    const agentSyncEvents = yield* readAgentSyncEvents();
     const [, scannedDirs] = yield* Effect.all(
       [
         ensureRates(false),
-        collectDirs(windowStartMs, settings, retentionCutoffMs, input.awaitRefresh === true),
+        collectDirs(
+          windowStartMs,
+          settings,
+          retentionCutoffMs,
+          input.awaitRefresh === true,
+          agentSyncEvents ?? [],
+        ),
       ],
       { concurrency: 2 },
     );
@@ -971,6 +1031,9 @@ export const make = Effect.gen(function* () {
       pricing: pricing(),
       scanDurationMs: Math.max(0, finishedAtMs - startedAtMs),
       ...(input.modelFilter === undefined ? {} : { modelFilter: input.modelFilter }),
+      ...(agentSyncEvents === null
+        ? {}
+        : { agentSessions: agentSessions(agentSyncEvents, finishedAtMs) }),
     } satisfies UsageSummary;
   });
 

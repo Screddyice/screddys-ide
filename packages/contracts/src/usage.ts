@@ -139,6 +139,23 @@ export const UsageSummaryInput = Schema.Struct({
 });
 export type UsageSummaryInput = typeof UsageSummaryInput.Type;
 
+export const UsageAgentSessionState = Schema.Literals(["working", "idle"]);
+export type UsageAgentSessionState = typeof UsageAgentSessionState.Type;
+
+/** A Claude Code, Codex or Cursor session the Agent Sync hooks reported recently. */
+export const UsageAgentSession = Schema.Struct({
+  provider: UsageProviderKind,
+  sessionId: TrimmedNonEmptyString,
+  cwd: Schema.NullOr(TrimmedNonEmptyString),
+  model: Schema.NullOr(TrimmedNonEmptyString),
+  state: UsageAgentSessionState,
+  startedAt: Schema.String,
+  lastEventAt: Schema.String,
+  /** Prompts sent in this session since Agent Sync first saw it. */
+  turns: NonNegativeInt,
+});
+export type UsageAgentSession = typeof UsageAgentSession.Type;
+
 export const UsageSummary = Schema.Struct({
   contractVersion: Schema.Number,
   readAt: Schema.String,
@@ -151,6 +168,8 @@ export const UsageSummary = Schema.Struct({
   scanDurationMs: NonNegativeInt,
   /** The filter the server applied; absent means unfiltered, including servers that predate filters. */
   modelFilter: Schema.optional(UsageModelFilter),
+  /** Agent Sync sessions active now, most recent first; absent when Agent Sync never ran here. */
+  agentSessions: Schema.optionalKey(ForwardCompatibleArray(UsageAgentSession)),
 });
 export type UsageSummary = typeof UsageSummary.Type;
 

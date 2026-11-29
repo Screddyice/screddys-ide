@@ -3,6 +3,7 @@ import { formatCount, formatTokens, formatUsd } from "@t3tools/shared/usageForma
 import { useEnvironmentProviders } from "../../state/environments";
 import { usagePlans } from "../desktop/desktopUsageSnapshot";
 import { useLiveTokenUsage } from "../desktop/useLiveTokenUsage";
+import { UsageAgentSessions } from "./UsageAgentSessions";
 
 function Figure({
   label,
@@ -24,7 +25,7 @@ function Figure({
 
 /** The menu bar's numbers in full: today, throughput, week, 30 days, top model and each plan. */
 export function UsageLivePanel() {
-  const { snapshot, rate } = useLiveTokenUsage(usagePlans(useEnvironmentProviders()));
+  const { snapshot, rate, environments } = useLiveTokenUsage(usagePlans(useEnvironmentProviders()));
   if (!snapshot) return null;
   const { today, topModel } = snapshot;
   return (
@@ -74,6 +75,7 @@ export function UsageLivePanel() {
           ))}
         </ul>
       ) : null}
+      <UsageAgentSessions environments={environments} />
     </section>
   );
 }

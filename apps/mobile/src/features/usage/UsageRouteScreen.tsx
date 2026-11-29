@@ -39,6 +39,7 @@ import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-wid
 import { cn } from "../../lib/cn";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
+import { agentSessionCounts, agentSessionList } from "@t3tools/shared/usageAgentSessions";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { UsageDailyChart } from "./UsageDailyChart";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
@@ -342,6 +343,7 @@ function UsageScreen(props: {
                           {providers}
                         </>
                       )}
+                      <AgentSessionsSection environments={selectedEnvironments} />
                       <TotalsSection
                         merged={merged}
                         isPast24Hours={isPast24Hours}
@@ -572,6 +574,52 @@ function ProviderSection(props: {
           </View>
         );
       })}
+    </SettingsSection>
+  );
+}
+
+/** Claude Code, Codex and Cursor sessions the Agent Sync hooks reported, newest first. */
+function AgentSessionsSection(props: { readonly environments: readonly EnvironmentUsageStatus[] }) {
+  const list = agentSessionList(props.environments);
+  if (list === null) return null;
+  return (
+    <SettingsSection title="Agent sessions">
+      {list.rows.length === 0 ? (
+        <Text className="p-4 text-sm text-foreground-muted">{agentSessionCounts(list)}</Text>
+      ) : (
+        list.rows.map((row, index) => (
+          <View
+            key={row.key}
+            className={cn("gap-0.5 px-4 py-3", index > 0 && "border-t border-border-subtle")}
+          >
+            <View className="flex-row items-baseline justify-between gap-3">
+              <Text className="shrink text-base text-foreground" numberOfLines={1}>
+                {PROVIDER_LABEL[row.provider]} · {row.project}
+              </Text>
+              <Text
+                className={cn(
+                  "text-sm",
+                  row.state === "working"
+                    ? "text-adaptive-emerald-600-400"
+                    : "text-foreground-muted",
+                )}
+              >
+                {row.state === "working" ? "Working" : "Idle"}
+              </Text>
+            </View>
+            <Text className="text-sm text-foreground-muted" numberOfLines={1}>
+              {[
+                row.model,
+                `${row.turns} ${row.turns === 1 ? "turn" : "turns"}`,
+                row.lastSeen,
+                list.multipleEnvironments ? row.environment : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </Text>
+          </View>
+        ))
+      )}
     </SettingsSection>
   );
 }
