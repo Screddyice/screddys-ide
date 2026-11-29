@@ -49,6 +49,15 @@ function configuredDir(value) {
 
 const shellQuote = (value) => `"${value.replace(/(["\\$`])/g, "\\$1")}"`;
 
+// Homebrew runs node from a versioned Cellar folder that `brew upgrade` deletes, which would break
+// every hook. Its `<prefix>/opt/<formula>` link follows upgrades, so record that when it exists.
+export function stableNodePath(execPath, exists = NodeFS.existsSync) {
+  const match = /^(.*)\/Cellar\/([^/]+)\/[^/]+\/bin\/node$/u.exec(execPath);
+  if (!match) return execPath;
+  const linked = `${match[1]}/opt/${match[2]}/bin/node`;
+  return exists(linked) ? linked : execPath;
+}
+
 export const hookCommand = (nodePath, scriptPath, tool) =>
   `${shellQuote(nodePath)} ${shellQuote(scriptPath)} ${tool}`;
 
@@ -145,7 +154,10 @@ function main() {
         );
         continue;
       }
-      const command = action === "install" ? hookCommand(process.execPath, scriptPath, tool) : null;
+      const command =
+        action === "install"
+          ? hookCommand(stableNodePath(process.execPath), scriptPath, tool)
+          : null;
       writeConfig(path, withAgentSync(config, tool, command));
       console.log(`${label}: ${action === "install" ? "installed in" : "removed from"} ${path}`);
     } catch (error) {
