@@ -41,6 +41,9 @@ export function syncDirectory(env = process.env) {
 /** The line to record for one hook call, or undefined when the call is not one Screddy tracks. */
 export function eventFromHook(provider, input, at) {
   if (!PROVIDERS.has(provider) || input === null || typeof input !== "object") return undefined;
+  // Cursor also runs the hooks in ~/.claude/settings.json. Its own hook already records the
+  // session, so a Cursor call reaching the Claude Code or Codex hook would count it twice.
+  if (provider !== "cursor" && input.cursor_version !== undefined) return undefined;
   const event = EVENTS.get(String(input.hook_event_name ?? "").toLowerCase());
   const sessionId = text(input.session_id ?? input.conversation_id ?? input.thread_id, 200);
   if (!event || !sessionId) return undefined;
