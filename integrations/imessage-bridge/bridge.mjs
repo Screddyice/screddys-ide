@@ -27,6 +27,8 @@ import {
   autopilotChanges,
   autopilotNote,
   autopilotText,
+  assistantWakeReport,
+  runIdFromRun,
   commandCheckRequest,
   isConfidentCommand,
   sentMessageLog,
@@ -329,6 +331,7 @@ async function handle(context, incoming) {
   }
   const ran = await runT3(config, args, action.message);
   finished = true;
+  context.bridgeRuns.add(runIdFromRun(ran.stdout));
   const result = replyFromRun(ran);
   if (result.threadId) threads.set(key, result.threadId);
   return reply(result.text);
@@ -339,7 +342,7 @@ async function handle(context, incoming) {
  * next prompt itself or answers with a question or a "done" report that is texted to you.
  */
 function startAutopilot(context, enqueue) {
-  const { config, password, threads, outbound, brief } = context;
+  const { config, password, threads, outbound, brief, bridgeRuns } = context;
   const handle = config.replyTo ?? config.botHandle;
   if (!handle) {
     log("autopilot is off: set replyTo or botHandle so it knows where to text you");
@@ -349,6 +352,32 @@ function startAutopilot(context, enqueue) {
   let seen = null;
   let busy = false;
   let lastError = "";
+  let lastAssistantRun;
+
+  // A swarm's report: the assistant woke on its own when the parts finished.
+  const textAssistantReport = async (thread) => {
+    const shown = await runT3(config, [
+      "thread",
+      "show",
+      thread.threadId,
+      "--messages",
+      "3",
+      "--json",
+      "--base-dir",
+      config.baseDir,
+      "--log-level",
+      "error",
+    ]);
+    let messages = [];
+    try {
+      messages = JSON.parse(shown.stdout.trim().split("\n").at(-1) ?? "").messages ?? [];
+    } catch {
+      log("autopilot could not read the assistant chat's latest reply");
+      return;
+    }
+    const text = assistantWakeReport(thread, bridgeRuns, messages);
+    if (text) await sendText(config, password, chatGuid, text, outbound);
+  };
 
   const tick = async () => {
     const listed = await runT3(config, [
@@ -373,6 +402,11 @@ function startAutopilot(context, enqueue) {
     }
     lastError = "";
     const assistant = threads.get(chatGuid);
+    const assistantThread = list.find((thread) => thread.threadId === assistant);
+    if (assistantThread && seen && assistantThread.latestRunId !== lastAssistantRun) {
+      await textAssistantReport(assistantThread);
+    }
+    lastAssistantRun = assistantThread?.latestRunId ?? lastAssistantRun;
     const next = autopilotChanges(list, seen, assistant ? [assistant] : []);
     seen = next.seen;
     for (const trigger of next.triggers) {
@@ -382,7 +416,9 @@ function startAutopilot(context, enqueue) {
         threads.get(chatGuid),
         brief,
       );
-      const result = replyFromRun(await runT3(config, threadArgs(config, action), action.message));
+      const ran = await runT3(config, threadArgs(config, action), action.message);
+      bridgeRuns.add(runIdFromRun(ran.stdout));
+      const result = replyFromRun(ran);
       if (result.threadId) threads.set(chatGuid, result.threadId);
       const text = autopilotText(result.text);
       if (text) await sendText(config, password, chatGuid, text, outbound);
@@ -427,7 +463,16 @@ const sameToken = (a, b) => {
 function serve() {
   const { config, password, statePath, brief } = readConfig();
   const outbound = sentMessageLog();
-  const context = { config, password, threads: threadStore(statePath), outbound, brief };
+  // Runs the bridge started itself; their replies are texted when they end.
+  const bridgeRuns = new Set();
+  const context = {
+    config,
+    password,
+    threads: threadStore(statePath),
+    outbound,
+    brief,
+    bridgeRuns,
+  };
   const enqueue = keyedQueue();
   const seen = new Set();
   const expectedPath = webhookPath(config);
