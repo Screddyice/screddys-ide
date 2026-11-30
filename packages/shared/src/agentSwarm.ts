@@ -54,7 +54,7 @@ const HARNESS_LABELS: Readonly<Record<string, string>> = {
   kiro: "Kiro",
 };
 
-export const swarmHarnessLabel = (provider: string): string => HARNESS_LABELS[provider] ?? provider;
+const swarmHarnessLabel = (provider: string): string => HARNESS_LABELS[provider] ?? provider;
 
 /** One of this IDE's threads with a run in progress. */
 export interface SwarmThreadInput {

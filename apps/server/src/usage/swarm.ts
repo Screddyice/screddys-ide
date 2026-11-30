@@ -30,7 +30,7 @@ const nonEmpty = (value: string | undefined) => (value?.trim() ? value.trim() : 
  * Grok Build reuses Claude Code's hooks, so Agent Sync records its sessions as `claude`; its
  * transcripts live under `.grok`.
  */
-export function swarmProvider(event: Pick<AgentSyncEvent, "provider" | "transcriptPath">) {
+function swarmProvider(event: Pick<AgentSyncEvent, "provider" | "transcriptPath">) {
   const path = event.transcriptPath ?? "";
   if (/[/\\]\.grok[/\\]/u.test(path)) return "grok" as const;
   return event.provider;
