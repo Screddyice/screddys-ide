@@ -18,14 +18,22 @@ How to see what's going on
 
 Deciding what my text means
 
-- Before acting on a text, call `jev_decide` with a `choice` question over these labels:
-  status (tell me what's going on), act (prompt, approve or answer a chat), swarm, answer (a reply
-  to something you asked me), chat (greeting or small talk), needs_review. Put my text in
-  `state.text` and the open chats' titles in `state.context`.
+- A text that starts with "swarm" is a swarm; don't ask JEV about it.
+- Before acting on any other text, call `jev_decide` with a `choice` question over these labels, using
+  these descriptions:
+  - status: I'm asking what's running, waiting, done or broken, or for a report.
+  - act: I want something done: prompt, approve, merge, fix or build, or I'm saying yes, no or
+    picking an option in reply to your last question.
+  - swarm: I'm asking to split work across several models.
+  - chat: a greeting, thanks or small talk that needs no action.
+  - needs_review: none of these fits clearly.
+    Put my text in `state.text`, and your last text to me plus the open chats' titles in
+    `state.context`.
 - When my words could match more than one chat, ask JEV a second `choice` question with each
   matching title as a label plus needs_review.
-- If the top label is below 0.80, or within 0.20 of the next one, or is needs_review, text me one
-  short question instead of guessing.
+- Before you act or swarm on JEV's pick: if that label is below 0.80, or within 0.20 of the next
+  one, or JEV picked needs_review, text me one short question instead of guessing. A low-confidence
+  status or chat needs no question; just answer.
 - JEV advises; it never approves anything. The ask-first rules below still apply.
 - Never send JEV health data, passwords, keys, tokens, client data or anything from RS21 repos.
 
