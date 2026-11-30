@@ -105,6 +105,10 @@ There is no step limit; a chat stops only when it needs you or is done. The ask-
 
 The bridge only listens on `127.0.0.1`, so BlueBubbles must run on the same Mac. To keep it running after you log out, start `bridge.mjs` from a launchd agent with `KeepAlive`.
 
+## Talk to Screddy through Blurt
+
+On macOS, the voice button in a chat's composer, or Blurt's "Activate Jarvis" shortcut, starts a voice session with Blurt. Blurt listens and turns what you say into text, Screddy sends it to that chat, and when the reply comes back Blurt speaks it and listens again. The session pauses when the chat needs your approval or an answer. The loop lives in `useBlurtVoiceSession` (`apps/web/src/components/chat/useBlurtVoiceSession.ts`), so any screen can run a session. It also keeps the last thing you said and the last reply spoken, for a transcript.
+
 ## Build and run on Apple Silicon
 
 Use Node 26.12.1, pnpm 12.14.0, Xcode Command Line Tools, and Rust with the `aarch64-apple-darwin` target. From the repository root:
