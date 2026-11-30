@@ -65,9 +65,9 @@ The server asks JEV to judge prompts it writes for itself (delegation, swarm par
 
 Unset, judging is on. Set `SCREDDY_SELF_PROMPT_JEV=off` in the desktop service environment if you want the server to start without JEV.
 
-## Administrator and 1Password passwords
+## Administrator, 1Password, and Bitwarden passwords
 
-The Mac administrator password and the 1Password account password are stored only in the login Keychain, never in git. See [`integrations/mac-secrets/README.md`](../../integrations/mac-secrets/README.md).
+The Mac administrator password, the 1Password account password, and Bitwarden unlock secrets are stored only in the login Keychain, never in git. See [`integrations/mac-secrets/README.md`](../../integrations/mac-secrets/README.md).
 
 ```sh
 integrations/mac-secrets/install.sh
@@ -78,3 +78,5 @@ integrations/mac-secrets/install.sh
 `install.sh` points the IDE service at `SUDO_ASKPASS`. Agents should use `sudo -A` when a command truly needs administrator access. For a system or 1Password unlock dialog focused by Cua Driver, use `screddy-secret type-secure --kind admin` or `--kind 1password`. Each use writes a single log line (`admin password used for <command or dialog>`) and sends a plain iMessage through the bridge `/notify` route.
 
 1Password logins are read on demand with `screddy-secret get-login "<item>"`. App integration needs 1Password 8 and Settings → Developer → Integrate with 1Password CLI. Passkeys stay in the 1Password app or browser extension; the CLI cannot export them.
+
+Bitwarden logins are read with `screddy-secret get-login "<item>" --provider bitwarden`. `screddy-secret bw-unlock` unlocks the official `bw` CLI from the Keychain (`bw unlock --passwordenv`) and caches a 0600 session file. If the CLI is signed out, store a personal API key (Bitwarden web vault → Settings → Security → Keys → View API key) as `bitwarden-client-id` and `bitwarden-client-secret` so login can use `bw login --apikey` and skip 2FA prompts. The helpers never create these Keychain entries on their own.

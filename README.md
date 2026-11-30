@@ -121,7 +121,7 @@ There is no step limit; a chat stops only when it needs you or is done. The ask-
 
 The bridge only listens on `127.0.0.1`, so BlueBubbles must run on the same Mac. To keep it running after you log out, start `bridge.mjs` from a launchd agent with `KeepAlive`. That agent must run the script from a checkout of `main`, not from a feature worktree. Use [`integrations/imessage-bridge/imessage-bridge.json.example`](integrations/imessage-bridge/imessage-bridge.json.example) and [`integrations/imessage-bridge/install-launchd.sh`](integrations/imessage-bridge/install-launchd.sh) to render the plist without loading it. A local app can POST plain text to the webhook URL plus `/notify`; the bridge records those texts so their echo is not treated as a command.
 
-For the Grok CLI pin, the context-provider file, self-prompt environment variables, Keychain-backed administrator and 1Password helpers, and the full local Mac layout, see [Local Mac setup](docs/user/local-mac-setup.md).
+For the Grok CLI pin, the context-provider file, self-prompt environment variables, Keychain-backed administrator, 1Password, and Bitwarden helpers, and the full local Mac layout, see [Local Mac setup](docs/user/local-mac-setup.md).
 
 ## Talk to Screddy through Blurt
 
