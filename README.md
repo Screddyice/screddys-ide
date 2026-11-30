@@ -85,6 +85,20 @@ The iMessage bridge lets you start and steer threads by texting. It runs on the 
 
 Text `new: <task>` to start a thread in your default project, or `new nebos: <task>` for a named one. Every other text goes to that chat's current thread, and the agent's reply comes back when the run ends. `status` shows the thread's state, `forget` detaches the chat, and `help` lists the commands. When an agent stops to ask you something, the bridge says so; answer it in Screddy.
 
+### Texting assistant
+
+Add `"operator": true` to the config and Screddy answers you through one assistant chat instead of the `new:` commands. Your first plain text starts a chat titled "Texting assistant" in your default project. It opens with the instructions in `integrations/imessage-bridge/operator-brief.md`, followed by your text, and every later text goes to the same chat. The assistant reads and acts through Screddy's own tools: it lists chats waiting on you, reads them, prompts a chat you name and answers its questions. For anything without a tool, such as a permission prompt or a terminal, it uses the `cua-driver` computer-use server, so that server must be in your Claude config. The brief tells it to text you and wait for a yes before deleting, force-pushing, spending money or messaging anyone else. It merges a PR on its own only after you told it to keep going and every check on the exact head passes. It uses an admin override only when a missing review is the last thing blocking, and in `teamnebula-ai` repos only for a PR you named. To text yourself, set `botHandle` to your own number, or to a list of your number and your Apple ID emails since your iPhone may send from any of them, and `replyTo` to your number. Every one of those chats then reaches the same assistant chat, and replies arrive in the `replyTo` chat. `forget` starts a fresh assistant chat with your next text. A text that sends it off to look into or do something, like "can you help me see what's running" or "merge 88", gets "Okay, I'll look into it. Give me a min." while it works, unless the answer is already back; greetings, thanks and short replies just get the answer. To tell them apart, set `jevCommand` to the absolute path of a JEV MCP launcher: the bridge asks it whether each text is a command and sends that notice only on a yes with at least 0.8 confidence. Without `jevCommand`, or when JEV fails, no notice is sent.
+
+### Autopilot
+
+Add `"autopilot": true` (it needs `operator` on) and Screddy keeps every chat going on its own. Every 20 seconds the bridge lists every chat with `t3 thread list --all-projects`. It ignores runs that had already ended when it started, chats that are still running, settled or snoozed, and the assistant chat itself. When a chat's latest run finishes, fails or stops to wait on you, the bridge hands it to the assistant chat, which reads it and does one of three things:
+
+- sends that chat its next prompt itself, and you hear nothing;
+- replies `ASK <chat>: <question>`, which is texted to you, and your answer goes back through the assistant;
+- replies `DONE: Hey, I just completed …`, which is texted to you.
+
+There is no step limit; a chat stops only when it needs you or is done. The ask-first and merging rules in `operator-brief.md` still apply. Autopilot shares your text chat's queue, so a text you send waits for any autopilot step already in progress. `t3 thread list --all-projects` ships with this change, so until your installed app includes it, point `t3Command` at a build of this repository's CLI.
+
 The bridge only listens on `127.0.0.1`, so BlueBubbles must run on the same Mac. To keep it running after you log out, start `bridge.mjs` from a launchd agent with `KeepAlive`.
 
 ## Build and run on Apple Silicon

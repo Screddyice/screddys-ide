@@ -21,12 +21,22 @@ import {
   parseCommand,
   preferredReplyChatGuid,
   replyFromRun,
+  routeText,
+  threadKey,
+  WORKING_NOTICE,
+  autopilotChanges,
+  autopilotNote,
+  autopilotText,
+  commandCheckRequest,
+  isConfidentCommand,
   sentMessageLog,
   threadArgs,
 } from "./core.mjs";
 
 const MAX_BODY_BYTES = 1024 * 1024;
 const SEEN_LIMIT = 500;
+const COMMAND_CHECK_TIMEOUT_MS = 10_000;
+const AUTOPILOT_INTERVAL_MS = 20_000;
 
 const log = (line) => console.log(`[imessage-bridge] ${line}`);
 
@@ -44,6 +54,16 @@ function readConfig() {
   return {
     config,
     password,
+    // The assistant chat's opening instructions; edit operator-brief.md to change them.
+    brief: config.operator
+      ? NodeFS.readFileSync(
+          NodePath.join(
+            NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
+            "operator-brief.md",
+          ),
+          "utf8",
+        )
+      : "",
     statePath: NodePath.join(config.baseDir, "imessage-bridge-state.json"),
   };
 }
@@ -150,6 +170,60 @@ async function resolveReplyChatGuid(config, password, incomingChatGuid) {
   return preferredReplyChatGuid(config, incomingChatGuid);
 }
 
+/** Asks JEV whether a text is a command. Any failure, timeout or unsure answer is a no. */
+function checkCommand(config, text) {
+  if (!config.jevCommand) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const child = NodeChildProcess.spawn(config.jevCommand, [], {
+      stdio: ["pipe", "pipe", "ignore"],
+    });
+    let stdout = "";
+    const timer = setTimeout(() => {
+      child.kill();
+      resolve(false);
+    }, COMMAND_CHECK_TIMEOUT_MS);
+    child.stdout.on("data", (chunk) => (stdout += chunk));
+    child.on("error", () => {
+      clearTimeout(timer);
+      resolve(false);
+    });
+    child.on("close", () => {
+      clearTimeout(timer);
+      const reply = stdout
+        .split("\n")
+        .map((line) => {
+          try {
+            return JSON.parse(line);
+          } catch {
+            return undefined;
+          }
+        })
+        .find((message) => message?.id === 2);
+      resolve(isConfidentCommand(reply?.result?.content?.[0]?.text ?? ""));
+    });
+    const messages = [
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-06-18",
+          capabilities: {},
+          clientInfo: { name: "imessage-bridge", version: "1" },
+        },
+      },
+      { jsonrpc: "2.0", method: "notifications/initialized" },
+      {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "jev_decide", arguments: commandCheckRequest(text) },
+      },
+    ];
+    child.stdin.end(messages.map((message) => JSON.stringify(message)).join("\n") + "\n");
+  });
+}
+
 async function sendText(config, password, incomingChatGuid, message, outbound) {
   const chatGuid = await resolveReplyChatGuid(config, password, incomingChatGuid);
   // Record the text before the request so a webhook cannot race the reply.
@@ -212,15 +286,20 @@ async function threadStatus(config, threadId) {
 }
 
 async function handle(context, incoming) {
-  const { config, password, threads, outbound } = context;
+  const { config, password, threads, outbound, brief } = context;
   const reply = (text) => sendText(config, password, incoming.chatGuid, text, outbound);
   const command = parseCommand(incoming.text);
-  const current = threads.get(incoming.chatGuid);
+  const key = threadKey(config, incoming.chatGuid);
+  const current = threads.get(key);
 
   if (command.kind === "help") return reply(HELP_TEXT);
   if (command.kind === "forget") {
-    threads.clear(incoming.chatGuid);
-    return reply("OK. Start the next thread with new: <task>.");
+    threads.clear(key);
+    return reply(
+      config.operator
+        ? "OK. Your next text starts a fresh assistant chat."
+        : "OK. Start the next thread with new: <task>.",
+    );
   }
   if (command.kind === "status") {
     return reply(
@@ -229,23 +308,98 @@ async function handle(context, incoming) {
         : "No current thread. Text new: <task> to start one.",
     );
   }
-  if (command.kind === "send" && !current) {
-    return reply("No current thread. Text new: <task> to start one, or help.");
-  }
+  const action = routeText(config, command, current, brief);
+  if (!action) return reply("No current thread. Text new: <task> to start one, or help.");
 
   let args;
   try {
-    args = threadArgs(
-      config,
-      command.kind === "send" ? { ...command, threadId: current } : command,
-    );
+    args = threadArgs(config, action);
   } catch (error) {
     return reply(error.message);
   }
-  if (command.kind === "new") await reply("Started. I'll text you when the agent finishes.");
-  const result = replyFromRun(await runT3(config, args, command.message));
-  if (result.threadId) threads.set(incoming.chatGuid, result.threadId);
+  if (action.kind === "new" && !config.operator) {
+    await reply("Started. I'll text you when the agent finishes.");
+  }
+  let finished = false;
+  if (config.operator) {
+    // The working notice only for texts that send the assistant off to work; chit-chat just gets answered.
+    void checkCommand(config, command.message).then((isCommand) => {
+      if (isCommand && !finished) void reply(WORKING_NOTICE);
+    });
+  }
+  const ran = await runT3(config, args, action.message);
+  finished = true;
+  const result = replyFromRun(ran);
+  if (result.threadId) threads.set(key, result.threadId);
   return reply(result.text);
+}
+
+/**
+ * Autopilot: every chat whose run just ended is handed to the assistant chat, which sends the
+ * next prompt itself or answers with a question or a "done" report that is texted to you.
+ */
+function startAutopilot(context, enqueue) {
+  const { config, password, threads, outbound, brief } = context;
+  const handle = config.replyTo ?? config.botHandle;
+  if (!handle) {
+    log("autopilot is off: set replyTo or botHandle so it knows where to text you");
+    return;
+  }
+  const chatGuid = directChatGuidCandidates(handle)[0];
+  let seen = null;
+  let busy = false;
+  let lastError = "";
+
+  const tick = async () => {
+    const listed = await runT3(config, [
+      "thread",
+      "list",
+      "--all-projects",
+      "--json",
+      "--base-dir",
+      config.baseDir,
+      "--log-level",
+      "error",
+    ]);
+    let list;
+    try {
+      list = JSON.parse(listed.stdout.trim().split("\n").at(-1) ?? "");
+    } catch {
+      const error = listed.stderr.trim().split("\n").at(-1) || `exit ${listed.code}`;
+      // Say it once, not every 20 seconds.
+      if (error !== lastError) log(`autopilot could not list chats: ${error}`);
+      lastError = error;
+      return;
+    }
+    lastError = "";
+    const assistant = threads.get(chatGuid);
+    const next = autopilotChanges(list, seen, assistant ? [assistant] : []);
+    seen = next.seen;
+    for (const trigger of next.triggers) {
+      const action = routeText(
+        config,
+        { kind: "send", message: autopilotNote(trigger) },
+        threads.get(chatGuid),
+        brief,
+      );
+      const result = replyFromRun(await runT3(config, threadArgs(config, action), action.message));
+      if (result.threadId) threads.set(chatGuid, result.threadId);
+      const text = autopilotText(result.text);
+      if (text) await sendText(config, password, chatGuid, text, outbound);
+    }
+  };
+
+  setInterval(() => {
+    if (busy) return;
+    busy = true;
+    // Shares your chat's queue, so autopilot and your own texts never reach the assistant at once.
+    enqueue(chatGuid, tick)
+      .catch((error) => log(`autopilot failed: ${error.message}`))
+      .finally(() => {
+        busy = false;
+      });
+  }, AUTOPILOT_INTERVAL_MS);
+  log("autopilot is on");
 }
 
 function readBody(request) {
@@ -271,9 +425,9 @@ const sameToken = (a, b) => {
 };
 
 function serve() {
-  const { config, password, statePath } = readConfig();
+  const { config, password, statePath, brief } = readConfig();
   const outbound = sentMessageLog();
-  const context = { config, password, threads: threadStore(statePath), outbound };
+  const context = { config, password, threads: threadStore(statePath), outbound, brief };
   const enqueue = keyedQueue();
   const seen = new Set();
   const expectedPath = webhookPath(config);
@@ -310,6 +464,8 @@ function serve() {
       log(`a message failed: ${error.message}`),
     );
   });
+
+  if (config.autopilot) startAutopilot(context, enqueue);
 
   server.listen(config.listenPort, config.listenHost, () =>
     log(`listening on http://${config.listenHost}:${config.listenPort}`),

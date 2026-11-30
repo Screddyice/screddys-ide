@@ -58,19 +58,40 @@ export function loadConfig(raw, home) {
   if (!Number.isInteger(listenPort) || listenPort < 1 || listenPort > 65535) {
     fail("listenPort", "must be a port number");
   }
-  let botHandle;
-  if (raw.botHandle !== undefined) {
-    if (typeof raw.botHandle !== "string" || !normalizeHandle(raw.botHandle)) {
-      fail("botHandle", "must be the phone number or email people text to reach Screddy");
-    }
-    botHandle = normalizeHandle(raw.botHandle);
+  // Every address that reaches you, for when your iPhone sends from your number or an email.
+  const rawHandles =
+    raw.botHandle === undefined
+      ? []
+      : Array.isArray(raw.botHandle)
+        ? raw.botHandle
+        : [raw.botHandle];
+  if (
+    raw.botHandle !== undefined &&
+    (rawHandles.length === 0 ||
+      !rawHandles.every((handle) => typeof handle === "string" && normalizeHandle(handle)))
+  ) {
+    fail(
+      "botHandle",
+      "must be the phone number or email people text to reach Screddy, or a list of them",
+    );
   }
+  const botHandles = rawHandles.map(normalizeHandle);
+  const botHandle = botHandles[0];
   let replyTo;
   if (raw.replyTo !== undefined) {
     if (typeof raw.replyTo !== "string" || !normalizeHandle(raw.replyTo)) {
       fail("replyTo", "must be the phone number or email that should receive replies");
     }
     replyTo = normalizeHandle(raw.replyTo);
+  }
+  if (raw.operator !== undefined && typeof raw.operator !== "boolean") {
+    fail("operator", "must be true or false");
+  }
+  if (raw.autopilot !== undefined && typeof raw.autopilot !== "boolean") {
+    fail("autopilot", "must be true or false");
+  }
+  if (raw.autopilot === true && raw.operator !== true) {
+    fail("autopilot", "needs operator on, because the assistant chat decides each next step");
   }
   return {
     blueBubblesUrl: raw.blueBubblesUrl.replace(/\/+$/, ""),
@@ -84,7 +105,11 @@ export function loadConfig(raw, home) {
     listenHost,
     listenPort,
     botHandle,
+    botHandles,
     replyTo,
+    operator: raw.operator === true,
+    autopilot: raw.autopilot === true,
+    jevCommand: raw.jevCommand === undefined ? undefined : absolute(raw.jevCommand, "jevCommand"),
   };
 }
 
@@ -159,6 +184,11 @@ export function preferredReplyChatGuid(config, incomingChatGuid) {
   return incomingChatGuid;
 }
 
+/** Where a chat's thread is saved: the chat replies go to, so every address shares one thread. */
+export function threadKey(config, incomingChatGuid) {
+  return preferredReplyChatGuid(config, incomingChatGuid);
+}
+
 /** Who typed the message. In a same-account self-chat, handle is often empty and isFromMe is true. */
 export function senderFromMessage(data) {
   if (data?.isFromMe) {
@@ -178,10 +208,12 @@ export function incomingFromWebhook(body, config = {}) {
   if (body?.type !== "new-message") return undefined;
   const data = body.data;
   if (!data) return undefined;
-  const botHandle = config.botHandle;
+  const botHandles = config.botHandles ?? (config.botHandle ? [config.botHandle] : []);
   const chat = data.chats?.[0];
-  if (data.isFromMe && !botHandle) return undefined;
-  if (botHandle && !isDirectChatWithHandle(chat, botHandle)) return undefined;
+  if (data.isFromMe && botHandles.length === 0) return undefined;
+  if (botHandles.length > 0 && !botHandles.some((handle) => isDirectChatWithHandle(chat, handle))) {
+    return undefined;
+  }
   const text = typeof data.text === "string" ? data.text.trim() : "";
   const sender = senderFromMessage(data);
   if (!text || typeof sender !== "string" || typeof data.guid !== "string") return undefined;
@@ -232,6 +264,27 @@ export function parseCommand(text) {
   return { kind: "send", message: text.trim() };
 }
 
+export const OPERATOR_TITLE = "Texting assistant";
+export const WORKING_NOTICE = "Okay, I'll look into it. Give me a min.";
+
+/**
+ * Which thread a text goes to. With `operator` on, your first plain text starts one assistant
+ * chat that opens with `brief`, and every later plain text goes to it unchanged.
+ * Returns null when a plain text has no thread to go to.
+ */
+export function routeText(config, command, current, brief) {
+  if (command.kind === "new") return command;
+  if (command.kind !== "send") throw new Error(`"${command.kind}" does not run a thread.`);
+  if (current) return { ...command, threadId: current };
+  if (!config.operator) return null;
+  return {
+    kind: "new",
+    project: undefined,
+    title: OPERATOR_TITLE,
+    message: `${brief.trim()}\n\n---\n\nMy text: ${command.message}`,
+  };
+}
+
 /** Arguments for `t3`. The message itself goes on stdin ("-"), never on the command line. */
 export function threadArgs(config, action) {
   // Without --log-level the CLI can print migration logs to stdout ahead of its JSON.
@@ -244,7 +297,8 @@ export function threadArgs(config, action) {
     if (project === undefined)
       throw new Error(`No project named "${action.project}" in the bridge config.`);
   }
-  return ["thread", "start", project, ...tail];
+  const title = action.title ? ["--title", action.title] : [];
+  return ["thread", "start", project, ...title, ...tail];
 }
 
 const shorten = (text) =>
@@ -276,6 +330,88 @@ export function replyFromRun({ code, stdout, stderr }) {
   }
   const reason = result.error ? `: ${result.error}` : ".";
   return { threadId, text: shorten(`The run stopped (${result.status})${reason}`) };
+}
+
+const COMMAND_CONFIDENCE = 0.8;
+
+/** The JEV request asking whether a text sends the assistant off to look into or do something. */
+export function commandCheckRequest(text) {
+  return {
+    state: { text },
+    questions: {
+      is_command: {
+        type: "noul",
+        instructions:
+          "A text message to a coding assistant that can look things up and act on my computer. Does answering it mean the assistant has to go look into, check, find or do something?",
+        criteria: {
+          true: "It asks the assistant to do, check, find, look into, show or change something, including polite questions like 'can you help me see...' or 'what's waiting on me?'.",
+          false:
+            "It is a greeting, thanks, small talk, a reaction, or a short reply like yes, no or ok that needs no work.",
+        },
+      },
+    },
+  };
+}
+
+/** True only for a confident yes; an error or an unsure answer counts as no. */
+export function isConfidentCommand(resultText) {
+  try {
+    const score = JSON.parse(resultText)?.answers?.is_command?.noul;
+    return typeof score === "number" && score >= COMMAND_CONFIDENCE;
+  } catch {
+    return false;
+  }
+}
+
+const AUTOPILOT_STATUSES = new Set(["completed", "waiting", "failed"]);
+
+/**
+ * Chats whose latest run ended (finished, failed or waiting on you) since the last look.
+ * With no earlier look (`seen` null) it only records where every chat is, so a restart doesn't
+ * act on old runs. Running, settled and snoozed chats and those in `skip` are left alone.
+ */
+export function autopilotChanges(threads, seen, skip) {
+  const next = { ...seen };
+  const triggers = [];
+  for (const thread of threads) {
+    if (!thread.latestRunId || thread.settled || thread.snoozed || skip.includes(thread.threadId)) {
+      continue;
+    }
+    if (!AUTOPILOT_STATUSES.has(thread.status)) continue;
+    if (seen && seen[thread.threadId] !== thread.latestRunId) {
+      triggers.push({ threadId: thread.threadId, title: thread.title, status: thread.status });
+    }
+    next[thread.threadId] = thread.latestRunId;
+  }
+  return { triggers, seen: next };
+}
+
+/** What the assistant chat is told when another chat stops. */
+export function autopilotNote({ threadId, title, status }) {
+  const why =
+    status === "waiting"
+      ? "is waiting for an answer or an approval"
+      : status === "failed"
+        ? "failed its last run"
+        : "finished a step";
+  return [
+    `[autopilot] The chat "${title}" (${threadId}) ${why}. Read its latest messages with t3_thread_read, then do exactly one:`,
+    "- If it has a clear next step, send that next prompt to it yourself with t3_thread_send (approve a safe pending prompt instead, if that is what it waits on), then reply with only NONE.",
+    `- If it needs a decision, information or an approval that only I can give, reply "ASK ${title}: <one short question>".`,
+    '- If the whole task is done, reply "DONE: Hey, I just completed <what>. <PR links> are merged in and <what> is live." (say "live" only if you checked).',
+    "Follow the ask-first and merging rules from your instructions.",
+  ].join("\n");
+}
+
+/** The text to send you for the assistant's autopilot reply; null when it handled it alone. */
+export function autopilotText(reply) {
+  const text = reply.trim();
+  if (/^none\.?$/i.test(text)) return null;
+  const ask = /^ASK\s+([\s\S]+)$/.exec(text);
+  if (ask) return ask[1].trim();
+  const done = /^DONE:\s*([\s\S]+)$/.exec(text);
+  if (done) return done[1].trim();
+  return text;
 }
 
 /** Runs jobs one at a time per key, so two texts in one chat never race. */

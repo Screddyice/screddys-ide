@@ -20,6 +20,7 @@ import {
   persistServerRuntimeState,
 } from "../serverRuntimeState.ts";
 import {
+  listThreads,
   readLatestMessages,
   threadCommand,
   type ThreadTools,
@@ -292,3 +293,33 @@ it("titles from a long first line without splitting an emoji", () => {
   const title = titleFromMessage(`${"a".repeat(78)}😀 and the rest of a long first line`);
   assert.strictEqual(title, `${"a".repeat(78)}…`);
 });
+
+it.effect("list pages through every project's threads with --all-projects", () =>
+  Effect.gen(function* () {
+    const calls: Array<Record<string, unknown>> = [];
+    const thread = (id: string) => ({ threadId: id, title: id });
+    const call = ((_tool: string, input: unknown) => {
+      const args = input as Record<string, unknown>;
+      calls.push(args);
+      return Effect.succeed(
+        args.cursor === 0
+          ? { threads: [thread("a"), thread("b")], nextCursor: 2 }
+          : { threads: [thread("c")], nextCursor: null },
+      );
+    }) as ThreadTools["call"];
+
+    const threads = yield* listThreads({ call }, { allProjects: true });
+
+    assert.deepStrictEqual(
+      threads.map((item) => item.threadId),
+      ["a", "b", "c"],
+    );
+    assert.deepStrictEqual(calls[0], {
+      allProjects: true,
+      includeSubagents: false,
+      limit: 100,
+      cursor: 0,
+    });
+    assert.notProperty(calls[0], "projectId");
+  }),
+);

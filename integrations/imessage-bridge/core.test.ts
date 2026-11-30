@@ -10,6 +10,13 @@ import {
   parseCommand,
   preferredReplyChatGuid,
   replyFromRun,
+  routeText,
+  threadKey,
+  autopilotChanges,
+  autopilotNote,
+  autopilotText,
+  commandCheckRequest,
+  isConfidentCommand,
   sentMessageLog,
   threadArgs,
 } from "./core.mjs";
@@ -372,5 +379,246 @@ describe("keyedQueue", () => {
       "boom",
     );
     await expect(enqueue("a", async () => "ok")).resolves.toBe("ok");
+  });
+});
+
+describe("routeText", () => {
+  const assistant = loadConfig(
+    {
+      blueBubblesUrl: "http://127.0.0.1:1234",
+      blueBubblesPasswordFile: "/fixture/pw",
+      webhookToken: "a".repeat(32),
+      allowedSenders: ["+15555550123"],
+      t3Command: "/t3",
+      defaultProject: "/fixture/projects/app",
+      operator: true,
+    },
+    home,
+  );
+  const brief = "You are my texting assistant.";
+
+  it("starts the assistant chat with its brief from your first plain text", () => {
+    expect(routeText(assistant, parseCommand("what's waiting on me?"), undefined, brief)).toEqual({
+      kind: "new",
+      project: undefined,
+      title: "Texting assistant",
+      message: "You are my texting assistant.\n\n---\n\nMy text: what's waiting on me?",
+    });
+  });
+
+  it("sends later texts to the assistant chat as you wrote them", () => {
+    expect(routeText(assistant, parseCommand("okay do that"), "t-9", brief)).toEqual({
+      kind: "send",
+      threadId: "t-9",
+      message: "okay do that",
+    });
+  });
+
+  it("keeps the old behavior when the assistant is off", () => {
+    expect(routeText(config, parseCommand("hello"), undefined, brief)).toBeNull();
+    expect(routeText(config, parseCommand("hello"), "t-1", brief)).toEqual({
+      kind: "send",
+      threadId: "t-1",
+      message: "hello",
+    });
+    expect(routeText(config, parseCommand("new: x"), undefined, brief)).toEqual({
+      kind: "new",
+      project: undefined,
+      message: "x",
+    });
+  });
+
+  it("names the assistant chat when it starts it, and refuses a non-boolean switch", () => {
+    const action = routeText(assistant, parseCommand("hi"), undefined, brief);
+    expect(threadArgs(assistant, action!).slice(0, 5)).toEqual([
+      "thread",
+      "start",
+      "/fixture/projects/app",
+      "--title",
+      "Texting assistant",
+    ]);
+    expect(() =>
+      loadConfig(
+        {
+          blueBubblesUrl: "http://127.0.0.1:1234",
+          blueBubblesPasswordFile: "/p",
+          webhookToken: "a".repeat(32),
+          allowedSenders: ["+15555550123"],
+          t3Command: "/t3",
+          defaultProject: "/repo",
+          operator: "yes",
+        },
+        home,
+      ),
+    ).toThrow(/operator/);
+  });
+});
+
+describe("command check", () => {
+  it("asks JEV one yes/no question about the text", () => {
+    const request = commandCheckRequest("merge 88");
+    expect(request.state).toEqual({ text: "merge 88" });
+    expect(Object.keys(request.questions)).toEqual(["is_command"]);
+    expect(request.questions.is_command.type).toBe("noul");
+  });
+
+  it("treats a text as a command only when JEV is confident", () => {
+    const answer = (noul: number) =>
+      JSON.stringify({ answers: { is_command: { type: "noul", noul } } });
+    expect(isConfidentCommand(answer(0.95))).toBe(true);
+    expect(isConfidentCommand(answer(0.8))).toBe(true);
+    expect(isConfidentCommand(answer(0.79))).toBe(false);
+    expect(isConfidentCommand(answer(0.02))).toBe(false);
+    expect(isConfidentCommand("not json")).toBe(false);
+    expect(isConfidentCommand(JSON.stringify({ error: "rate limited" }))).toBe(false);
+  });
+});
+
+describe("texting yourself from more than one address", () => {
+  const config = loadConfig(
+    {
+      blueBubblesUrl: "http://127.0.0.1:1234",
+      blueBubblesPasswordFile: "/fixture/pw",
+      webhookToken: "a".repeat(32),
+      allowedSenders: ["+15555550123", "me@icloud.com"],
+      t3Command: "/t3",
+      defaultProject: "/fixture/projects/app",
+      botHandle: ["+1 (555) 555-0123", "Me@iCloud.com"],
+      replyTo: "+15555550123",
+    },
+    home,
+  );
+  const message = (chat: string, guid: string) => ({
+    type: "new-message",
+    data: {
+      guid,
+      text: "what's running?",
+      isFromMe: false,
+      handle: { address: chat },
+      chats: [{ guid: `any;-;${chat}`, chatIdentifier: chat }],
+    },
+  });
+
+  it("listens to the chat with each of your addresses", () => {
+    expect(config.botHandles).toEqual(["+15555550123", "me@icloud.com"]);
+    expect(incomingFromWebhook(message("+15555550123", "a"), config)?.chatGuid).toBe(
+      "any;-;+15555550123",
+    );
+    expect(incomingFromWebhook(message("me@icloud.com", "b"), config)?.chatGuid).toBe(
+      "any;-;me@icloud.com",
+    );
+    expect(incomingFromWebhook(message("someone@else.com", "c"), config)).toBeUndefined();
+  });
+
+  it("keeps one thread for all of them, filed under the chat replies go to", () => {
+    expect(threadKey(config, "any;-;me@icloud.com")).toBe("any;-;+15555550123");
+    expect(threadKey(config, "any;-;+15555550123")).toBe("any;-;+15555550123");
+    const noReplyTo = loadConfig(
+      {
+        blueBubblesUrl: "http://127.0.0.1:1234",
+        blueBubblesPasswordFile: "/fixture/pw",
+        webhookToken: "a".repeat(32),
+        allowedSenders: ["+15555550123"],
+        t3Command: "/t3",
+        defaultProject: "/fixture/projects/app",
+      },
+      home,
+    );
+    expect(threadKey(noReplyTo, "iMessage;-;+15555550123")).toBe("iMessage;-;+15555550123");
+  });
+
+  it("refuses a list with an entry that isn't an address", () => {
+    expect(() =>
+      loadConfig(
+        {
+          blueBubblesUrl: "http://127.0.0.1:1234",
+          blueBubblesPasswordFile: "/p",
+          webhookToken: "a".repeat(32),
+          allowedSenders: ["+15555550123"],
+          t3Command: "/t3",
+          defaultProject: "/repo",
+          botHandle: ["+15555550123", "nope"],
+        },
+        home,
+      ),
+    ).toThrow(/botHandle/);
+  });
+});
+
+describe("autopilot", () => {
+  const thread = (fields: Record<string, unknown>) => ({
+    threadId: "t-1",
+    title: "Login page",
+    status: "completed",
+    latestRunId: "run-1",
+    settled: false,
+    snoozed: false,
+    ...fields,
+  });
+
+  it("only remembers what is there the first time, so starting up doesn't flood you", () => {
+    const { triggers, seen } = autopilotChanges([thread({})], null, []);
+    expect(triggers).toEqual([]);
+    expect(seen).toEqual({ "t-1": "run-1" });
+  });
+
+  it("picks up a chat whose new run finished, failed or is waiting on you, once", () => {
+    const seen = { "t-1": "run-1", "t-2": "run-1", "t-3": "run-1" };
+    const threads = [
+      thread({ latestRunId: "run-2" }),
+      thread({ threadId: "t-2", status: "waiting", latestRunId: "run-2" }),
+      thread({ threadId: "t-3", status: "failed", latestRunId: "run-2" }),
+    ];
+    const first = autopilotChanges(threads, seen, []);
+    expect(first.triggers.map((trigger) => [trigger.threadId, trigger.status])).toEqual([
+      ["t-1", "completed"],
+      ["t-2", "waiting"],
+      ["t-3", "failed"],
+    ]);
+    expect(autopilotChanges(threads, first.seen, []).triggers).toEqual([]);
+  });
+
+  it("leaves running, settled and snoozed chats and the assistant chat alone", () => {
+    const seen = { "t-1": "run-1", "t-2": "run-1", "t-3": "run-1", op: "run-1" };
+    const threads = [
+      thread({ status: "running", latestRunId: "run-2" }),
+      thread({ threadId: "t-2", settled: true, latestRunId: "run-2" }),
+      thread({ threadId: "t-3", snoozed: true, latestRunId: "run-2" }),
+      thread({ threadId: "op", latestRunId: "run-2" }),
+    ];
+    const next = autopilotChanges(threads, seen, ["op"]);
+    expect(next.triggers).toEqual([]);
+    expect(next.seen["t-1"]).toBe("run-1");
+  });
+
+  it("tells the assistant which chat finished and how to answer", () => {
+    const note = autopilotNote({ threadId: "t-1", title: "Login page", status: "completed" });
+    expect(note).toContain('"Login page" (t-1)');
+    expect(note).toContain("NONE");
+    expect(note).toContain("ASK");
+    expect(note).toContain("DONE");
+  });
+
+  it("needs the assistant on, since the assistant decides each next step", () => {
+    const base = {
+      blueBubblesUrl: "http://127.0.0.1:1234",
+      blueBubblesPasswordFile: "/p",
+      webhookToken: "a".repeat(32),
+      allowedSenders: ["+15555550123"],
+      t3Command: "/t3",
+      defaultProject: "/repo",
+    };
+    expect(() => loadConfig({ ...base, autopilot: true }, home)).toThrow(/autopilot/);
+    expect(loadConfig({ ...base, operator: true, autopilot: true }, home).autopilot).toBe(true);
+  });
+
+  it("texts you only what needs you", () => {
+    expect(autopilotText("NONE")).toBeNull();
+    expect(autopilotText("  none. ")).toBeNull();
+    expect(autopilotText("ASK Login page: which provider?")).toBe("Login page: which provider?");
+    expect(autopilotText("DONE: Hey, I just completed the login page.")).toBe(
+      "Hey, I just completed the login page.",
+    );
+    expect(autopilotText("Sent it the next step.")).toBe("Sent it the next step.");
   });
 });
