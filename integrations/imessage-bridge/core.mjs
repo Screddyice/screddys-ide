@@ -9,7 +9,7 @@ export const HELP_TEXT = [
   "Text me to drive Screddy:",
   "new: <task> — start a thread in your default project",
   "new <project>: <task> — start one in a named project",
-  "status — the current thread's state",
+  "status — what's running, in a few short texts",
   "forget — stop sending texts to the current thread",
   "Anything else goes to the current thread.",
 ].join("\n");
@@ -93,6 +93,11 @@ export function loadConfig(raw, home) {
   if (raw.autopilot === true && raw.operator !== true) {
     fail("autopilot", "needs operator on, because the assistant chat decides each next step");
   }
+  if (raw.proactive !== undefined && typeof raw.proactive !== "boolean") {
+    fail("proactive", "must be true or false");
+  }
+  // Unsolicited texts. Defaults to on when autopilot is on, so existing configs keep their behavior.
+  const proactive = raw.proactive === undefined ? raw.autopilot === true : raw.proactive === true;
   return {
     blueBubblesUrl: raw.blueBubblesUrl.replace(/\/+$/, ""),
     blueBubblesPasswordFile: absolute(raw.blueBubblesPasswordFile, "blueBubblesPasswordFile"),
@@ -109,6 +114,7 @@ export function loadConfig(raw, home) {
     replyTo,
     operator: raw.operator === true,
     autopilot: raw.autopilot === true,
+    proactive,
     jevCommand: raw.jevCommand === undefined ? undefined : absolute(raw.jevCommand, "jevCommand"),
   };
 }
@@ -204,10 +210,24 @@ export function senderFromMessage(data) {
  * Without `botHandle`, isFromMe is dropped; with it, only the 1:1 chat with that address
  * counts, isFromMe included. The caller must drop the bridge's own replies or they loop.
  */
+/** True for iMessage tapbacks and emoji reactions, which the bridge should ignore. */
+export function isReactionMessage(data, type) {
+  if (typeof type === "string" && /reaction|tapback/i.test(type)) return true;
+  const associated = data?.associated_message_type ?? data?.associatedMessageType;
+  if (typeof associated === "number" && Math.abs(associated) >= 2000 && Math.abs(associated) < 3000) {
+    return true;
+  }
+  if (typeof associated === "string" && /^(200[0-9]|2[0-9]{3})$/.test(associated)) return true;
+  if (data?.itemType === "reaction" || data?.isReaction === true) return true;
+  return false;
+}
+
 export function incomingFromWebhook(body, config = {}) {
+  if (typeof body?.type === "string" && /reaction|tapback/i.test(body.type)) return undefined;
   if (body?.type !== "new-message") return undefined;
   const data = body.data;
   if (!data) return undefined;
+  if (isReactionMessage(data, body.type)) return undefined;
   const botHandles = config.botHandles ?? (config.botHandle ? [config.botHandle] : []);
   const chat = data.chats?.[0];
   if (data.isFromMe && botHandles.length === 0) return undefined;
@@ -272,7 +292,7 @@ export function recentTextLog({ windowMs = 30_000, now = Date.now } = {}) {
 export function parseCommand(text) {
   const lower = text.trim().toLowerCase();
   if (lower === "help" || lower === "?") return { kind: "help" };
-  if (lower === "status") return { kind: "status" };
+  if (lower === "status" || isStatusQuestion(text)) return { kind: "status" };
   if (lower === "forget") return { kind: "forget" };
   const start = /^new(?:\s+([\w.-]+))?\s*:\s*([\s\S]*)$/i.exec(text.trim());
   if (start) {
@@ -290,20 +310,32 @@ export const WORKING_NOTICE = "Okay, I'll look into it. Give me a min.";
  * chat that opens with `brief`, and every later plain text goes to it unchanged.
  * Returns null when a plain text has no thread to go to.
  */
-export function routeText(config, command, current, brief) {
+export function routeText(config, command, current, brief, context) {
   if (command.kind === "new") return command;
   if (command.kind !== "send") throw new Error(`"${command.kind}" does not run a thread.`);
-  if (current) return { ...command, threadId: current };
+  const packed =
+    context !== undefined && config.operator
+      ? operatorMessage({
+          brief: current ? "" : brief,
+          summary: context.summary,
+          turns: context.turns,
+          ideState: context.ideState,
+          userText: command.message,
+        })
+      : command.message;
+  if (current) return { ...command, threadId: current, message: packed };
   if (!config.operator) return null;
   return {
     kind: "new",
     project: undefined,
     title: OPERATOR_TITLE,
-    message: `${brief.trim()}\n\n---\n\nMy text: ${command.message}`,
+    message:
+      context === undefined
+        ? `${brief.trim()}\n\n---\n\nMy text: ${command.message}`
+        : packed,
   };
 }
 
-/** Arguments for `t3`. The message itself goes on stdin ("-"), never on the command line. */
 export function threadArgs(config, action) {
   // Without --log-level the CLI can print migration logs to stdout ahead of its JSON.
   const tail = ["-", "--wait", "--json", "--base-dir", config.baseDir, "--log-level", "error"];
@@ -440,7 +472,12 @@ export function autopilotChanges(threads, seen, skip) {
     }
     if (!AUTOPILOT_STATUSES.has(thread.status)) continue;
     if (seen && seen[thread.threadId] !== thread.latestRunId) {
-      triggers.push({ threadId: thread.threadId, title: thread.title, status: thread.status });
+      triggers.push({
+        threadId: thread.threadId,
+        title: thread.title,
+        status: thread.status,
+        latestRunId: thread.latestRunId,
+      });
     }
     next[thread.threadId] = thread.latestRunId;
   }
@@ -461,6 +498,7 @@ export function autopilotNote({ threadId, title, status }) {
     `- If it needs a decision, information or an approval that only I can give, reply "ASK ${title}: <one short question>".`,
     '- If the whole task is done, reply "DONE: Hey, I just completed <what>. <PR links> are merged in and <what> is live." (say "live" only if you checked).',
     "If you already texted DONE for this chat and this step adds nothing new, reply with only NONE.",
+    "Write any ASK or DONE text as short natural plain sentences, no markdown, no links, no t3-thread:// URIs. Split separate thoughts with a line that is only ---.",
     "Follow the ask-first and merging rules from your instructions.",
   ].join("\n");
 }
@@ -491,4 +529,393 @@ export function keyedQueue() {
     });
     return run;
   };
+}
+
+
+/** Running or waiting chats, matching the statuses the Agent Swarm sidebar treats as active. */
+export const ACTIVE_RUN_STATUSES = new Set([
+  "preparing",
+  "queued",
+  "starting",
+  "running",
+  "waiting",
+]);
+
+const STATUS_QUESTION = [
+  /^status$/u,
+  /^what(?:'s|s| is| are)?(?: the)?(?: current)?(?: tasks?| threads?| agents?| chats?)?(?: are)?(?: you)?(?: running| doing| up to)(?: right now)?$/u,
+  /^what(?:'s|s| is)? running(?: right now)?$/u,
+  /^what(?:'s|s| is)?(?: going on| happening)(?: right now)?$/u,
+  /^what(?:'s|s| is)? waiting(?: on me)?$/u,
+  /^(?:how many|any) agents(?: are(?: running| there)?)?(?: right now)?$/u,
+  /^(?:what )?tasks are you running(?: right now)?$/u,
+  /^anything waiting(?: on me)?$/u,
+];
+
+/** True for questions about what's running, waiting, or how many agents are at work. */
+export function isStatusQuestion(text) {
+  const t = text
+    .trim()
+    .toLowerCase()
+    .replace(/[?.!]+$/gu, "")
+    .trim();
+  return STATUS_QUESTION.some((pattern) => pattern.test(t));
+}
+
+/** Turns markdown and t3-thread:// URIs into the plain words that should be texted. */
+export function stripMarkdown(text) {
+  let s = String(text ?? "").replace(/\r\n/gu, "\n");
+  s = s.replace(/\[([^\]]+)\]\((?:t3-thread:[^)]+|https?:[^)]+|mailto:[^)]+)\)/giu, "$1");
+  s = s.replace(/t3-thread:\/\/[^\s)]+/giu, "");
+  s = s.replace(/\bhttps?:\/\/[^\s)]+/giu, "");
+  s = s.replace(/^#{1,6}\s+/gmu, "");
+  s = s.replace(/```(?:\w*\n)?([\s\S]*?)```/gu, "$1");
+  s = s.replace(/`([^`]+)`/gu, "$1");
+  s = s.replace(/\*\*([^*]+)\*\*/gu, "$1");
+  s = s.replace(/__([^_]+)__/gu, "$1");
+  s = s.replace(/(?<!\w)\*([^*]+)\*(?!\w)/gu, "$1");
+  s = s.replace(/(?<!\w)_([^_]+)_(?!\w)/gu, "$1");
+  s = s.replace(/[ \t]+\n/gu, "\n");
+  s = s.replace(/\n{3,}/gu, "\n\n");
+  return s.trim();
+}
+
+/**
+ * One short iMessage per part. Splits on a --- line or a blank line after markdown is stripped.
+ */
+export function splitPlainTexts(text) {
+  const stripped = stripMarkdown(text);
+  if (!stripped) return [];
+  const parts = stripped
+    .split(/\n\s*---\s*\n|\n{2,}/u)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  return parts.length > 0 ? parts : [stripped];
+}
+
+const NUMBER_WORDS = {
+  0: "zero",
+  1: "one",
+  2: "two",
+  3: "three",
+  4: "four",
+  5: "five",
+  6: "six",
+  7: "seven",
+  8: "eight",
+  9: "nine",
+  10: "ten",
+  11: "eleven",
+  12: "twelve",
+};
+
+const countWords = (n) => NUMBER_WORDS[n] ?? String(n);
+
+/**
+ * Live IDE snapshot used in the assistant's context pack and in local status texts.
+ * `threads` are the ones with a run in progress. The texting-assistant thread is flagged
+ * so it can be left out of the task list.
+ */
+export function ideStateFromThreads(
+  threads,
+  { projectNames = {}, assistantThreadIds = [], pending = [], agentCount } = {},
+) {
+  const assistantIds = new Set(assistantThreadIds);
+  const running = [];
+  for (const thread of threads ?? []) {
+    if (!ACTIVE_RUN_STATUSES.has(thread.status)) continue;
+    const title = (thread.title ?? "").trim() || "Untitled thread";
+    const isAssistant = assistantIds.has(thread.threadId) || title === OPERATOR_TITLE;
+    running.push({
+      threadId: thread.threadId,
+      title,
+      project: projectNames[thread.projectId] || thread.projectName || undefined,
+      goal: thread.goal || title,
+      status: thread.status,
+      isAssistant,
+      isSubagent:
+        Boolean(thread.parentThreadId) || thread.relationshipToParent === "subagent",
+    });
+  }
+  const waiting = [];
+  const seenNeed = new Set();
+  const addNeed = (title, need) => {
+    const key = `${title}\n${need}`;
+    if (seenNeed.has(key)) return;
+    seenNeed.add(key);
+    waiting.push({ title, need });
+  };
+  for (const thread of running) {
+    if (thread.status === "waiting") addNeed(thread.title, "it's waiting for an answer");
+  }
+  for (const item of pending) {
+    addNeed(item.title, item.need);
+  }
+  return {
+    threads: running,
+    agentCount: typeof agentCount === "number" ? agentCount : running.length,
+    waiting,
+  };
+}
+
+/** Compact live state for the assistant, in plain lines. */
+export function formatIdeState(state) {
+  if (!state) return "No live IDE state was available.";
+  const lines = [];
+  const work = (state.threads ?? []).filter((thread) => !thread.isAssistant);
+  const assistant = (state.threads ?? []).find((thread) => thread.isAssistant);
+  if (work.length === 0) {
+    lines.push("Running threads: none.");
+  } else {
+    lines.push("Running threads:");
+    for (const thread of work) {
+      const project = thread.project ? ` in ${thread.project}` : "";
+      const goal = thread.goal && thread.goal !== thread.title ? `: ${thread.goal}` : "";
+      lines.push(`- ${thread.title}${project} (${thread.status})${goal}`);
+    }
+  }
+  if (assistant) lines.push(`The texting-assistant chat itself is ${assistant.status}.`);
+  const n = state.agentCount ?? 0;
+  lines.push(
+    n === 1 ? "Agents running: 1." : `Agents running: ${n}, including swarm and child agents.`,
+  );
+  if (!state.waiting?.length) lines.push("Waiting on Shawn: nothing.");
+  else {
+    lines.push("Waiting on Shawn:");
+    for (const item of state.waiting) lines.push(`- ${item.title}: ${item.need}`);
+  }
+  return lines.join("\n");
+}
+
+/**
+ * Natural, separate status texts: one per running thread, one for the agent count,
+ * one for anything waiting on Shawn.
+ */
+export function naturalStatusTexts(state) {
+  const texts = [];
+  const work = (state?.threads ?? []).filter((thread) => !thread.isAssistant);
+  if (work.length === 0) {
+    texts.push("Nothing else is running right now.");
+  } else {
+    for (const thread of work) {
+      const project = thread.project ? ` in ${thread.project}` : "";
+      if (thread.goal && thread.goal !== thread.title) {
+        texts.push(`${thread.title}${project} is ${thread.goal.replace(/\.$/u, "")}.`);
+      } else if (thread.status === "waiting") {
+        texts.push(`${thread.title}${project} is waiting for you.`);
+      } else {
+        texts.push(`${thread.title}${project} is still running.`);
+      }
+    }
+  }
+  const n = state?.agentCount ?? 0;
+  if (n === 0) texts.push("No agents are running right now.");
+  else if (n === 1) texts.push("One agent is running right now.");
+  else texts.push(`${countWords(n).replace(/^\w/u, (c) => c.toUpperCase())} agents are running right now.`);
+  if (!state?.waiting?.length) texts.push("Nothing is waiting on you.");
+  else if (state.waiting.length === 1) {
+    const item = state.waiting[0];
+    texts.push(`One thing is waiting on you. ${item.title}: ${item.need}.`.replace("..", "."));
+  } else {
+    const bits = state.waiting.map((item) => `${item.title}: ${item.need}`).join(" ");
+    texts.push(`${countWords(state.waiting.length).replace(/^\w/u, (c) => c.toUpperCase())} things are waiting on you. ${bits}`);
+  }
+  return texts;
+}
+
+export const MEMORY_MAX_TURNS = 24;
+export const MEMORY_SUMMARY_MAX = 1500;
+
+const oneLine = (text) => text.replace(/\s+/gu, " ").trim();
+
+export function emptyConversation() {
+  return { summary: "", turns: [] };
+}
+
+/** Accepts a stored conversation object, or returns a fresh empty one. */
+export function loadConversation(raw) {
+  if (!raw || typeof raw !== "object") return emptyConversation();
+  const summary = typeof raw.summary === "string" ? raw.summary : "";
+  const turns = [];
+  if (Array.isArray(raw.turns)) {
+    for (const turn of raw.turns) {
+      if (!turn || (turn.role !== "user" && turn.role !== "assistant")) continue;
+      if (typeof turn.text !== "string" || !turn.text.trim()) continue;
+      turns.push({
+        role: turn.role,
+        text: turn.text,
+        at: typeof turn.at === "number" ? turn.at : undefined,
+      });
+    }
+  }
+  return capConversation({ summary, turns });
+}
+
+export function summarizeTurns(previous, turns) {
+  const lines = (turns ?? []).map(
+    (turn) => `${turn.role === "user" ? "Shawn" : "You"}: ${oneLine(turn.text)}`,
+  );
+  const added = lines.join(" ");
+  const base = previous?.trim() ? `${previous.trim()} ${added}` : added;
+  if (base.length <= MEMORY_SUMMARY_MAX) return base;
+  return `… ${base.slice(-MEMORY_SUMMARY_MAX)}`;
+}
+
+export function capConversation(memory, maxTurns = MEMORY_MAX_TURNS) {
+  const turns = memory?.turns ?? [];
+  if (turns.length <= maxTurns) {
+    return { summary: memory?.summary ?? "", turns };
+  }
+  const overflow = turns.slice(0, turns.length - maxTurns);
+  return {
+    summary: summarizeTurns(memory?.summary ?? "", overflow),
+    turns: turns.slice(-maxTurns),
+  };
+}
+
+export function recordTurn(memory, role, text, at) {
+  const current = loadConversation(memory);
+  return capConversation({
+    summary: current.summary,
+    turns: [...current.turns, { role, text, at }],
+  });
+}
+
+/** The block sent to the assistant so it can use recent texts and live IDE state. */
+export function formatContext({ summary, turns = [], ideState } = {}) {
+  const hasSummary = Boolean(summary?.trim());
+  const hasTurns = turns.length > 0;
+  const hasState = ideState !== undefined && ideState !== null;
+  if (!hasSummary && !hasTurns && !hasState) return "";
+  const lines = ["[context]"];
+  if (hasSummary) {
+    lines.push("Earlier conversation:", summary.trim());
+  }
+  if (hasTurns) {
+    lines.push("Recent texts:");
+    for (const turn of turns) {
+      lines.push(`${turn.role === "user" ? "Shawn" : "You"}: ${turn.text}`);
+    }
+  }
+  if (hasState) {
+    lines.push("Live IDE state:", formatIdeState(ideState));
+  }
+  lines.push("[/context]");
+  return lines.join("\n");
+}
+
+/**
+ * The message written into the durable assistant thread: optional opening brief,
+ * the context pack, then the latest text.
+ */
+export function operatorMessage({ brief = "", summary, turns = [], ideState, userText }) {
+  const context = formatContext({ summary, turns, ideState });
+  const my = `My text: ${userText}`;
+  if (brief.trim() && context) return `${brief.trim()}\n\n---\n\n${context}\n\n${my}`;
+  if (brief.trim()) return `${brief.trim()}\n\n---\n\n${my}`;
+  if (context) return `${context}\n\n${my}`;
+  return userText;
+}
+
+export const QUIET_HOURS = {
+  timeZone: "America/Los_Angeles",
+  startHour: 23,
+  endHour: 7,
+};
+
+export function hourInZone(now, timeZone = QUIET_HOURS.timeZone) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    hour: "numeric",
+    hourCycle: "h23",
+  }).formatToParts(now);
+  return Number(parts.find((part) => part.type === "hour")?.value);
+}
+
+/** Quiet hours are 11 PM to 7 AM in America/Los_Angeles, for non-urgent proactive texts. */
+export function isQuietHours(now = new Date(), hours = QUIET_HOURS) {
+  const hour = hourInZone(now, hours.timeZone ?? QUIET_HOURS.timeZone);
+  const start = hours.startHour ?? QUIET_HOURS.startHour;
+  const end = hours.endHour ?? QUIET_HOURS.endHour;
+  return start > end ? hour >= start || hour < end : hour >= start && hour < end;
+}
+
+export function eventNeedsYou(event) {
+  return Boolean(event?.needsYou || event?.kind === "waiting");
+}
+
+export function proactiveEventId(event) {
+  return event?.id ?? `${event?.threadId ?? ""}:${event?.latestRunId ?? event?.kind ?? ""}`;
+}
+
+/**
+ * Whether to text Shawn about an autopilot event, queue it for morning, or drop it.
+ * Urgent items (approvals, questions, sign-ins, a chat waiting on him) go out immediately.
+ */
+export function proactiveDecision({
+  enabled,
+  event,
+  now = new Date(),
+  alreadySent = false,
+} = {}) {
+  if (!enabled) return { action: "drop", reason: "disabled" };
+  if (alreadySent) return { action: "drop", reason: "deduped" };
+  if (eventNeedsYou(event)) return { action: "send", reason: "needs-you" };
+  if (isQuietHours(now)) return { action: "queue", reason: "quiet-hours" };
+  return { action: "send", reason: "now" };
+}
+
+/** Groups a tick's events so urgent and non-urgent updates are each one batch. */
+export function batchProactiveEvents(events) {
+  const urgent = [];
+  const rest = [];
+  for (const event of events ?? []) {
+    if (eventNeedsYou(event)) urgent.push(event);
+    else rest.push(event);
+  }
+  const batches = [];
+  if (urgent.length) batches.push({ urgency: "urgent", events: urgent });
+  if (rest.length) batches.push({ urgency: "normal", events: rest });
+  return batches;
+}
+
+/** Events that can go out now, leaving the rest queued. */
+export function flushProactiveQueue(queue, now = new Date()) {
+  const send = [];
+  const keep = [];
+  for (const item of queue ?? []) {
+    if (eventNeedsYou(item.event) || !isQuietHours(now)) send.push(item);
+    else keep.push(item);
+  }
+  return { send, queue: keep };
+}
+
+/**
+ * Sessions still working according to Agent Sync lines: a session whose last event is not
+ * sessionEnd, reported in the last hour, or still working up to six hours after a prompt.
+ */
+export function runningSyncAgents(
+  events,
+  now,
+  { recentMs = 60 * 60 * 1000, workingMs = 6 * 60 * 60 * 1000 } = {},
+) {
+  const last = new Map();
+  for (const event of events ?? []) {
+    if (typeof event?.sessionId !== "string" || !event.sessionId) continue;
+    const at = typeof event.at === "number" ? event.at : Date.parse(event.at ?? "");
+    if (!Number.isFinite(at)) continue;
+    const previous = last.get(event.sessionId);
+    if (!previous || at >= previous.at) last.set(event.sessionId, { ...event, at });
+  }
+  let count = 0;
+  for (const event of last.values()) {
+    if (event.event === "sessionEnd") continue;
+    const age = now - event.at;
+    if (event.event === "promptSubmit" || event.event === "sessionStart") {
+      if (age <= workingMs) count += 1;
+    } else if (age <= recentMs) {
+      count += 1;
+    }
+  }
+  return count;
 }
