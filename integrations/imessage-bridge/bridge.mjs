@@ -44,6 +44,16 @@ import {
   eventNeedsYou,
   ACTIVE_RUN_STATUSES,
 } from "./core.mjs";
+import {
+  PROVIDERS,
+  allProvidersFailedText,
+  failedProviderKey,
+  fallbackChain,
+  fallbackNote,
+  isProviderSessionFailure,
+  parseProviderSwitch,
+  switchedText,
+} from "./providers.mjs";
 
 const MAX_BODY_BYTES = 1024 * 1024;
 const SEEN_LIMIT = 500;
@@ -325,6 +335,74 @@ async function replyParts(context, incomingChatGuid, memoryKey, text) {
   return parts;
 }
 
+/** Which provider each chat asked for ("use Claude"), kept apart from the chat state file. */
+function providerPrefs(path) {
+  let data = {};
+  try {
+    data = JSON.parse(NodeFS.readFileSync(path, "utf8")) ?? {};
+  } catch (error) {
+    if (error.code !== "ENOENT") log(`ignored an unreadable ${NodePath.basename(path)}`);
+  }
+  return {
+    get: (chatKey) => (PROVIDERS[data[chatKey]] ? data[chatKey] : undefined),
+    set: (chatKey, provider) => {
+      data = { ...data, [chatKey]: provider };
+      const temp = `${path}.${process.pid}.tmp`;
+      NodeFS.writeFileSync(temp, JSON.stringify(data, null, 2), { mode: 0o600 });
+      NodeFS.renameSync(temp, path);
+    },
+  };
+}
+
+const withProvider = (action, key) =>
+  action.kind === "new" && PROVIDERS[key]
+    ? { ...action, provider: PROVIDERS[key].instanceId, model: PROVIDERS[key].model }
+    : action;
+
+/**
+ * Runs one assistant turn. A new chat starts on the provider you picked. When the provider can't
+ * open a session (signed out, crashed, quota), the turn is retried in a fresh chat on Claude,
+ * then Cursor, and later texts stay on whichever one worked.
+ * `fresh()` builds the same turn as a brand-new chat, opening brief included.
+ */
+async function runAssistant(context, chatKey, action, fresh) {
+  const { config, threads, bridgeRuns, providers } = context;
+  const preferred = providers.get(chatKey);
+  const first = preferred ? withProvider(action, preferred) : action;
+  let args;
+  try {
+    args = threadArgs(config, first);
+  } catch (error) {
+    return { text: error.message };
+  }
+  const ran = await runT3(config, args, first.message);
+  bridgeRuns.add(runIdFromRun(ran.stdout));
+  if (!isProviderSessionFailure(ran)) {
+    const result = replyFromRun(ran);
+    if (result.threadId) threads.set(chatKey, result.threadId);
+    return result;
+  }
+  const failed = failedProviderKey(ran) ?? preferred ?? "grok";
+  const tried = [failed];
+  for (const next of fallbackChain(failed)) {
+    tried.push(next);
+    const from = PROVIDERS[failed]?.label ?? failed;
+    log(`${from} could not open a session; retrying on ${PROVIDERS[next].label}`);
+    const retry = withProvider(fresh(), next);
+    const again = await runT3(config, threadArgs(config, retry), retry.message);
+    bridgeRuns.add(runIdFromRun(again.stdout));
+    if (isProviderSessionFailure(again)) continue;
+    const result = replyFromRun(again);
+    if (result.threadId) {
+      threads.set(chatKey, result.threadId);
+      providers.set(chatKey, next);
+    }
+    return { ...result, text: `${fallbackNote(failed, next)}\n---\n${result.text}` };
+  }
+  log(`no provider could open a session (${tried.join(", ")})`);
+  return { text: allProvidersFailedText(tried) };
+}
+
 async function handle(context, incoming) {
   const { config, password, threads, brief } = context;
   const command = parseCommand(incoming.text);
@@ -339,6 +417,15 @@ async function handle(context, incoming) {
         ? "OK. Your next text starts a fresh assistant chat."
         : "OK. Start the next thread with new: <task>.",
     );
+  }
+
+  const switchTo = config.operator ? parseProviderSwitch(incoming.text) : undefined;
+  if (switchTo) {
+    context.providers.set(key, switchTo.provider);
+    // Detach the old chat so the next turn opens a fresh one on the new provider; the
+    // conversation memory stays, so the new chat still has the context.
+    if (threads.get(key)) threads.set(key, undefined);
+    if (!switchTo.rest) return reply(switchedText(switchTo.provider));
   }
 
   const current = threads.get(key);
@@ -364,19 +451,18 @@ async function handle(context, incoming) {
     threads.setConversation(key, recordTurn(memory, "user", incoming.text, Date.now()));
   }
 
-  let args;
-  try {
-    args = threadArgs(config, action);
-  } catch (error) {
-    return reply(error.message);
-  }
   if (action.kind === "new" && !config.operator) {
     await reply("Started. I'll text you when the agent finishes.");
   }
-  const ran = await runT3(config, args, action.message);
-  context.bridgeRuns.add(runIdFromRun(ran.stdout));
-  const result = replyFromRun(ran);
-  if (result.threadId) threads.set(key, result.threadId);
+  const fresh = () =>
+    action.kind === "new"
+      ? action
+      : routeText(config, sendCommand, undefined, brief, {
+          summary: memory.summary,
+          turns: memory.turns,
+          ideState,
+        }) ?? action;
+  const result = await runAssistant(context, key, action, fresh);
   return reply(result.text);
 }
 
@@ -532,10 +618,14 @@ function startAutopilot(context, enqueue) {
         brief,
         { summary: memory.summary, turns: memory.turns, ideState },
       );
-      const ran = await runT3(config, threadArgs(config, action), action.message);
-      bridgeRuns.add(runIdFromRun(ran.stdout));
-      const result = replyFromRun(ran);
-      if (result.threadId) threads.set(chatGuid, result.threadId);
+      const note = { kind: "send", message: autopilotNote(trigger) };
+      const result = await runAssistant(context, chatGuid, action, () =>
+        routeText(config, note, undefined, brief, {
+          summary: memory.summary,
+          turns: memory.turns,
+          ideState,
+        }),
+      );
       const text = autopilotText(result.text);
       if (text) {
         await deliver(
@@ -596,6 +686,9 @@ function serve() {
     config,
     password,
     threads: bridgeState(statePath),
+    providers: providerPrefs(
+      NodePath.join(NodePath.dirname(statePath), "imessage-bridge-providers.json"),
+    ),
     outbound,
     brief,
     bridgeRuns,

@@ -348,7 +348,8 @@ export function threadArgs(config, action) {
       throw new Error(`No project named "${action.project}" in the bridge config.`);
   }
   const title = action.title ? ["--title", action.title] : [];
-  return ["thread", "start", project, ...title, ...tail];
+  const provider = action.provider ? ["--provider", action.provider, "--model", action.model] : [];
+  return ["thread", "start", project, ...title, ...provider, ...tail];
 }
 
 const shorten = (text) =>
@@ -378,8 +379,39 @@ export function replyFromRun({ code, stdout, stderr }) {
   if (result.status === "completed") {
     return { threadId, text: shorten(result.reply?.trim() || "Done, with no reply text.") };
   }
-  const reason = result.error ? `: ${result.error}` : ".";
-  return { threadId, text: shorten(`The run stopped (${result.status})${reason}`) };
+  return { threadId, text: shorten(plainRunFailure(result.status, result.error)) };
+}
+
+// Ids, session keys and run keys mean nothing in a text message.
+const RAW_ID =
+  /\b(?:provider-(?:session|instance):\S+|run:\S+|thread:\S+|mcp(?::|%3A)\S+|t3-thread:\/\/\S+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/giu;
+
+/** A plain sentence for a run that didn't finish, with no raw ids or error class names. */
+export function plainRunFailure(status, error) {
+  const detail = typeof error === "string" ? error : "";
+  if (status === "interrupted" || status === "cancelled" || status === "canceled") {
+    return "That run was stopped before it finished. Text me again to pick it back up.";
+  }
+  if (
+    /provider session|provider instance|open .*session|did not advertise|authentication required|ACP transport|not (?:signed|logged) in/iu.test(
+      detail,
+    )
+  ) {
+    return "The assistant couldn't start its model just now, so that didn't run. Text me again, or say use Claude.";
+  }
+  if (/credit|quota|usage limit|rate limit|too many requests|429/iu.test(detail)) {
+    return "The model is out of usage right now, so that didn't run. Say use Claude or use Cursor to switch.";
+  }
+  const cleaned = detail
+    .replace(RAW_ID, "")
+    .replace(/\b[A-Z][A-Za-z]+(?:Error|Exception)\b:?/gu, "")
+    .replace(/\s+/gu, " ")
+    .replace(/\s+([.,:;])/gu, "$1")
+    .trim()
+    .replace(/[.:\s]+$/u, "");
+  return cleaned
+    ? `That run didn't finish: ${cleaned}.`
+    : "That run didn't finish. Open Screddy to see what happened.";
 }
 
 /** The run id a finished `t3 thread … --json` printed on its last line. */
