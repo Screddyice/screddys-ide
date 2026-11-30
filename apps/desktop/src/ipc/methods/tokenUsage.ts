@@ -39,10 +39,22 @@ interface UsageMenuActions {
 
 const SNAPSHOT_POLL = "30 seconds";
 
+/**
+ * Token Monitor's tray mode ignores plain activation (`open -b`), so the SR logo relaunches it
+ * with --show-popover: the running copy opens its popover and the new process exits at once.
+ */
+export const TOKEN_MONITOR_OPEN_ARGS = [
+  "-n",
+  "-b",
+  TOKEN_MONITOR_BUNDLE_ID,
+  "--args",
+  "--show-popover",
+] as const;
+
 function openTokenMonitor() {
   NodeChildProcess.execFile(
     "/usr/bin/open",
-    ["-b", TOKEN_MONITOR_BUNDLE_ID],
+    [...TOKEN_MONITOR_OPEN_ARGS],
     { timeout: 5_000 },
     () => {},
   );
@@ -72,16 +84,41 @@ function periodMenu(label: string, usage: DesktopTokenUsagePeriod): MenuItemCons
   };
 }
 
+const COMPACT_UNITS = [
+  ["", 1],
+  ["K", 1e3],
+  ["M", 1e6],
+  ["B", 1e9],
+  ["T", 1e12],
+] as const;
+
+/** At most two significant digits and one unit letter: 4.4M, 12M, 950K, 0. */
+export function compactCount(value: number): string {
+  if (!Number.isFinite(value)) return "0";
+  let unit = 0;
+  while (unit < COMPACT_UNITS.length - 1 && Math.abs(value) >= COMPACT_UNITS[unit + 1]![1]) unit++;
+  const render = (index: number) => {
+    const scaled = value / COMPACT_UNITS[index]![1];
+    const text =
+      index > 0 && Math.abs(scaled) < 10
+        ? scaled.toFixed(1).replace(/\.0$/, "")
+        : String(Math.round(scaled));
+    return { text, rounded: Math.abs(Number(text)) };
+  };
+  let out = render(unit);
+  // 999.6K rounds to "1000K"; say 1M instead.
+  if (out.rounded >= 1000 && unit < COMPACT_UNITS.length - 1) out = render(++unit);
+  return `${out.text}${COMPACT_UNITS[unit]![0]}`;
+}
+
 /**
- * The text beside the menu bar logo: today's token total, then the throughput once a second
- * usage read has measured it. Nothing until usage has loaded.
+ * The text beside the menu bar logo: only the throughput, compact ("4.4M/m"), so the item stays
+ * narrow enough to keep out of the menu bar's overflow. Today's total lives in the tooltip and
+ * menu. Nothing until a second usage read has measured the rate.
  */
 export function usageTrayTitle({ summary }: DesktopTokenUsageMenuState): string {
-  if (summary === null) return "";
-  const today = formatTokens(summary.today.totalTokens);
-  return summary.tokensPerMinute === undefined
-    ? today
-    : `${today} · ${formatTokens(summary.tokensPerMinute)}/min`;
+  if (summary === null || summary.tokensPerMinute === undefined) return "";
+  return `${compactCount(summary.tokensPerMinute)}/m`;
 }
 
 /** The menu bar icon's tooltip: today's tokens, then the throughput once it is measured. */
@@ -160,7 +197,8 @@ function startTokenUsageTray(iconPath: string, actions: UsageMenuActions) {
     const current = JSON.stringify([usage, monitor.map((item) => item.label ?? item.type)]);
     if (current === previous) return;
     menu = Menu.buildFromTemplate(usageMenuTemplate(usage, actions, monitor));
-    // Today's total and the throughput sit beside the logo; the breakdown stays in the menu.
+    // Only the compact throughput sits beside the logo; today's total and the breakdown stay in
+    // the tooltip and menu.
     // Fixed-width digits keep the item from shifting as the count changes.
     tray.setTitle(usageTrayTitle(usage), { fontType: "monospacedDigit" });
     tray.setToolTip(usageTrayTooltip(usage));
