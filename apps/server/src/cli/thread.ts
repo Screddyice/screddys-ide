@@ -562,31 +562,48 @@ const decodeThreadId = (value: string) =>
     Effect.mapError(() => new ThreadUsageError({ detail: `'${value}' is not a thread id.` })),
   );
 
+/** Every thread in one project, or in all of them, newest first. */
+export const listThreads = Effect.fn("cli.thread.listThreads")(function* (
+  tools: Pick<ThreadTools, "call">,
+  target: { readonly projectId: ProjectId } | { readonly allProjects: true },
+) {
+  const threads: Array<OrchestratorMcpThreadListItem> = [];
+  let cursor: number | null = 0;
+  while (cursor !== null) {
+    const page: OrchestratorMcpThreadListResult = yield* tools.call(
+      "t3_thread_list",
+      { ...target, includeSubagents: false, limit: 100, cursor },
+      OrchestratorMcpThreadListResult,
+    );
+    threads.push(...page.threads);
+    cursor = page.nextCursor;
+  }
+  return threads;
+});
+
 const threadListCommand = Command.make("list", {
   ...projectLocationFlags,
   project: Flag.String("project").pipe(
     Flag.withDescription("Project id or a path inside the project. Defaults to this directory."),
     Flag.withDefault("."),
   ),
+  allProjects: Flag.Boolean("all-projects").pipe(
+    Flag.withDescription("List threads in every project instead of one."),
+    Flag.withDefault(false),
+  ),
   json: jsonFlag,
 }).pipe(
-  Command.withDescription("List a project's threads, newest first."),
+  Command.withDescription("List a project's threads, or every project's, newest first."),
   Command.withHandler((flags) =>
     withThreadTools(
       flags,
       Effect.fn("cli.thread.list")(function* (tools) {
-        const project = yield* resolveProject(tools, flags.project);
-        const threads: Array<OrchestratorMcpThreadListItem> = [];
-        let cursor: number | null = 0;
-        while (cursor !== null) {
-          const page: OrchestratorMcpThreadListResult = yield* tools.call(
-            "t3_thread_list",
-            { projectId: project.id, includeSubagents: false, limit: 100, cursor },
-            OrchestratorMcpThreadListResult,
-          );
-          threads.push(...page.threads);
-          cursor = page.nextCursor;
-        }
+        const threads = yield* listThreads(
+          tools,
+          flags.allProjects
+            ? { allProjects: true }
+            : { projectId: (yield* resolveProject(tools, flags.project)).id },
+        );
         if (flags.json) {
           return yield* printJson(threads);
         }

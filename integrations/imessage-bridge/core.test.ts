@@ -12,6 +12,9 @@ import {
   replyFromRun,
   routeText,
   threadKey,
+  autopilotChanges,
+  autopilotNote,
+  autopilotText,
   commandCheckRequest,
   isConfidentCommand,
   sentMessageLog,
@@ -539,5 +542,83 @@ describe("texting yourself from more than one address", () => {
         home,
       ),
     ).toThrow(/botHandle/);
+  });
+});
+
+describe("autopilot", () => {
+  const thread = (fields: Record<string, unknown>) => ({
+    threadId: "t-1",
+    title: "Login page",
+    status: "completed",
+    latestRunId: "run-1",
+    settled: false,
+    snoozed: false,
+    ...fields,
+  });
+
+  it("only remembers what is there the first time, so starting up doesn't flood you", () => {
+    const { triggers, seen } = autopilotChanges([thread({})], null, []);
+    expect(triggers).toEqual([]);
+    expect(seen).toEqual({ "t-1": "run-1" });
+  });
+
+  it("picks up a chat whose new run finished, failed or is waiting on you, once", () => {
+    const seen = { "t-1": "run-1", "t-2": "run-1", "t-3": "run-1" };
+    const threads = [
+      thread({ latestRunId: "run-2" }),
+      thread({ threadId: "t-2", status: "waiting", latestRunId: "run-2" }),
+      thread({ threadId: "t-3", status: "failed", latestRunId: "run-2" }),
+    ];
+    const first = autopilotChanges(threads, seen, []);
+    expect(first.triggers.map((trigger) => [trigger.threadId, trigger.status])).toEqual([
+      ["t-1", "completed"],
+      ["t-2", "waiting"],
+      ["t-3", "failed"],
+    ]);
+    expect(autopilotChanges(threads, first.seen, []).triggers).toEqual([]);
+  });
+
+  it("leaves running, settled and snoozed chats and the assistant chat alone", () => {
+    const seen = { "t-1": "run-1", "t-2": "run-1", "t-3": "run-1", op: "run-1" };
+    const threads = [
+      thread({ status: "running", latestRunId: "run-2" }),
+      thread({ threadId: "t-2", settled: true, latestRunId: "run-2" }),
+      thread({ threadId: "t-3", snoozed: true, latestRunId: "run-2" }),
+      thread({ threadId: "op", latestRunId: "run-2" }),
+    ];
+    const next = autopilotChanges(threads, seen, ["op"]);
+    expect(next.triggers).toEqual([]);
+    expect(next.seen["t-1"]).toBe("run-1");
+  });
+
+  it("tells the assistant which chat finished and how to answer", () => {
+    const note = autopilotNote({ threadId: "t-1", title: "Login page", status: "completed" });
+    expect(note).toContain('"Login page" (t-1)');
+    expect(note).toContain("NONE");
+    expect(note).toContain("ASK");
+    expect(note).toContain("DONE");
+  });
+
+  it("needs the assistant on, since the assistant decides each next step", () => {
+    const base = {
+      blueBubblesUrl: "http://127.0.0.1:1234",
+      blueBubblesPasswordFile: "/p",
+      webhookToken: "a".repeat(32),
+      allowedSenders: ["+15555550123"],
+      t3Command: "/t3",
+      defaultProject: "/repo",
+    };
+    expect(() => loadConfig({ ...base, autopilot: true }, home)).toThrow(/autopilot/);
+    expect(loadConfig({ ...base, operator: true, autopilot: true }, home).autopilot).toBe(true);
+  });
+
+  it("texts you only what needs you", () => {
+    expect(autopilotText("NONE")).toBeNull();
+    expect(autopilotText("  none. ")).toBeNull();
+    expect(autopilotText("ASK Login page: which provider?")).toBe("Login page: which provider?");
+    expect(autopilotText("DONE: Hey, I just completed the login page.")).toBe(
+      "Hey, I just completed the login page.",
+    );
+    expect(autopilotText("Sent it the next step.")).toBe("Sent it the next step.");
   });
 });
