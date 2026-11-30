@@ -16,6 +16,7 @@ import {
   autopilotNote,
   autopilotText,
   assistantWakeReports,
+  settledAssistantRun,
   runIdFromRun,
   commandCheckRequest,
   isConfidentCommand,
@@ -691,5 +692,19 @@ describe("recentTextLog", () => {
     expect(recent.isRepeat("chat-a", "yes")).toBe(false);
     clock = 31_000;
     expect(recent.isRepeat("chat-a", "yes")).toBe(false);
+  });
+});
+
+describe("settledAssistantRun", () => {
+  it("only counts a run as looked at once it has finished, so an unfinished one is read again", () => {
+    expect(settledAssistantRun({ latestRunId: "run-19", status: "running" }, "run-18")).toBe(
+      "run-18",
+    );
+    expect(settledAssistantRun({ latestRunId: "run-19", status: "completed" }, "run-18")).toBe(
+      "run-19",
+    );
+    expect(settledAssistantRun({ latestRunId: "run-19", status: "failed" }, "run-18")).toBe(
+      "run-19",
+    );
   });
 });
