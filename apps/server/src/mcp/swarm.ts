@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
+import { CurrentSelfPromptSite } from "../selfPrompt/SelfPromptJudge.ts";
 import type { OrchestratorMcpServiceShape } from "./OrchestratorMcpService.ts";
 
 type SwarmService = Pick<OrchestratorMcpServiceShape, "capabilities" | "delegateTask">;
@@ -41,13 +42,18 @@ export const runSwarm = Effect.fn("swarm.run")(function* (
     const target = targets[index % targets.length]!;
     const title = part.title ?? `Part ${index + 1}`;
     const outcome = yield* Effect.result(
-      service.delegateTask(scope, {
-        task: part.task,
-        title,
-        target,
-        isolation: input.isolation ?? "worktree",
-        mode: "async",
-      }),
+      service
+        .delegateTask(scope, {
+          task: part.task,
+          title,
+          target,
+          isolation: input.isolation ?? "worktree",
+          mode: "async",
+        })
+        .pipe(
+          // Each part's prompt goes through the self-prompt judge as a swarm part.
+          Effect.provideService(CurrentSelfPromptSite, "swarm_part"),
+        ),
     );
     if (outcome._tag === "Failure") {
       failed.push({

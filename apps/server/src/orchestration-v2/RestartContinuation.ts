@@ -14,6 +14,8 @@ import * as Effect from "effect/Effect";
 import type { ProjectionRuntimeRecoveryState } from "./ProjectionStore.ts";
 
 import * as ServerSettings from "../serverSettings.ts";
+import * as SelfPromptJudge from "../selfPrompt/SelfPromptJudge.ts";
+import { selfPromptGoal } from "../selfPrompt/SelfPromptCore.ts";
 import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import {
@@ -299,12 +301,29 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     );
     const noteText =
       note.work.length === 0 ? undefined : restartCancelledBackgroundWorkNote(note.work);
-    const text =
+    const baselineText =
       noteText === undefined
         ? CONTINUE_PROMPT
         : note.settled
           ? noteText
           : `${noteText}\n\n${CONTINUE_PROMPT}`;
+    // Resuming is a prompt the IDE writes for itself: let the judge sharpen it for this thread,
+    // keeping the safety wording word for word. A settled note only reports, so it stays as is.
+    const text = note.settled
+      ? baselineText
+      : (yield* (yield* SelfPromptJudge.SelfPromptJudge).choose({
+          site: "restart_continuation",
+          goal: selfPromptGoal(projection.thread.title, sourceMessage?.text),
+          baseline: baselineText,
+          mustKeep: CONTINUE_PROMPT,
+          priorFailures: chainLength + 1,
+          route: {
+            instanceId: source.modelSelection.instanceId,
+            model: source.modelSelection.model ?? null,
+            source: "thread",
+          },
+          threadId: input.threadId,
+        })).text;
     yield* threads
       .dispatch({
         type: "message.dispatch",

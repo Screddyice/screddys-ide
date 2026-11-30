@@ -110,6 +110,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as SelfPromptJudge from "../selfPrompt/SelfPromptJudge.ts";
 import {
   clientModeCeiling,
   type McpInvocationScope,
@@ -1039,6 +1040,7 @@ const make = Effect.gen(function* () {
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
+  const selfPrompt = yield* SelfPromptJudge.SelfPromptJudge;
 
   const requireProject = (projectId: ProjectId) =>
     projects.getById(projectId).pipe(
@@ -2454,6 +2456,22 @@ const make = Effect.gen(function* () {
         }
         workspaceStrategy = { type: "worktree", baseRef: base.commitSha, startFromOrigin: false };
       }
+      // The task prompt is one the IDE writes for its own agent: Screddy's model drafts
+      // alternatives, JEV picks the best for the routed model and decides whether Smart Agents
+      // lessons go in first. A retry keeps the prompt its accepted delegation already used.
+      const task = isRetryOfAcceptedDelegation
+        ? taskPrompt(input)
+        : (yield* selfPrompt.choose({
+            site: yield* SelfPromptJudge.CurrentSelfPromptSite,
+            goal: [parent.thread.title, input.title].filter(Boolean).join(": ") || "Delegated task",
+            baseline: taskPrompt(input),
+            route: {
+              instanceId: target.modelSelection.instanceId,
+              model: target.modelSelection.model ?? null,
+              source: input.target === undefined ? "ide-default" : "delegate-target",
+            },
+            threadId: scope.thread.threadId,
+          })).text;
       // ThreadManagementService.dispatch is the chokepoint for this command
       // type's own enablement check, using the same command id and its
       // receipt-replay exemption, so no separate assert runs here.
@@ -2466,7 +2484,7 @@ const make = Effect.gen(function* () {
           parentThreadId: scope.thread.threadId,
           parentRunId: parentRun.id,
           parentNodeId: parentRun.rootNodeId,
-          task: taskPrompt(input),
+          task,
           ...(input.title === undefined ? {} : { title: input.title }),
           modelSelection: target.modelSelection,
           runtimeMode,
