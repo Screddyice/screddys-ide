@@ -34,6 +34,8 @@ import {
   hasInternalIds,
   hasContradictoryAgentCount,
   isInternalWork,
+  isAutomatedChat,
+  redactLogText,
   isMeaningfulProactiveEvent,
   looksLikeHelpMenu,
   ideStateFromThreads,
@@ -1383,6 +1385,81 @@ describe("meaningful proactive events", () => {
     expect(burst[3]).toBe("Nothing needs you right now.");
     for (const text of burst) expect(hasInternalIds(text)).toBe(false);
     expect(hasContradictoryAgentCount(burst)).toBe(false);
+  });
+});
+
+describe("automated and harness chats", () => {
+  it("does not treat test or harness chats as user-facing work or proactive texts", () => {
+    expect(isAutomatedChat({ title: "Grok session check (auto test)" })).toBe(true);
+    expect(isInternalWork("Grok session check (auto test)")).toBe(true);
+    expect(
+      isMeaningfulProactiveEvent({
+        kind: "completed",
+        title: "Grok session check (auto test)",
+        text: "OK",
+      }),
+    ).toBe(false);
+    expect(
+      isMeaningfulProactiveEvent({
+        kind: "completed",
+        title: "Texting assistant",
+        text: "I just completed starting another texting assistant.",
+      }),
+    ).toBe(false);
+    expect(
+      isAutomatedChat({
+        title: "Login page",
+        project: "/Users/screddy/projects/_workspace/ide-grok-fix",
+      }),
+    ).toBe(true);
+    expect(isAutomatedChat({ title: "Login page" })).toBe(false);
+    expect(
+      isMeaningfulProactiveEvent({
+        kind: "completed",
+        title: "Login page",
+        text: "The login page is live.",
+      }),
+    ).toBe(true);
+  });
+
+  it("does not hand test chats or extra texting-assistant threads to autopilot", () => {
+    const { triggers } = autopilotChanges(
+      [
+        { threadId: "t-live", title: "Texting assistant", status: "completed", latestRunId: "r1" },
+        { threadId: "t-clone", title: "Texting assistant", status: "completed", latestRunId: "r2" },
+        {
+          threadId: "t-probe",
+          title: "Grok session check (auto test)",
+          status: "completed",
+          latestRunId: "r3",
+        },
+        { threadId: "t-real", title: "Login page", status: "completed", latestRunId: "r4" },
+      ],
+      {},
+      ["t-live"],
+    );
+    expect(triggers.map((thread) => thread.threadId)).toEqual(["t-real"]);
+  });
+});
+
+describe("log redaction", () => {
+  it("never prints env values for secret-looking keys", () => {
+    const env = {
+      TMN_COMPOSIO_API_KEY: "composio-secret-value",
+      NEBOS_OS_BEARER_TOKEN: "neb-secret-value",
+      PATH: "/usr/bin",
+    };
+    expect(redactLogText("TMN_COMPOSIO_API_KEY=composio-secret-value leaked", env)).toBe(
+      "TMN_COMPOSIO_API_KEY=<redacted> leaked",
+    );
+    expect(redactLogText("token neb-secret-value in a sentence", env)).not.toContain(
+      "neb-secret-value",
+    );
+    expect(redactLogText("token neb-secret-value in a sentence", env)).toContain("<redacted>");
+    expect(redactLogText('{"NEBOS_OS_BEARER_TOKEN":"neb-secret-value"}', env)).toBe(
+      '{"NEBOS_OS_BEARER_TOKEN":"<redacted>"}',
+    );
+    expect(redactLogText("PATH=/usr/bin is fine", env)).toBe("PATH=/usr/bin is fine");
   });
 });
 

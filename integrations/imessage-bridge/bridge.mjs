@@ -60,6 +60,7 @@ import {
   friendlyFailureText,
   isSwitchConfirmation,
   SWITCHABLE_FAILURES,
+  redactLogText,
 } from "./core.mjs";
 
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -67,7 +68,7 @@ const SEEN_LIMIT = 500;
 const AUTOPILOT_INTERVAL_MS = 20_000;
 const OFFER_TTL_MS = 30 * 60 * 1000;
 
-const log = (line) => console.log(`[imessage-bridge] ${line}`);
+const log = (line) => console.log(`[imessage-bridge] ${redactLogText(line)}`);
 
 /** The bridge's only ways out: the t3 CLI and BlueBubbles. Tests swap these for fakes. */
 export const bridgeIo = {
@@ -963,7 +964,9 @@ const isMain =
 if (isMain) {
   if (process.argv.includes("webhook-url")) {
     const { config } = readConfig();
-    console.log(`http://${config.listenHost}:${config.listenPort}${webhookPath(config)}`);
+    console.log(
+      redactLogText(`http://${config.listenHost}:${config.listenPort}${webhookPath(config)}`),
+    );
   } else {
     serve();
   }

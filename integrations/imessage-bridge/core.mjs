@@ -2,6 +2,8 @@
 // bridge.mjs does the I/O.
 import * as NodePath from "node:path";
 
+import { isProviderSessionFailure } from "./providers.mjs";
+
 const MAX_REPLY_CHARS = 4000;
 const MORE = "\n\n… Open Screddy for the rest.";
 
@@ -368,9 +370,13 @@ export function threadArgs(config, action) {
       throw new Error(`No project named "${action.project}" in the bridge config.`);
   }
   const title = action.title ? ["--title", action.title] : [];
-  const model = action.model
-    ? ["--provider", action.model.provider, "--model", action.model.model]
-    : [];
+  // The texting chat passes { provider, model }. The session fallback passes them as strings.
+  const model =
+    action.model && typeof action.model === "object"
+      ? ["--provider", action.model.provider, "--model", action.model.model]
+      : action.provider
+        ? ["--provider", action.provider, "--model", action.model]
+        : [];
   return ["thread", "start", project, ...title, ...model, ...tail];
 }
 
@@ -408,6 +414,21 @@ export function replyFromRun({ code, stdout, stderr }) {
   if (failure !== "other") {
     return { threadId, failure, detail, text: friendlyFailureText(failure) };
   }
+  // A provider that could not open a session gets a plain sentence here. The bridge offers
+  // a switch afterwards. session/load and other task failures stay on the generic path.
+  if (
+    isProviderSessionFailure({ code, stdout }) &&
+    /provider session|provider-instance|ProviderSessionOpenError|ProviderAdapterOpenSessionError/iu.test(
+      detail,
+    )
+  ) {
+    return {
+      threadId,
+      failure: "unavailable",
+      detail,
+      text: plainRunFailure(result.status, detail),
+    };
+  }
   return {
     threadId,
     failure,
@@ -417,6 +438,37 @@ export function replyFromRun({ code, stdout, stderr }) {
         ? "That run was stopped before it finished."
         : "That didn't work on Screddy's side. Try again in a bit.",
   };
+}
+
+const RAW_ID =
+  /\b(?:provider-(?:session|instance):\S+|run:\S+|thread:\S+|mcp(?::|%3A)\S+|t3-thread:\/\/\S+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/giu;
+
+/** A plain sentence for a run that didn't finish, with no raw ids or error class names. */
+export function plainRunFailure(status, error) {
+  const detail = typeof error === "string" ? error : "";
+  if (status === "interrupted" || status === "cancelled" || status === "canceled") {
+    return "That run was stopped before it finished. Text me again to pick it back up.";
+  }
+  if (
+    /provider session|provider instance|open .*session|did not advertise|authentication required|ACP transport|not (?:signed|logged) in/iu.test(
+      detail,
+    )
+  ) {
+    return "The assistant couldn't start its model just now, so that didn't run. Text me again, or say use Claude.";
+  }
+  if (/credit|quota|usage limit|rate limit|too many requests|429/iu.test(detail)) {
+    return "The model is out of usage right now, so that didn't run. Say use Claude or use Cursor to switch.";
+  }
+  const cleaned = detail
+    .replace(RAW_ID, "")
+    .replace(/\b[A-Z][A-Za-z]+(?:Error|Exception)\b:?/gu, "")
+    .replace(/\s+/gu, " ")
+    .replace(/\s+([.,:;])/gu, "$1")
+    .trim()
+    .replace(/[.:\s]+$/u, "");
+  return cleaned
+    ? `That run didn't finish: ${cleaned}.`
+    : "That run didn't finish. Open Screddy to see what happened.";
 }
 
 const FAILURE_PATTERNS = [
@@ -838,11 +890,53 @@ export function isOperatorThread(thread, operatorThreadIds = []) {
   );
 }
 
+const SECRET_ENV_NAME = /(?:TOKEN|API_KEY|SECRET|PASSWORD|BEARER|CREDENTIAL|PASSWD)/i;
+
+/**
+ * Strips secret env values out of a log line. Uses this process's env when `env` is omitted.
+ * Never log the env object itself.
+ */
+export function redactLogText(text, env = process.env) {
+  let s = String(text ?? "");
+  const values = Object.entries(env ?? {})
+    .filter(
+      ([name, value]) =>
+        SECRET_ENV_NAME.test(name) && typeof value === "string" && value.length >= 4,
+    )
+    .map(([, value]) => value)
+    .sort((a, b) => b.length - a.length);
+  for (const value of values) {
+    s = s.split(value).join("<redacted>");
+  }
+  s = s.replace(
+    /\b([A-Z][A-Z0-9_]*(?:TOKEN|API_KEY|SECRET|PASSWORD|BEARER|CREDENTIAL|PASSWD)[A-Z0-9_]*)\s*[=:]\s*(?:"[^"]*"|'[^']*'|\S+)/g,
+    "$1=<redacted>",
+  );
+  s = s.replace(
+    /"([A-Z][A-Z0-9_]*(?:TOKEN|API_KEY|SECRET|PASSWORD|BEARER|CREDENTIAL|PASSWD)[A-Z0-9_]*)"\s*:\s*"(?:\\.|[^"\\])*"/g,
+    '"$1":"<redacted>"',
+  );
+  return s;
+}
+
+/**
+ * Test, harness and automated chats should never be texted as status or proactive updates.
+ */
+export function isAutomatedChat({ title = "", text = "", project = "" } = {}) {
+  const hay = `${title}\n${text}\n${project}`;
+  if (/\(auto test\)|\bauto[- ]?tests?\b/i.test(hay)) return true;
+  if (/\bsession check\b/i.test(hay)) return true;
+  if (/ide-grok-fix/.test(hay)) return true;
+  if (/\banother texting assistant\b/i.test(hay)) return true;
+  return false;
+}
+
 /**
  * Internal probes, tool checks, install checks and texting-assistant chats are not
  * user-facing work. A real task that happens to mention a ticket key is still meaningful.
  */
-export function isInternalWork(title = "", text = "") {
+export function isInternalWork(title = "", text = "", project = "") {
+  if (isAutomatedChat({ title, text, project })) return true;
   const name = String(title ?? "");
   if (INTERNAL_TITLE_PATTERNS.some((pattern) => pattern.test(name))) return true;
   const s = `${name}\n${text ?? ""}`;
@@ -893,7 +987,11 @@ export function ideStateFromThreads(
     if (!ACTIVE_RUN_STATUSES.has(thread.status)) continue;
     const title = (thread.title ?? "").trim() || "Untitled thread";
     const isAssistant = isOperatorThread({ threadId: thread.threadId, title }, [...assistantIds]);
-    const internal = isInternalWork(title, thread.goal ?? "");
+    const internal = isInternalWork(
+      title,
+      thread.goal ?? "",
+      thread.worktreePath ?? thread.projectPath ?? "",
+    );
     running.push({
       threadId: thread.threadId,
       title,
@@ -1265,7 +1363,7 @@ export function proactiveEventId(event) {
 export function isMeaningfulProactiveEvent(event = {}) {
   const text = event.text ?? event.outcome ?? "";
   if (looksLikeHelpMenu(text)) return false;
-  if (isInternalWork(event.title, text)) return false;
+  if (isInternalWork(event.title, text, event.project)) return false;
   const kind = event.kind ?? event.status;
   if (event.needsYou || eventNeedsYou(event) || kind === "waiting") return true;
   if (kind === "failed" || kind === "completed" || kind === "idle") return true;
