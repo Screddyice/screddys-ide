@@ -63,6 +63,7 @@ import {
   redactLogText,
 } from "./core.mjs";
 import { notifyHandler } from "./notify.mjs";
+import { replyBook } from "./replies.mjs";
 
 const MAX_BODY_BYTES = 1024 * 1024;
 const SEEN_LIMIT = 500;
@@ -917,10 +918,15 @@ function serve() {
   const seen = new Set();
   const expectedPath = webhookPath(config);
   const notifyPath = `${expectedPath}/notify`;
+  const repliesPath = `${expectedPath}/replies`;
+  const replies = replyBook(
+    NodePath.join(NodePath.dirname(statePath), "imessage-bridge-replies.json"),
+  );
   const notify = notifyHandler({
     send: (text) => bridgeIo.sendText(config, password, undefined, text, outbound),
     replyTo: config.replyTo,
     log,
+    onExpect: (source, expect) => replies.expect(source, expect),
   });
 
   const server = NodeHttp.createServer(async (request, response) => {
@@ -933,6 +939,24 @@ function serve() {
       response
         .writeHead(result.status, { "content-type": "application/json" })
         .end(JSON.stringify(result.body));
+      return;
+    }
+    if (request.method === "POST" && sameToken(path, repliesPath)) {
+      const local = ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(
+        String(request.socket.remoteAddress ?? ""),
+      );
+      let source = "";
+      try {
+        source = String(JSON.parse(await readBody(request)).source ?? "");
+      } catch {}
+      const status = local ? (source ? 200 : 400) : 403;
+      const payload =
+        status === 200
+          ? { replies: replies.take(source) }
+          : { error: local ? "source is required" : "loopback only" };
+      response
+        .writeHead(status, { "content-type": "application/json" })
+        .end(JSON.stringify(payload));
       return;
     }
     if (request.method !== "POST" || !sameToken(path, expectedPath)) {
@@ -963,6 +987,17 @@ function serve() {
     }
     if (!isAllowedSender(incoming.sender, config.allowedSenders)) {
       log("ignored a message from a sender not in allowedSenders");
+      return;
+    }
+    const routed = replies.match(incoming.text);
+    if (routed.kind === "answered") {
+      log(`routed a ${routed.answer} reply to ${routed.source}`);
+      return;
+    }
+    if (routed.kind === "ask") {
+      bridgeIo
+        .sendText(config, password, incoming.chatGuid, routed.text, outbound)
+        .catch((error) => log(`a reply question failed: ${error.message}`));
       return;
     }
     enqueue(incoming.chatGuid, () => handle(context, incoming)).catch((error) =>
