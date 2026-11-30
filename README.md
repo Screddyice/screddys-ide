@@ -123,6 +123,8 @@ The first pane's thread chooser sits in that pane's own header. The eye button b
 
 A thread that is setting up or working shows a spinning blue ring in the sidebar, in the same blue the working icon used before. Threads waiting on you or on another thread keep their own icons.
 
+A project whose folder has been deleted or moved shows the default project icon. Screddy no longer logs a "Failed to normalize the workspace root" error for it each time the app loads.
+
 ## Appearance
 
 The sun or moon button in the sidebar footer switches between light and dark mode. The same button sits beside **Split workspace** in the thread header. A theme that has only one mode disables the button and says so in its tooltip.

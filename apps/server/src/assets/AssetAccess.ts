@@ -687,7 +687,11 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       break;
     }
     case "project-favicon": {
-      const workspaceRoot = yield* workspacePaths.normalizeWorkspaceRoot(input.resource.cwd).pipe(
+      const normalizedRoot = yield* workspacePaths.normalizeWorkspaceRoot(input.resource.cwd).pipe(
+        Effect.catchTags({
+          WorkspaceRootNotExistsError: (missing) =>
+            Effect.succeed({ missing: missing.normalizedWorkspaceRoot }),
+        }),
         Effect.mapError(
           (cause) =>
             new AssetWorkspaceRootNormalizationError({
@@ -696,6 +700,19 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
             }),
         ),
       );
+      // A project whose folder was deleted has no icon to read; show the default one.
+      if (typeof normalizedRoot !== "string") {
+        claims = {
+          version: 1,
+          kind: "project-favicon",
+          workspaceRoot: normalizedRoot.missing,
+          relativePath: null,
+          expiresAt,
+        };
+        fileName = PROJECT_FAVICON_FALLBACK_MARKER;
+        break;
+      }
+      const workspaceRoot = normalizedRoot;
       const faviconResolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
       // A lookup in a half-cloned checkout would cache a miss that outlives the clone.
       // Once it lands, a miss cached before (by enrichment) is stale too.
