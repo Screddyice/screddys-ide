@@ -64,3 +64,17 @@ The server asks JEV to judge prompts it writes for itself (delegation, swarm par
 | `JEV_OPENROUTER_API_KEY`       | Optional fallback when the local binary is missing. Keep this in the environment or a secret store, never in git. |
 
 Unset, judging is on. Set `SCREDDY_SELF_PROMPT_JEV=off` in the desktop service environment if you want the server to start without JEV.
+
+## Administrator and 1Password passwords
+
+The Mac administrator password and the 1Password account password are stored only in the login Keychain, never in git. See [`integrations/mac-secrets/README.md`](../../integrations/mac-secrets/README.md).
+
+```sh
+integrations/mac-secrets/install.sh
+~/.screddys-ide/bin/screddy-secret put admin-password
+~/.screddys-ide/bin/screddy-secret put 1password-password
+```
+
+`install.sh` points the IDE service at `SUDO_ASKPASS`. Agents should use `sudo -A` when a command truly needs administrator access. For a system or 1Password unlock dialog focused by Cua Driver, use `screddy-secret type-secure --kind admin` or `--kind 1password`. Each use writes a single log line (`admin password used for <command or dialog>`) and sends a plain iMessage through the bridge `/notify` route.
+
+1Password logins are read on demand with `screddy-secret get-login "<item>"`. App integration needs 1Password 8 and Settings → Developer → Integrate with 1Password CLI. Passkeys stay in the 1Password app or browser extension; the CLI cannot export them.
