@@ -77,7 +77,11 @@ function BurnMeter({
 
 function familiesOf(view: SwarmView): Array<{ family: SwarmModelFamily; count: number }> {
   const counts = new Map<SwarmModelFamily, number>();
-  for (const agent of view.agents) counts.set(agent.family, (counts.get(agent.family) ?? 0) + 1);
+  for (const agent of view.agents) {
+    // A just-finished agent still adds to the rate, but the badges count running agents only.
+    if (agent.finishing) continue;
+    counts.set(agent.family, (counts.get(agent.family) ?? 0) + 1);
+  }
   return [...counts.entries()]
     .map(([family, count]) => ({ family, count }))
     .sort((a, b) => b.count - a.count);
