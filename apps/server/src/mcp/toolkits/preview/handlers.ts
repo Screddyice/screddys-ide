@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
@@ -33,6 +34,18 @@ import * as ServerConfig from "../../../config.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
+import {
+  chromeStuckReason,
+  goalFromRequest,
+  isFallbackOperation,
+  runBrowsingFallback,
+  urlFromInput,
+  type ChromeOutcome,
+} from "../../../preview/browsingFallback.ts";
+import {
+  createLiveDeps,
+  getBrowsingFailureHistory,
+} from "../../../preview/browsingFallbackLive.ts";
 import { PreviewSnapshotToolkit, PreviewStandardToolkit, PreviewToolkit } from "./tools.ts";
 
 /** Whether a preview the agent
@@ -56,43 +69,132 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
   tabId?: PreviewTabId,
 ): Effect.fn.Return<
   { result: A; toolIcon?: ToolActivityIcon },
-  import("@t3tools/contracts").PreviewAutomationError,
-  McpInvocationContext.McpInvocationContext | PreviewAutomationBroker.PreviewAutomationBroker
+  import("@t3tools/contracts").PreviewAutomationError | OrchestratorMcpFailure,
+  | McpInvocationContext.McpInvocationContext
+  | PreviewAutomationBroker.PreviewAutomationBroker
+  | ServerConfig.ServerConfig
 > {
   const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
   const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
   let targetTabId = tabId;
-  const result = yield* broker.invoke<A>({
-    onTargetTab: (resolvedTabId) => {
-      targetTabId = resolvedTabId;
-    },
-    scope,
-    operation,
-    input,
-    ...(timeoutMs === undefined ? {} : { timeoutMs }),
-    ...(tabId === undefined ? {} : { tabId }),
-  });
-  if (["status", "open", "navigate", "snapshot"].includes(operation)) return { result };
-  const statusTabId =
-    (operation !== "evaluate" && typeof result === "object" && result !== null
-      ? (result as { tabId?: PreviewTabId }).tabId
-      : undefined) ?? targetTabId;
-  const page = yield* broker
-    .invoke<PreviewAutomationStatus>({
+  const chromeOutcome: ChromeOutcome<A> = yield* broker
+    .invoke<A>({
+      onTargetTab: (resolvedTabId) => {
+        targetTabId = resolvedTabId;
+      },
       scope,
-      operation: "status",
-      input: {},
-      timeoutMs: 500,
-      updateCurrentTab: false,
-      ...(statusTabId === undefined ? {} : { tabId: statusTabId }),
+      operation,
+      input,
+      ...(timeoutMs === undefined ? {} : { timeoutMs }),
+      ...(tabId === undefined ? {} : { tabId }),
     })
-    .pipe(Effect.orElseSucceed(() => null));
-  return {
-    result,
-    ...(page?.url && /^https?:\/\//i.test(page.url) && page.url.length <= 4096
-      ? { toolIcon: { _tag: "website" as const, pageUrl: page.url } }
-      : {}),
+    .pipe(
+      Effect.match({
+        onSuccess: (value): ChromeOutcome<A> => ({ ok: true, value }),
+        onFailure: (error): ChromeOutcome<A> => ({ ok: false, error }),
+      }),
+    );
+
+  const decorate = (result: A) => {
+    if (["status", "open", "navigate", "snapshot"].includes(operation))
+      return Effect.succeed({ result });
+    const statusTabId =
+      (operation !== "evaluate" && typeof result === "object" && result !== null
+        ? (result as { tabId?: PreviewTabId }).tabId
+        : undefined) ?? targetTabId;
+    return broker
+      .invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "status",
+        input: {},
+        timeoutMs: 500,
+        updateCurrentTab: false,
+        ...(statusTabId === undefined ? {} : { tabId: statusTabId }),
+      })
+      .pipe(
+        Effect.orElseSucceed(() => null),
+        Effect.map((page) => ({
+          result,
+          ...(page?.url && /^https?:\/\//i.test(page.url) && page.url.length <= 4096
+            ? { toolIcon: { _tag: "website" as const, pageUrl: page.url } }
+            : {}),
+        })),
+      );
   };
+
+  if (!isFallbackOperation(operation)) {
+    if (!chromeOutcome.ok) return yield* Effect.fail(chromeOutcome.error);
+    return yield* decorate(chromeOutcome.value);
+  }
+
+  const url = urlFromInput(input);
+  const threadKey = String(scope.thread.threadId);
+  const history = getBrowsingFailureHistory();
+  const stuck = chromeStuckReason(chromeOutcome, history, threadKey, Date.now());
+  if (!stuck) {
+    if (chromeOutcome.ok) {
+      history.clear(threadKey);
+      return yield* decorate(chromeOutcome.value);
+    }
+    history.record(threadKey, Date.now());
+    return yield* Effect.fail(chromeOutcome.error);
+  }
+
+  const baseDir = yield* Effect.serviceOption(ServerConfig.ServerConfig).pipe(
+    Effect.map((serverConfig) => (Option.isSome(serverConfig) ? serverConfig.value.baseDir : "")),
+  );
+  const chain = yield* Effect.tryPromise({
+    try: () =>
+      runBrowsingFallback(
+        {
+          operation,
+          input,
+          threadKey: String(scope.thread.threadId),
+          ...(url ? { url } : {}),
+          goal: goalFromRequest(operation, input, url),
+        },
+        createLiveDeps(baseDir, async () => chromeOutcome),
+      ),
+    catch: (cause) =>
+      !chromeOutcome.ok
+        ? chromeOutcome.error
+        : new OrchestratorMcpFailure({ code: "internal", message: String(cause) }),
+  });
+
+  if (chain.ok && chain.via === "chrome" && chromeOutcome.ok) {
+    return yield* decorate(chromeOutcome.value);
+  }
+  if (chain.ok && chain.fallback) {
+    const fallbackResult = {
+      available: true,
+      visible: false,
+      tabId: null,
+      url: chain.fallback.url ?? url ?? null,
+      title: chain.fallback.title ?? null,
+      loading: false,
+      via: chain.via,
+      fallbackNote: chain.fallback.note,
+      ...(chain.fallback.markdown ? { fallbackMarkdown: chain.fallback.markdown } : {}),
+      ...(chain.fallback.data !== undefined ? { fallbackData: chain.fallback.data } : {}),
+      ...(chain.fallback.handedOff !== undefined ? { handedOff: chain.fallback.handedOff } : {}),
+    } as A;
+    return {
+      result: fallbackResult,
+      ...(typeof fallbackResult === "object" &&
+      fallbackResult !== null &&
+      typeof (fallbackResult as { url?: unknown }).url === "string" &&
+      /^https?:\/\//i.test((fallbackResult as { url: string }).url)
+        ? {
+            toolIcon: {
+              _tag: "website" as const,
+              pageUrl: (fallbackResult as { url: string }).url,
+            },
+          }
+        : {}),
+    };
+  }
+  if (!chromeOutcome.ok) return yield* Effect.fail(chromeOutcome.error);
+  return yield* decorate(chromeOutcome.value);
 });
 
 const invokeTargeted = <A extends object>(
