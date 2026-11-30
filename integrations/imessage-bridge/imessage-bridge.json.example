@@ -14,5 +14,6 @@
   "autopilot": true,
   "proactive": false,
   "t3Command": "<optional; defaults to ~/.screddys-ide/bin/t3>",
-  "listenPort": 4319
+  "listenPort": 4319,
+  "autoFallback": false
 }
