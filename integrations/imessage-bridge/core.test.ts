@@ -288,6 +288,24 @@ describe("sentMessageLog", () => {
     log.forget("any;-;bot@icloud.com", "help text");
     expect(log.has("any;-;bot@icloud.com", "help text")).toBe(false);
   });
+
+  it("treats the same words as an echo even when the webhook's chat GUID differs", () => {
+    const log = sentMessageLog({ ttlMs: 50, now: () => 1000 });
+    log.remember("any;-;+15555550123", "Sample status check, not a real update: the task tracker is on.");
+    expect(
+      log.has(
+        "iMessage;-;+15555550123",
+        "Sample status check, not a real update: the task tracker is on.",
+      ),
+    ).toBe(true);
+    log.forget("any;-;+15555550123", "Sample status check, not a real update: the task tracker is on.");
+    expect(
+      log.has(
+        "iMessage;-;+15555550123",
+        "Sample status check, not a real update: the task tracker is on.",
+      ),
+    ).toBe(false);
+  });
 });
 
 describe("isAllowedSender", () => {

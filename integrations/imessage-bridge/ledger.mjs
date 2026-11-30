@@ -32,6 +32,8 @@ export const FIRST_REMINDER_MS = 30 * 60 * 1000;
 export const REMINDER_EVERY_MS = 2 * 60 * 60 * 1000;
 export const IDLE_MS = 15 * 60 * 1000;
 export const RECENT_DONE_MS = 12 * 60 * 60 * 1000;
+// First ingest of a chat that has been quiet this long is not a fresh "needs you" episode.
+export const STALE_WAITING_MS = 6 * 60 * 60 * 1000;
 
 const WORK_STATUSES = ACTIVE_RUN_STATUSES;
 const ACK =
@@ -96,7 +98,12 @@ function normalizeTask(raw) {
     reminderCount: Number(raw.reminderCount ?? 0) || 0,
     lastMilestoneAt: raw.lastMilestoneAt ?? null,
     lastMilestonePct: Number.isFinite(raw.lastMilestonePct) ? raw.lastMilestonePct : 0,
-    waitingSince: raw.waitingSince ?? (status === "waiting_on_shawn" || status === "blocked" ? raw.updatedAt : null),
+    waitingSince:
+      raw.waitingSince === undefined
+        ? status === "waiting_on_shawn" || status === "blocked"
+          ? raw.updatedAt
+          : null
+        : raw.waitingSince,
     lastResumeAt: raw.lastResumeAt ?? null,
     resumeCount: Number(raw.resumeCount ?? 0) || 0,
     activityPulses: Number(raw.activityPulses ?? 0) || 0,
@@ -147,6 +154,34 @@ export function openLedger(path, { fs = NodeFS, now = Date.now, id: makeId = def
   };
 }
 
+/** True when the text is one of this bridge's own tracker or status messages. */
+export function isOwnTrackerText(text) {
+  const trimmed = String(text ?? "").trim();
+  if (!trimmed) return false;
+  if (/^Sample status check, not a real update\b/iu.test(trimmed)) return true;
+  if (/^I'll keep track of /iu.test(trimmed)) return true;
+  if (/^Just a reminder:/iu.test(trimmed)) return true;
+  if (
+    /\b(?:one|two|three|four|five|six|seven|eight|nine|\d+) things are waiting on you\b/iu.test(
+      trimmed,
+    )
+  ) {
+    return true;
+  }
+  if (
+    /\bwork (?:is stuck|is waiting on you)\./iu.test(trimmed) &&
+    /\bI need you to\b/iu.test(trimmed)
+  ) {
+    return true;
+  }
+  if (/\bchat has gone quiet and might be stuck\b/iu.test(trimmed)) return true;
+  if (/\bwork has been sitting idle\b/iu.test(trimmed)) return true;
+  if (/^I haven't been able to start /iu.test(trimmed) && /\bI need you to\b/iu.test(trimmed)) {
+    return true;
+  }
+  return false;
+}
+
 /** Commands, short acknowledgements and model switches are not new work to track. */
 export function shouldIntake(text, command = parseCommand(text)) {
   const trimmed = String(text ?? "").trim();
@@ -158,6 +193,8 @@ export function shouldIntake(text, command = parseCommand(text)) {
   // Numbered yes/no answers belong to the notify reply book, not a new task.
   if (/^(yes|no|yep|yeah|yup|nope|nah)\s+\d+$/iu.test(trimmed)) return false;
   if (SWITCH_OR_MODELS.test(trimmed)) return false;
+  // Our own confirmations, reminders and sample texts must never be taken as new work.
+  if (isOwnTrackerText(trimmed)) return false;
   const body = command.kind === "new" ? command.message : trimmed;
   return Boolean(String(body ?? "").trim());
 }
@@ -432,6 +469,8 @@ export function applySync(ledger, threads, { now = Date.now, assistantIds = [] }
       continue;
     }
     const touched = threadTimestamp(thread) || at;
+    const waiting = status === "waiting_on_shawn" || status === "blocked";
+    const stale = Boolean(threadTimestamp(thread)) && at - threadTimestamp(thread) > STALE_WAITING_MS;
     const task = normalizeTask({
       id: defaultId(),
       title,
@@ -442,15 +481,16 @@ export function applySync(ledger, threads, { now = Date.now, assistantIds = [] }
       lastActivityAt: iso(touched),
       createdAt: iso(at),
       updatedAt: iso(at),
-      blockerNote: status === "waiting_on_shawn" || status === "blocked" ? needFromThread(thread) : null,
-      waitingSince: status === "waiting_on_shawn" || status === "blocked" ? iso(at) : null,
+      blockerNote: waiting ? needFromThread(thread) : null,
+      waitingSince: waiting && !stale ? iso(at) : null,
+      waitingEpisodeNotified: waiting && stale,
     });
     const prog = progressFromThread(thread, task);
     task.progress = prog.progress;
     task.progressNote = prog.note;
     tasks.push(task);
     events.push({ type: "ingested", task: { ...task } });
-    if (task.status === "waiting_on_shawn" || task.status === "blocked") {
+    if (waiting && !stale) {
       events.push({ type: task.status === "blocked" ? "blocked" : "waiting", task: { ...task } });
     }
   }
@@ -536,7 +576,9 @@ export function dueReminders(
   const due = [];
   for (const task of tasks ?? []) {
     if (task.status !== "waiting_on_shawn" && task.status !== "blocked") continue;
-    const since = Date.parse(task.waitingSince || task.updatedAt || task.lastActivityAt || "") || at;
+    // Only remind for a real waiting episode, not for first ingest of old failed chats.
+    const since = Date.parse(task.waitingSince || "") || 0;
+    if (!since) continue;
     const waited = at - since;
     if (waited < firstMs) continue;
     const last = Date.parse(task.lastRemindedAt || "") || 0;
