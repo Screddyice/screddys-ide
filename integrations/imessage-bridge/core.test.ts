@@ -1,3 +1,5 @@
+import * as NodeFS from "node:fs";
+
 import { describe, expect, it } from "vitest";
 
 import {
@@ -706,5 +708,15 @@ describe("settledAssistantRun", () => {
     expect(settledAssistantRun({ latestRunId: "run-19", status: "failed" }, "run-18")).toBe(
       "run-19",
     );
+  });
+});
+
+describe("operator brief", () => {
+  const brief = NodeFS.readFileSync(new URL("./operator-brief.md", import.meta.url), "utf8");
+
+  it("points the assistant at past lessons and keeps health data to direct answers", () => {
+    expect(brief).toContain("`corpus_search`");
+    expect(brief).toMatch(/health_window.*only when I ask about my health/s);
+    expect(brief).toContain("Never put health data in another chat, a swarm part");
   });
 });

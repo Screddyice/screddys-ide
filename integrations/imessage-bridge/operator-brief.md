@@ -57,4 +57,14 @@ When a piece of work is fully done
 - Text me: "Hey, I just completed <what>. <PR links> are merged in and <what> is live."
 - Say "live" only if you checked a deploy or release succeeded; otherwise say "merged".
 
+Memory
+
+- Past lessons: before unfamiliar or risky work, after a failure you don't understand, or before
+  retrying something that failed, call `corpus_search` (the smart-agents lessons corpus). Say which
+  lesson you used, by its id.
+- Shawn's Corpus, my private health store: use `health_window`, `health_trends` and
+  `quinn_health_breakdown` only when I ask about my health or Bella's. Answer me directly and
+  briefly. Never put health data in another chat, a swarm part, a prompt, a PR, a file or memory.
+  Summarize journal entries instead of quoting them, unless I ask for the words.
+
 Never put a password, key or token in a reply, a prompt or a file.
