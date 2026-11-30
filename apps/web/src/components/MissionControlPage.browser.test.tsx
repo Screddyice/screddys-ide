@@ -112,3 +112,52 @@ it("counts agents running outside Screddy in the Running tile and lists them", a
   await expect.element(screen.getByText("Fix the build")).toBeVisible();
   await expect.element(screen.getByText("Old session")).not.toBeInTheDocument();
 });
+
+it("shows the Jarvis voice view with its panels, and says how to start when there's no assistant chat", async () => {
+  const getMissionControl = vi.fn<DesktopBridge["getMissionControl"]>().mockResolvedValue({
+    configured: true,
+    fetchedAt: null,
+    mailboxes: [],
+    items: [
+      {
+        id: "1",
+        source: "linear",
+        account: "",
+        title: "Ship the billing page",
+        detail: "",
+        url: null,
+        activity: "2026-11-30T00:00:00Z",
+        due: null,
+        urgency: "high",
+      },
+    ],
+    sources: [],
+    context: null,
+    nextCursor: null,
+  });
+  using _bridge = stubGlobal("desktopBridge", {
+    getMissionControl,
+    getMissionControlAgentActivity: async () => ({ checkedAt: null, rows: [], sources: [] }),
+    getClientSettings: async () => null,
+    getLocalEnvironmentEnabled: () => false,
+    getLocalEnvironmentBootstraps: () => [],
+    openBlurtVoice: vi.fn().mockResolvedValue({ ok: true }),
+    turnBlurtVoice: vi.fn(),
+    closeBlurtVoice: vi.fn().mockResolvedValue(undefined),
+  } satisfies Partial<DesktopBridge>);
+  await using screen = await render(<MissionControlPage />);
+  await screen.getByRole("combobox", { name: "Mission Control view" }).click();
+  await page.getByRole("option", { name: "Jarvis" }).click();
+
+  const core = screen.getByRole("button", { name: "Start voice mode" });
+  await expect.element(core).toBeVisible();
+  await expect.element(core).toBeDisabled();
+  await expect
+    .element(screen.getByText("Text Screddy once to create the Texting assistant chat."))
+    .toBeVisible();
+  for (const panel of ["Usage", "Agents", "Priorities", "Transcript"]) {
+    await expect.element(screen.getByRole("region", { name: panel, exact: true })).toBeVisible();
+  }
+  await expect.element(screen.getByText("Ship the billing page")).toBeVisible();
+  expect(getMissionControl).toHaveBeenCalledWith({ view: "priorities", refresh: false });
+});

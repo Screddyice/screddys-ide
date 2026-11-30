@@ -111,6 +111,8 @@ On macOS, the voice button in a chat's composer, or Blurt's "Activate Jarvis" sh
 
 The Jarvis core (`apps/web/src/components/voice/JarvisCore.tsx`) is the visual for a voice session: a green glowing network of nodes drawn on a canvas, with the agent's name underneath. Pressing anywhere on it starts or stops voice mode. It pulses while listening, spins faster while thinking, sends ripples through the network while speaking, and dims when paused. It holds still if the system asks for reduced motion.
 
+On Mission Control, pick **Jarvis** from the view menu to talk to the same Texting assistant chat the iMessage bridge uses. Press the core and Blurt starts listening; what you say goes to that chat, and its reply is spoken back. Around the core: today's token usage, how many agents are running and how many need you, your top priorities, and the last thing you said and heard. Jarvis finds the chat by its title, "Texting assistant", so text Screddy once to create it. Voice waits while that chat is busy and pauses while it waits on your approval or answer.
+
 ## Build and run on Apple Silicon
 
 Use Node 26.12.1, pnpm 12.14.0, Xcode Command Line Tools, and Rust with the `aarch64-apple-darwin` target. From the repository root:
