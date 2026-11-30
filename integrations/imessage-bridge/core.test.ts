@@ -355,7 +355,10 @@ describe("replyFromRun", () => {
     });
     expect(
       replyFromRun(run(1, { ...done, status: "failed", reply: null, error: "Out of credits" })),
-    ).toEqual({ threadId: "t-1", text: "The run stopped (failed): Out of credits" });
+    ).toEqual({
+      threadId: "t-1",
+      text: "The model is out of usage right now, so that didn't run. Say use Claude or use Cursor to switch.",
+    });
     expect(
       replyFromRun(run(1, null, "No running T3 Code server uses /x. Start T3 Code.\n")),
     ).toEqual({
