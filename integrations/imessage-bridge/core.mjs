@@ -499,7 +499,19 @@ export function autopilotChanges(threads, seen, skip) {
   const next = { ...seen };
   const triggers = [];
   for (const thread of threads) {
+    const title = (thread.title ?? "").trim();
     if (!thread.latestRunId || thread.settled || thread.snoozed || skip.includes(thread.threadId)) {
+      continue;
+    }
+    // The live texting assistant is already in `skip`. Extra "Texting assistant"
+    // clones and automated/harness chats should never be texted to Shawn.
+    if (title === OPERATOR_TITLE) continue;
+    if (
+      isAutomatedChat({
+        title,
+        project: thread.projectPath || thread.cwd || thread.path || thread.project || thread.projectName || "",
+      })
+    ) {
       continue;
     }
     if (!AUTOPILOT_STATUSES.has(thread.status)) continue;
@@ -582,13 +594,18 @@ const STATUS_QUESTION = [
   /^(?:how many|any) agents(?: are(?: running| there)?)?(?: right now)?$/u,
   /^(?:what )?tasks are you running(?: right now)?$/u,
   /^anything waiting(?: on me)?$/u,
+  /^(?:can you |could you |would you |please )?(?:help me )?(?:see |check |tell me |show me )?(?:what(?:'s|s| is) running|what(?:'s|s| is) going on|what(?:'s|s| is) happening|what(?:'s|s| is) being worked on).*$/u,
+  /^(?:what(?:'s|s| is) left(?: to do)?|what(?:'s|s| is) left to do)(?: right now)?$/u,
+  /^(?:what )?(?:needs|needed) (?:me|shawn)(?: right now)?$/u,
+  /^(?:is )?anything i need to (?:do|know|step in(?: for)?)(?:.*)?$/u,
 ];
 
-/** True for questions about what's running, waiting, or how many agents are at work. */
+/** True for questions about what's running, waiting, finished, left, or how many agents are at work. */
 export function isStatusQuestion(text) {
   const t = text
     .trim()
     .toLowerCase()
+    .replace(/[\u2018\u2019]/gu, "'")
     .replace(/[?.!]+$/gu, "")
     .trim();
   return STATUS_QUESTION.some((pattern) => pattern.test(t));
@@ -625,6 +642,166 @@ export function splitPlainTexts(text) {
   return parts.length > 0 ? parts : [stripped];
 }
 
+const TICKET_RE = /\bSCR-\d+\b/giu;
+const UUID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/giu;
+const PATH_RE = /(?:^|[\s(])(\/(?:Users|home|tmp|fixture|var|opt|Applications)\/[^\s,;:)]+)/gu;
+const ENTRIES_RE = /\b\d+\s+entries\b/giu;
+const MCP_RE = /\bmcp:[a-z0-9._%-]+/giu;
+const RUN_THREAD_RE = /\brun:thread:[^\s]+/giu;
+
+/** Strips ticket keys, thread IDs, leftover links, file paths and "N entries" from a text. */
+export function sanitizePlainText(text) {
+  let s = stripMarkdown(text);
+  s = s.replace(TICKET_RE, "");
+  s = s.replace(MCP_RE, "");
+  s = s.replace(RUN_THREAD_RE, "");
+  s = s.replace(UUID_RE, "");
+  s = s.replace(/\b[0-9a-f]{32,}\b/giu, "");
+  s = s.replace(PATH_RE, " ");
+  s = s.replace(ENTRIES_RE, "");
+  s = s.replace(/[ \t]{2,}/gu, " ");
+  s = s.replace(/[ \t]*,[ \t]*,/gu, ",");
+  s = s.replace(/\(\s*\)/gu, "");
+  s = s.replace(/[ \t]+([.,;:])/gu, "$1");
+  s = s.replace(/^[ \t]*[,;:\-\u2013\u2014]+[ \t]*/gu, "");
+  s = s.replace(/[ \t]{2,}/gu, " ");
+  s = s.replace(/\n{3,}/gu, "\n\n");
+  return s.trim();
+}
+
+/** A chat title in words Shawn can use, with ticket prefixes and IDs removed. */
+export function humanizeTitle(title) {
+  let s = String(title ?? "");
+  s = s.replace(/^\s*SCR-\d+\s*[:\-\u2013\u2014]?\s*/iu, "");
+  s = sanitizePlainText(s);
+  return s || "that work";
+}
+
+/** True when a user-facing text still leaks an internal ID, link, path or "N entries". */
+export function hasInternalIds(text) {
+  const s = String(text ?? "");
+  if (/\bSCR-\d+\b/i.test(s)) return true;
+  if (/t3-thread:\/\//i.test(s)) return true;
+  if (/\bhttps?:\/\//i.test(s)) return true;
+  if (/\bmcp:[a-z0-9._%-]+/i.test(s)) return true;
+  if (/\brun:thread:/i.test(s)) return true;
+  if (/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i.test(s)) return true;
+  if (/(?:^|[\s(])\/(?:Users|home|tmp|fixture|var|opt|Applications)\//.test(s)) return true;
+  if (/\b\d+\s+entries\b/i.test(s)) return true;
+  return false;
+}
+
+const AGENT_COUNT_WORD = {
+  zero: 0,
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  eleven: 11,
+  twelve: 12,
+};
+
+/**
+ * True when a status burst both says nothing is running and names a positive agent
+ * count, or names two different counts.
+ */
+export function hasContradictoryAgentCount(texts) {
+  const list = Array.isArray(texts) ? texts : [String(texts ?? "")];
+  const joined = list.join("\n");
+  const idle =
+    /\b(nothing is running|nothing else is running|only this texting chat is running|no agents are running|zero agents)\b/i;
+  const counts = [];
+  const re =
+    /\b(zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d+)\s+agents?\b/giu;
+  let match;
+  while ((match = re.exec(joined))) {
+    const raw = match[1].toLowerCase();
+    const n = Object.hasOwn(AGENT_COUNT_WORD, raw) ? AGENT_COUNT_WORD[raw] : Number(raw);
+    if (Number.isFinite(n)) counts.push(n);
+  }
+  if (new Set(counts).size > 1) return true;
+  if (idle.test(joined) && counts.some((n) => n > 0)) return true;
+  return false;
+}
+
+/** The help menu, or a close copy of it. Never send this unless Shawn texted "help". */
+export function looksLikeHelpMenu(text) {
+  const s = String(text ?? "");
+  return /Text me to drive Screddy/i.test(s) || /\bnew: <task>\b/i.test(s);
+}
+
+/**
+ * Internal probes, tool checks and install checks are not user-facing work.
+ * A real task that happens to mention a ticket key is still meaningful.
+ */
+const SECRET_ENV_NAME = /(?:TOKEN|API_KEY|SECRET|PASSWORD|BEARER|CREDENTIAL|PASSWD)/i;
+
+/**
+ * Strips secret env values out of a log line. Uses this process's env when `env` is omitted.
+ * Never log the env object itself.
+ */
+export function redactLogText(text, env = process.env) {
+  let s = String(text ?? "");
+  const values = Object.entries(env ?? {})
+    .filter(([name, value]) => SECRET_ENV_NAME.test(name) && typeof value === "string" && value.length >= 4)
+    .map(([, value]) => value)
+    .sort((a, b) => b.length - a.length);
+  for (const value of values) {
+    s = s.split(value).join("<redacted>");
+  }
+  s = s.replace(
+    /\b([A-Z][A-Z0-9_]*(?:TOKEN|API_KEY|SECRET|PASSWORD|BEARER|CREDENTIAL|PASSWD)[A-Z0-9_]*)\s*[=:]\s*(?:"[^"]*"|'[^']*'|\S+)/g,
+    "$1=<redacted>",
+  );
+  s = s.replace(
+    /"([A-Z][A-Z0-9_]*(?:TOKEN|API_KEY|SECRET|PASSWORD|BEARER|CREDENTIAL|PASSWD)[A-Z0-9_]*)"\s*:\s*"(?:\\.|[^"\\])*"/g,
+    '"$1":"<redacted>"',
+  );
+  return s;
+}
+
+/**
+ * Test, harness and automated chats — for example "Grok session check (auto test)" or work
+ * under ide-grok-fix — should never be texted to Shawn as status or proactive updates.
+ */
+export function isAutomatedChat({ title = "", text = "", project = "" } = {}) {
+  const hay = `${title}\n${text}\n${project}`;
+  if (/\(auto test\)|\bauto[- ]?test\b/i.test(hay)) return true;
+  if (/\bsession check\b/i.test(hay)) return true;
+  if (/ide-grok-fix/.test(hay)) return true;
+  if (/\banother texting assistant\b/i.test(hay)) return true;
+  return false;
+}
+
+export function isInternalWork(title = "", text = "", project = "") {
+  if (isAutomatedChat({ title, text, project })) return true;
+  const s = `${title}\n${text}`;
+  if (
+    /\b(tool check|install check|memsync probe|corpus tool|jev tool|delegated count|smoke (?:test|check))\b/i.test(
+      s,
+    )
+  ) {
+    return true;
+  }
+  if (/\bnothing was changed\b/i.test(s) && /\bno pull request\b/i.test(s)) return true;
+  if (/^\s*SCR-\d+\s*$/i.test(String(title ?? "").trim())) return true;
+  return false;
+}
+
+/** Outgoing iMessage parts: sanitized, and with the help menu dropped unless it was asked for. */
+export function outgoingParts(text, { allowHelp = false } = {}) {
+  const parts = splitPlainTexts(text)
+    .map((part) => sanitizePlainText(part))
+    .filter(Boolean);
+  return allowHelp ? parts : parts.filter((part) => !looksLikeHelpMenu(part));
+}
+
 const NUMBER_WORDS = {
   0: "zero",
   1: "one",
@@ -646,11 +823,12 @@ const countWords = (n) => NUMBER_WORDS[n] ?? String(n);
 /**
  * Live IDE snapshot used in the assistant's context pack and in local status texts.
  * `threads` are the ones with a run in progress. The texting-assistant thread is flagged
- * so it can be left out of the task list.
+ * so it can be left out of the task list. The agent count is always the number of
+ * user-facing work threads actually running, never an inflated sync total.
  */
 export function ideStateFromThreads(
   threads,
-  { projectNames = {}, assistantThreadIds = [], pending = [], agentCount } = {},
+  { projectNames = {}, assistantThreadIds = [], pending = [], finished = [], remaining } = {},
 ) {
   const assistantIds = new Set(assistantThreadIds);
   const running = [];
@@ -658,6 +836,7 @@ export function ideStateFromThreads(
     if (!ACTIVE_RUN_STATUSES.has(thread.status)) continue;
     const title = (thread.title ?? "").trim() || "Untitled thread";
     const isAssistant = assistantIds.has(thread.threadId) || title === OPERATOR_TITLE;
+    const internal = isInternalWork(title, thread.goal ?? "");
     running.push({
       threadId: thread.threadId,
       title,
@@ -665,94 +844,225 @@ export function ideStateFromThreads(
       goal: thread.goal || title,
       status: thread.status,
       isAssistant,
+      internal,
       isSubagent:
         Boolean(thread.parentThreadId) || thread.relationshipToParent === "subagent",
     });
   }
+  const work = running.filter((thread) => !thread.isAssistant && !thread.internal);
+  const working = work.filter((thread) => thread.status !== "waiting");
   const waiting = [];
-  const seenNeed = new Set();
+  const needScore = (need) => {
+    if (/approv/i.test(need) || /sign[ -]?in/i.test(need)) return 3;
+    if (/answer|question|decision/i.test(need) && !/^it's waiting for an answer$/i.test(need)) return 2;
+    return 1;
+  };
   const addNeed = (title, need) => {
-    const key = `${title}\n${need}`;
-    if (seenNeed.has(key)) return;
-    seenNeed.add(key);
+    if (isInternalWork(title, need)) return;
+    const key = humanizeTitle(title).toLowerCase();
+    const existing = waiting.findIndex((item) => humanizeTitle(item.title).toLowerCase() === key);
+    if (existing >= 0) {
+      if (needScore(need) > needScore(waiting[existing].need)) waiting[existing] = { title, need };
+      return;
+    }
     waiting.push({ title, need });
   };
-  for (const thread of running) {
+  for (const thread of work) {
     if (thread.status === "waiting") addNeed(thread.title, "it's waiting for an answer");
   }
-  for (const item of pending) {
+  for (const item of pending ?? []) {
     addNeed(item.title, item.need);
   }
+  const finishedItems = (finished ?? []).filter(
+    (item) => !isInternalWork(item.title, item.outcome ?? ""),
+  );
+  const remainingItems =
+    remaining === undefined
+      ? work.map((thread) => ({
+          title: thread.title,
+          leftover:
+            thread.status === "waiting"
+              ? `${humanizeTitle(thread.title)} still needs to be finished`
+              : `${humanizeTitle(thread.title)} is still in progress`,
+        }))
+      : remaining.filter((item) => !isInternalWork(item.title, item.leftover ?? ""));
   return {
     threads: running,
-    agentCount: typeof agentCount === "number" ? agentCount : running.length,
+    work,
+    agentCount: working.length,
     waiting,
+    finished: finishedItems,
+    remaining: remainingItems,
   };
 }
+
+const capCount = (n) => countWords(n).replace(/^\w/u, (c) => c.toUpperCase());
+
+const theTitle = (title) => {
+  const t = humanizeTitle(title);
+  return /^(the|a|an)\s/i.test(t) ? t : `the ${t}`;
+};
+
+const describeWork = (thread) => {
+  const title = humanizeTitle(thread.title);
+  const project = thread.project ? ` in ${thread.project}` : "";
+  const raw = thread.goal && thread.goal !== thread.title ? thread.goal : "";
+  const goal = sanitizePlainText(raw).replace(/\.$/u, "");
+  if (goal && goal.toLowerCase() !== title.toLowerCase()) {
+    return `${title}${project} is ${goal}.`;
+  }
+  return `${title}${project} is still running.`;
+};
+
+const needAction = (item) => {
+  const need = String(item.need ?? "")
+    .trim()
+    .replace(/\.$/u, "");
+  const named = theTitle(item.title);
+  if (/approv/i.test(need)) return `approve ${named}`;
+  if (/sign[ -]?in/i.test(need)) return `sign in for ${named}`;
+  if (/answer|question|decision/i.test(need)) {
+    return `answer a question on ${named}`;
+  }
+  if (need) {
+    const cleaned = need.replace(/^(it needs|it's waiting for|its waiting for|waiting for)\s+/iu, "");
+    return `${cleaned} for ${named}`;
+  }
+  return `step in on ${named}`;
+};
+
+const describeFinished = (item) => {
+  const title = humanizeTitle(item.title);
+  const outcome = sanitizePlainText(item.outcome ?? "").replace(/\.$/u, "");
+  if (!outcome) return `${title} finished.`;
+  if (outcome.toLowerCase().includes(title.toLowerCase())) return `${outcome}.`;
+  return `${title} finished. ${outcome}.`;
+};
 
 /** Compact live state for the assistant, in plain lines. */
 export function formatIdeState(state) {
   if (!state) return "No live IDE state was available.";
   const lines = [];
-  const work = (state.threads ?? []).filter((thread) => !thread.isAssistant);
+  const work = (state.work ?? (state.threads ?? []).filter((thread) => !thread.isAssistant && !thread.internal));
+  const working = work.filter((thread) => thread.status !== "waiting");
   const assistant = (state.threads ?? []).find((thread) => thread.isAssistant);
-  if (work.length === 0) {
+  if (working.length === 0) {
     lines.push("Running threads: none.");
   } else {
     lines.push("Running threads:");
-    for (const thread of work) {
+    for (const thread of working) {
       const project = thread.project ? ` in ${thread.project}` : "";
-      const goal = thread.goal && thread.goal !== thread.title ? `: ${thread.goal}` : "";
-      lines.push(`- ${thread.title}${project} (${thread.status})${goal}`);
+      const goal = thread.goal && thread.goal !== thread.title ? `: ${sanitizePlainText(thread.goal)}` : "";
+      lines.push(`- ${humanizeTitle(thread.title)}${project} (${thread.status})${goal}`);
     }
   }
   if (assistant) lines.push(`The texting-assistant chat itself is ${assistant.status}.`);
-  const n = state.agentCount ?? 0;
-  lines.push(
-    n === 1 ? "Agents running: 1." : `Agents running: ${n}, including swarm and child agents.`,
-  );
+  const n = working.length;
+  lines.push(n === 1 ? "Agents running: 1." : `Agents running: ${n}.`);
+  if (state.finished?.length) {
+    lines.push("Recently finished:");
+    for (const item of state.finished) lines.push(`- ${describeFinished(item)}`);
+  } else {
+    lines.push("Recently finished: nothing you asked for.");
+  }
+  if (state.remaining?.length) {
+    lines.push("Left to do:");
+    for (const item of state.remaining) {
+      lines.push(`- ${sanitizePlainText(item.leftover || humanizeTitle(item.title))}`);
+    }
+  } else {
+    lines.push("Left to do: nothing.");
+  }
   if (!state.waiting?.length) lines.push("Waiting on Shawn: nothing.");
   else {
     lines.push("Waiting on Shawn:");
-    for (const item of state.waiting) lines.push(`- ${item.title}: ${item.need}`);
+    for (const item of state.waiting) lines.push(`- ${humanizeTitle(item.title)}: ${sanitizePlainText(item.need)}`);
   }
   return lines.join("\n");
 }
 
 /**
- * Natural, separate status texts: one per running thread, one for the agent count,
- * one for anything waiting on Shawn.
+ * Always four short plain texts: what's running now (with one consistent agent count),
+ * what finished, what's left, and what needs Shawn, with the exact action.
  */
 export function naturalStatusTexts(state) {
-  const texts = [];
-  const work = (state?.threads ?? []).filter((thread) => !thread.isAssistant);
-  if (work.length === 0) {
-    texts.push("Nothing else is running right now.");
-  } else {
-    for (const thread of work) {
-      const project = thread.project ? ` in ${thread.project}` : "";
-      if (thread.goal && thread.goal !== thread.title) {
-        texts.push(`${thread.title}${project} is ${thread.goal.replace(/\.$/u, "")}.`);
-      } else if (thread.status === "waiting") {
-        texts.push(`${thread.title}${project} is waiting for you.`);
-      } else {
-        texts.push(`${thread.title}${project} is still running.`);
-      }
-    }
+  const work =
+    state?.work ??
+    (state?.threads ?? []).filter((thread) => !thread.isAssistant && !thread.internal);
+  const working = work.filter((thread) => thread.status !== "waiting");
+  const n = working.length;
+  const workingText =
+    n === 0
+      ? "Nothing is running right now."
+      : `${n === 1 ? "One agent is running." : `${capCount(n)} agents are running.`} ${working
+          .map(describeWork)
+          .join(" ")}`;
+
+  const finished = state?.finished ?? [];
+  const finishedText =
+    finished.length === 0
+      ? "Nothing you asked for has finished since the last update."
+      : finished.length === 1
+        ? describeFinished(finished[0])
+        : `${capCount(finished.length)} things finished. ${finished.map(describeFinished).join(" ")}`;
+
+  const remaining = state?.remaining ?? [];
+  const leftText =
+    remaining.length === 0
+      ? "Nothing is left to do right now."
+      : remaining.length === 1
+        ? `${sanitizePlainText(remaining[0].leftover || `${humanizeTitle(remaining[0].title)} is still left`)}.`
+        : `${capCount(remaining.length)} things are left. ${remaining
+            .map((item) => sanitizePlainText(item.leftover || `${humanizeTitle(item.title)} is still left`))
+            .map((part) => (part.endsWith(".") ? part : `${part}.`))
+            .join(" ")}`;
+
+  const waiting = (state?.waiting ?? []).filter((item) => !isInternalWork(item.title, item.need));
+  const needText =
+    waiting.length === 0
+      ? "Nothing needs you right now."
+      : waiting.length === 1
+        ? `I need you to ${needAction(waiting[0])}.`
+        : `${capCount(waiting.length)} things need you. ${waiting
+            .map((item) => `I need you to ${needAction(item)}.`)
+            .join(" ")}`;
+
+  return [workingText, finishedText, leftText, needText].map((part) => sanitizePlainText(part)).filter(Boolean);
+}
+
+/** Fold a just-happened event into a snapshot so a proactive burst uses the same four texts. */
+export function applyProactiveEvent(state, event, text) {
+  const next = {
+    threads: state?.threads ?? [],
+    work: state?.work ?? [],
+    agentCount: state?.agentCount ?? 0,
+    waiting: [...(state?.waiting ?? [])],
+    finished: [...(state?.finished ?? [])],
+    remaining: [...(state?.remaining ?? [])],
+  };
+  const kind = event?.kind ?? event?.status;
+  const title = event?.title || "that work";
+  const outcome = sanitizePlainText(text ?? event?.outcome ?? event?.text ?? "");
+  if (kind === "completed" || kind === "failed" || kind === "idle") {
+    next.finished = [
+      ...next.finished.filter((item) => item.title !== title),
+      {
+        title,
+        outcome:
+          kind === "failed"
+            ? `${humanizeTitle(title)} failed${outcome ? `. ${outcome}` : ""}`
+            : outcome || `${humanizeTitle(title)} finished`,
+      },
+    ];
+    next.remaining = next.remaining.filter((item) => item.title !== title);
   }
-  const n = state?.agentCount ?? 0;
-  if (n === 0) texts.push("No agents are running right now.");
-  else if (n === 1) texts.push("One agent is running right now.");
-  else texts.push(`${countWords(n).replace(/^\w/u, (c) => c.toUpperCase())} agents are running right now.`);
-  if (!state?.waiting?.length) texts.push("Nothing is waiting on you.");
-  else if (state.waiting.length === 1) {
-    const item = state.waiting[0];
-    texts.push(`One thing is waiting on you. ${item.title}: ${item.need}.`.replace("..", "."));
-  } else {
-    const bits = state.waiting.map((item) => `${item.title}: ${item.need}`).join(" ");
-    texts.push(`${countWords(state.waiting.length).replace(/^\w/u, (c) => c.toUpperCase())} things are waiting on you. ${bits}`);
+  if (kind === "waiting" || event?.needsYou) {
+    next.waiting = [
+      ...next.waiting.filter((item) => item.title !== title),
+      { title, need: outcome || "it needs an answer from you" },
+    ];
   }
-  return texts;
+  return next;
 }
 
 export const MEMORY_MAX_TURNS = 24;
@@ -884,15 +1194,30 @@ export function proactiveEventId(event) {
  * Whether to text Shawn about an autopilot event, queue it for morning, or drop it.
  * Urgent items (approvals, questions, sign-ins, a chat waiting on him) go out immediately.
  */
+/** True for a real outcome or blocker; false for internal checks, probes and help menus. */
+export function isMeaningfulProactiveEvent(event = {}) {
+  const text = event.text ?? event.outcome ?? "";
+  if (looksLikeHelpMenu(text)) return false;
+  if (isAutomatedChat({ title: event.title, text, project: event.project })) return false;
+  if (isInternalWork(event.title, text, event.project)) return false;
+  const kind = event.kind ?? event.status;
+  if (event.needsYou || eventNeedsYou(event) || kind === "waiting") return true;
+  if (kind === "failed" || kind === "completed" || kind === "idle") return true;
+  return false;
+}
+
 export function proactiveDecision({
   enabled,
   event,
+  text,
   now = new Date(),
   alreadySent = false,
 } = {}) {
   if (!enabled) return { action: "drop", reason: "disabled" };
   if (alreadySent) return { action: "drop", reason: "deduped" };
-  if (eventNeedsYou(event)) return { action: "send", reason: "needs-you" };
+  const packed = { ...event, text: event?.text ?? text };
+  if (!isMeaningfulProactiveEvent(packed)) return { action: "drop", reason: "internal" };
+  if (eventNeedsYou(packed) || packed.needsYou) return { action: "send", reason: "needs-you" };
   if (isQuietHours(now)) return { action: "queue", reason: "quiet-hours" };
   return { action: "send", reason: "now" };
 }

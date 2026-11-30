@@ -32,17 +32,22 @@ import {
   recentTextLog,
   sentMessageLog,
   threadArgs,
-  splitPlainTexts,
+  outgoingParts,
   loadConversation,
   recordTurn,
   ideStateFromThreads,
   naturalStatusTexts,
-  runningSyncAgents,
+  applyProactiveEvent,
+  isInternalWork,
+  isMeaningfulProactiveEvent,
+  humanizeTitle,
+  OPERATOR_TITLE,
   proactiveDecision,
   flushProactiveQueue,
   proactiveEventId,
   eventNeedsYou,
   ACTIVE_RUN_STATUSES,
+  redactLogText,
 } from "./core.mjs";
 import {
   PROVIDERS,
@@ -59,7 +64,7 @@ const MAX_BODY_BYTES = 1024 * 1024;
 const SEEN_LIMIT = 500;
 const AUTOPILOT_INTERVAL_MS = 20_000;
 
-const log = (line) => console.log(`[imessage-bridge] ${line}`);
+const log = (line) => console.log(`[imessage-bridge] ${redactLogText(line)}`);
 
 function readConfig() {
   const home = NodeOS.homedir();
@@ -143,37 +148,6 @@ function bridgeState(path) {
   };
 }
 
-function loadSyncEvents(baseDir) {
-  const dir = NodePath.join(baseDir, "userdata", "agent-sync");
-  const events = [];
-  let names;
-  try {
-    names = NodeFS.readdirSync(dir)
-      .filter((name) => name.endsWith(".jsonl"))
-      .sort()
-      .slice(-2);
-  } catch {
-    return events;
-  }
-  for (const name of names) {
-    let text;
-    try {
-      text = NodeFS.readFileSync(NodePath.join(dir, name), "utf8");
-    } catch {
-      continue;
-    }
-    for (const line of text.split("\n")) {
-      if (!line.trim()) continue;
-      try {
-        events.push(JSON.parse(line));
-      } catch {
-        // A bad line is skipped; the rest of the day still counts.
-      }
-    }
-  }
-  return events;
-}
-
 async function collectIdeState(config, assistantThreadId) {
   const listed = await runT3(config, [
     "thread",
@@ -193,21 +167,57 @@ async function collectIdeState(config, assistantThreadId) {
     threads = [];
   }
   const pending = [];
+  const finished = [];
+  const now = Date.now();
+  const windowMs = 12 * 60 * 60 * 1000;
   for (const thread of threads) {
-    if (thread.status !== "waiting" || thread.threadId === assistantThreadId) continue;
-    const need =
-      thread.pendingRequestCount > 0
-        ? "it needs an answer or an approval"
-        : "it's waiting for you";
-    pending.push({ title: (thread.title ?? "").trim() || "Untitled thread", need });
+    const title = (thread.title ?? "").trim() || "Untitled thread";
+    if (thread.threadId === assistantThreadId || title === OPERATOR_TITLE) continue;
+    if (isInternalWork(title, thread.goal ?? "")) continue;
+    if (thread.status === "waiting") {
+      pending.push({
+        title,
+        need:
+          thread.pendingRequestCount > 0
+            ? "it needs an answer or an approval"
+            : "it's waiting for you",
+      });
+    }
+    if (thread.status === "completed" || thread.status === "failed") {
+      const at = threadTimestamp(thread);
+      if (at && now - at <= windowMs) {
+        finished.push({
+          title,
+          outcome:
+            thread.status === "failed"
+              ? `${humanizeTitle(title)} failed`
+              : thread.goal && thread.goal !== title
+                ? thread.goal
+                : `${humanizeTitle(title)} finished`,
+        });
+      }
+    }
   }
-  const running = threads.filter((thread) => ACTIVE_RUN_STATUSES.has(thread.status)).length;
-  const sync = runningSyncAgents(loadSyncEvents(config.baseDir), Date.now());
   return ideStateFromThreads(threads, {
     assistantThreadIds: assistantThreadId ? [assistantThreadId] : [],
     pending,
-    agentCount: running + sync,
+    finished,
   });
+}
+
+function threadTimestamp(thread) {
+  const raw =
+    thread.updatedAt ??
+    thread.updated_at ??
+    thread.completedAt ??
+    thread.completed_at ??
+    thread.lastActiveAt ??
+    thread.latestActivityAt ??
+    thread.endedAt ??
+    thread.updated;
+  if (typeof raw === "number" && Number.isFinite(raw)) return raw < 1e12 ? raw * 1000 : raw;
+  const parsed = Date.parse(raw ?? "");
+  return Number.isFinite(parsed) ? parsed : 0;
 }
 
 function runT3(config, args, stdin) {
@@ -320,9 +330,9 @@ async function sendText(config, password, incomingChatGuid, message, outbound) {
   }
 }
 
-async function replyParts(context, incomingChatGuid, memoryKey, text) {
+async function replyParts(context, incomingChatGuid, memoryKey, text, options) {
   const { config, password, outbound, threads } = context;
-  const parts = splitPlainTexts(text);
+  const parts = outgoingParts(text, options);
   for (const part of parts) {
     await sendText(config, password, incomingChatGuid, part, outbound);
     if (memoryKey && threads.setConversation) {
@@ -333,6 +343,11 @@ async function replyParts(context, incomingChatGuid, memoryKey, text) {
     }
   }
   return parts;
+}
+
+function rememberUser(threads, key, memory, text) {
+  if (!threads.setConversation) return;
+  threads.setConversation(key, recordTurn(memory, "user", text, Date.now()));
 }
 
 /** Which provider each chat asked for ("use Claude"), kept apart from the chat state file. */
@@ -407,9 +422,13 @@ async function handle(context, incoming) {
   const { config, password, threads, brief } = context;
   const command = parseCommand(incoming.text);
   const key = threadKey(config, incoming.chatGuid);
-  const reply = (text) => replyParts(context, incoming.chatGuid, key, text);
+  const reply = (text, options) => replyParts(context, incoming.chatGuid, key, text, options);
+  const memory = threads.conversation ? threads.conversation(key) : { summary: "", turns: [] };
 
-  if (command.kind === "help") return reply(HELP_TEXT);
+  if (command.kind === "help") {
+    rememberUser(threads, key, memory, incoming.text);
+    return reply(HELP_TEXT, { allowHelp: true });
+  }
   if (command.kind === "forget") {
     threads.clear(key);
     return reply(
@@ -429,25 +448,23 @@ async function handle(context, incoming) {
   }
 
   const current = threads.get(key);
-  const memory = threads.conversation ? threads.conversation(key) : { summary: "", turns: [] };
   const ideState = await collectIdeState(config, current);
 
-  if (command.kind === "status" && !config.operator) {
+  if (command.kind === "status") {
+    rememberUser(threads, key, memory, incoming.text);
     return reply(naturalStatusTexts(ideState).join("\n\n"));
   }
 
-  const sendCommand =
-    command.kind === "status" ? { kind: "send", message: incoming.text } : command;
   const action = routeText(
     config,
-    sendCommand,
+    command,
     current,
     brief,
     config.operator ? { summary: memory.summary, turns: memory.turns, ideState } : undefined,
   );
   if (!action) return reply("No current thread. Text new: <task> to start one, or help.");
 
-  if (threads.setConversation && sendCommand.kind === "send") {
+  if (threads.setConversation && command.kind === "send") {
     threads.setConversation(key, recordTurn(memory, "user", incoming.text, Date.now()));
   }
 
@@ -490,14 +507,14 @@ function startAutopilot(context, enqueue) {
     threads.setProactive({ ...threads.proactive(), ...patch });
   };
 
-  const deliver = async (event, text) => {
-    const parts = splitPlainTexts(text);
-    if (parts.length === 0) return;
-    const id = proactiveEventId(event);
+  const deliver = async (event, text, ideState) => {
+    const packed = { ...event, text, title: event.title };
+    const id = proactiveEventId(packed);
     const state = threads.proactive ? threads.proactive() : { sent: [], queue: [], seen };
     const decision = proactiveDecision({
       enabled: config.proactive,
-      event,
+      event: packed,
+      text,
       now: new Date(),
       alreadySent: (state.sent ?? []).includes(id),
     });
@@ -506,11 +523,15 @@ function startAutopilot(context, enqueue) {
       persistProactive({
         queue: [
           ...(state.queue ?? []),
-          { event, text: parts.join("\n\n"), queuedAt: Date.now() },
+          { event: packed, text, queuedAt: Date.now() },
         ],
       });
       return;
     }
+    if (!isMeaningfulProactiveEvent(packed)) return;
+    const snapshot = ideState ?? (await collectIdeState(config, threads.get(chatGuid)));
+    const parts = naturalStatusTexts(applyProactiveEvent(snapshot, packed, text));
+    if (parts.length === 0) return;
     for (const part of parts) {
       await sendText(config, password, chatGuid, part, outbound);
       if (threads.setConversation) {
@@ -564,6 +585,7 @@ function startAutopilot(context, enqueue) {
       await deliver(
         {
           threadId: thread.threadId,
+          title: thread.title,
           latestRunId: report.runId,
           kind: "completed",
           needsYou: /\b(need you|waiting|approv|sign-in|sign in|question)\b/i.test(report.text),
@@ -631,11 +653,13 @@ function startAutopilot(context, enqueue) {
         await deliver(
           {
             threadId: trigger.threadId,
+            title: trigger.title,
             latestRunId: trigger.latestRunId,
             kind: trigger.status,
             needsYou: trigger.status === "waiting",
           },
           text,
+          ideState,
         );
       }
     }
@@ -747,7 +771,7 @@ const isMain =
 if (isMain) {
   if (process.argv.includes("webhook-url")) {
     const { config } = readConfig();
-    console.log(`http://${config.listenHost}:${config.listenPort}${webhookPath(config)}`);
+    console.log(redactLogText(`http://${config.listenHost}:${config.listenPort}${webhookPath(config)}`));
   } else {
     serve();
   }
