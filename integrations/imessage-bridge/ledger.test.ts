@@ -1,0 +1,490 @@
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import { hasContradictoryAgentCount, hasInternalIds, ideStateFromThreads } from "./core.mjs";
+import {
+  FIRST_REMINDER_MS,
+  REMINDER_EVERY_MS,
+  RESUME_MESSAGE,
+  addTasks,
+  applySync,
+  dueReminders,
+  emptyLedger,
+  formatConfirmation,
+  formatIdleNudge,
+  formatMilestone,
+  formatWaiting,
+  idleDecisions,
+  ledgerPath,
+  ledgerStatusTexts,
+  ledgerTick,
+  markDone,
+  markStepFinished,
+  openLedger,
+  parseLedger,
+  progressFromThread,
+  recordReminders,
+  recordResume,
+  sampleTrackerText,
+  shouldIntake,
+  splitTasks,
+  statusFromThread,
+  titlesMatch,
+} from "./ledger.mjs";
+
+const noon = Date.parse("2026-11-30T21:00:00Z"); // 1:00 PM in Los Angeles
+const quiet = Date.parse("2026-12-01T08:30:00Z"); // 12:30 AM in Los Angeles
+
+const thread = (overrides = {}) => ({
+  threadId: "mcp:work-1",
+  title: "Weekly harness check",
+  status: "running",
+  updatedAt: new Date(noon).toISOString(),
+  pendingRequestCount: 0,
+  settled: false,
+  goal: "Keep the harness repos up to date",
+  ...overrides,
+});
+
+const assertPlain = (...texts: string[]) => {
+  for (const text of texts) {
+    expect(hasInternalIds(text), text).toBe(false);
+    expect(text).not.toMatch(/\bt_/);
+    expect(text).not.toMatch(/mcp:/);
+    expect(text).not.toMatch(/\/Users\//);
+    expect(text).not.toMatch(/SCR-\d+/);
+  }
+};
+
+describe("shouldIntake and splitTasks", () => {
+  it("does not track status, help, forget, short answers or model switches", () => {
+    for (const text of [
+      "status",
+      "what are you working on",
+      "what's in motion right now?",
+      "help",
+      "?",
+      "forget",
+      "yes",
+      "ok",
+      "thanks",
+      "use claude",
+      "models",
+      "switch to grok",
+      "yes 2",
+      "no 1",
+    ]) {
+      expect(shouldIntake(text), text).toBe(false);
+      expect(splitTasks(text), text).toEqual([]);
+    }
+  });
+
+  it("keeps a single ask as one task", () => {
+    const tasks = splitTasks(
+      "when I give it multiple tasks, it keeps track of them just like Grokbot does",
+    );
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0].title.toLowerCase()).toContain("multiple tasks");
+  });
+
+  it("splits numbered and bulleted lists", () => {
+    const numbered = splitTasks("1. Set up the weekly harness check\n2. Add task tracking to the texting chat");
+    expect(numbered.map((task) => task.title)).toEqual([
+      "Set up the weekly harness check",
+      "Add task tracking to the texting chat",
+    ]);
+    const bullets = splitTasks("- Fix the login page\n- Rebuild the sidebar");
+    expect(bullets).toHaveLength(2);
+    const inline = splitTasks("1. First job 2. Second job");
+    expect(inline).toHaveLength(2);
+  });
+
+  it("splits on also / another thing, and on request-like paragraphs", () => {
+    const also = splitTasks(
+      "Set up a weekly harness check that runs on the Mac. Also, add task tracking to the texting chat.",
+    );
+    expect(also).toHaveLength(2);
+    expect(also[0].title.toLowerCase()).toContain("weekly harness");
+    expect(also[1].title.toLowerCase()).toContain("task tracking");
+    const paragraphs = splitTasks(
+      "Please set up the weekly harness check.\n\nPlease also add task tracking for the texting chat.",
+    );
+    expect(paragraphs.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("takes the body of a new: command", () => {
+    const tasks = splitTasks("new: 1. Update the harness 2. Restart the bridge");
+    expect(tasks).toHaveLength(2);
+  });
+});
+
+describe("ledger persistence", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const dir of dirs) NodeFS.rmSync(dir, { recursive: true, force: true });
+    dirs.length = 0;
+  });
+
+  it("survives a restart from the file it wrote", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "ledger-"));
+    dirs.push(dir);
+    const path = ledgerPath(dir);
+    const ids = ["t_one", "t_two"];
+    let n = 0;
+    const first = openLedger(path, { id: () => ids[n++] ?? "t_more", now: () => noon });
+    const added = addTasks(first.read(), splitTasks("1. Weekly check 2. Task tracking"), {
+      now: noon,
+      id: () => ids[n++ - 2] ?? "t_x",
+    });
+    // re-add with explicit ids
+    const withIds = addTasks(emptyLedger(), splitTasks("1. Weekly check 2. Task tracking"), {
+      now: noon,
+      id: (() => {
+        let i = 0;
+        return () => ids[i++] ?? "t_x";
+      })(),
+    });
+    first.write(withIds.ledger);
+    const reopened = openLedger(path);
+    expect(reopened.read().tasks).toHaveLength(2);
+    expect(reopened.read().tasks.map((task) => task.title)).toEqual([
+      "Weekly check",
+      "Task tracking",
+    ]);
+    expect(reopened.read().tasks[0].status).toBe("queued");
+    expect(parseLedger(JSON.parse(NodeFS.readFileSync(path, "utf8"))).tasks).toHaveLength(2);
+  });
+
+  it("recovers from a corrupt file instead of crashing", () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "ledger-"));
+    dirs.push(dir);
+    const path = ledgerPath(dir);
+    NodeFS.writeFileSync(path, "{not json");
+    expect(openLedger(path).read().tasks).toEqual([]);
+  });
+});
+
+describe("sync with live sessions", () => {
+  it("maps running, waiting, failed and settled-completed threads onto ledger statuses", () => {
+    expect(statusFromThread(thread({ status: "running" }), "queued")).toBe("working");
+    expect(statusFromThread(thread({ status: "waiting", pendingRequestCount: 1 }), "working")).toBe(
+      "waiting_on_shawn",
+    );
+    expect(statusFromThread(thread({ status: "failed" }), "working")).toBe("blocked");
+    expect(statusFromThread(thread({ status: "completed", settled: true }), "working")).toBe("done");
+    expect(statusFromThread(thread({ status: "completed", settled: false }), "working")).toBe("working");
+  });
+
+  it("attaches a queued task to a matching live thread and records a started event", () => {
+    const added = addTasks(emptyLedger(), splitTasks("Set up a weekly harness check"), { now: noon, id: () => "t_a" });
+    const { ledger, events } = applySync(added.ledger, [thread()], { now: noon + 1_000 });
+    const task = ledger.tasks[0];
+    expect(task.status).toBe("working");
+    expect(task.threadId).toBe("mcp:work-1");
+    expect(task.progressNote).toBe("just getting started");
+    expect(events.some((event) => event.type === "started")).toBe(true);
+  });
+
+  it("texts a exact need when a session starts waiting, and blocks on a failed run", () => {
+    const added = addTasks(emptyLedger(), splitTasks("Set up a weekly harness check"), { now: noon, id: () => "t_a" });
+    const waiting = applySync(added.ledger, [thread({ status: "waiting", pendingRequestCount: 1 })], {
+      now: noon + 1_000,
+    });
+    expect(waiting.ledger.tasks[0].status).toBe("waiting_on_shawn");
+    expect(waiting.ledger.tasks[0].blockerNote).toMatch(/answer|approv/i);
+    expect(waiting.events.some((event) => event.type === "waiting")).toBe(true);
+    const blocked = applySync(added.ledger, [thread({ status: "failed" })], { now: noon + 1_000 });
+    expect(blocked.ledger.tasks[0].status).toBe("blocked");
+    expect(blocked.events.some((event) => event.type === "blocked")).toBe(true);
+  });
+
+  it("ingests a running IDE thread that was not started from a text", () => {
+    const { ledger, events } = applySync(emptyLedger(), [thread({ title: "Browsing fallback" })], { now: noon });
+    expect(ledger.tasks).toHaveLength(1);
+    expect(ledger.tasks[0].title).toBe("Browsing fallback");
+    expect(ledger.tasks[0].status).toBe("working");
+    expect(events.some((event) => event.type === "ingested")).toBe(true);
+  });
+
+  it("skips the texting assistant and automated chats", () => {
+    const { ledger } = applySync(
+      emptyLedger(),
+      [
+        thread({ threadId: "mcp:op", title: "Texting assistant", status: "running" }),
+        thread({ threadId: "mcp:test", title: "Grok session check (auto test)", status: "running" }),
+        thread({ threadId: "mcp:ok", title: "Real work", status: "running" }),
+      ],
+      { now: noon, assistantIds: ["mcp:op"] },
+    );
+    expect(ledger.tasks.map((task) => task.title)).toEqual(["Real work"]);
+  });
+
+  it("raises progress from real activity, not from a timer alone", () => {
+    const added = addTasks(emptyLedger(), splitTasks("Set up a weekly harness check"), { now: noon, id: () => "t_a" });
+    let state = applySync(added.ledger, [thread({ status: "starting", updatedAt: new Date(noon).toISOString() })], {
+      now: noon,
+    });
+    expect(state.ledger.tasks[0].progressNote).toBe("just getting started");
+    // A later activity pulse on a running session moves it to underway.
+    state = applySync(state.ledger, [thread({ status: "running", updatedAt: new Date(noon + 60_000).toISOString() })], {
+      now: noon + 60_000,
+    });
+    state = applySync(state.ledger, [thread({ status: "running", updatedAt: new Date(noon + 120_000).toISOString() })], {
+      now: noon + 120_000,
+    });
+    expect(state.ledger.tasks[0].progressNote).toBe("underway, about halfway");
+    const almost = markStepFinished(state.ledger, "Weekly harness check", { now: noon + 180_000 });
+    expect(almost.ledger.tasks[0].progressNote).toBe("almost there");
+    expect(almost.events.some((event) => event.type === "milestone")).toBe(true);
+  });
+
+  it("does not call a settled-incomplete finished run 'done' without a signal", () => {
+    const prog = progressFromThread(thread({ status: "completed", settled: false }), {
+      status: "working",
+      activityPulses: 2,
+    });
+    expect(prog.note).not.toBe("finished");
+  });
+});
+
+describe("reminders, quiet hours and idle nudges", () => {
+  it("reminds after 30 minutes, then every two hours, and holds during quiet hours", () => {
+    const added = addTasks(emptyLedger(), splitTasks("Set up a weekly harness check"), { now: noon, id: () => "t_a" });
+    const waiting = applySync(added.ledger, [thread({ status: "waiting", pendingRequestCount: 1 })], {
+      now: noon,
+    }).ledger;
+    expect(dueReminders(waiting.tasks, noon + FIRST_REMINDER_MS - 1_000)).toEqual([]);
+    expect(dueReminders(waiting.tasks, noon + FIRST_REMINDER_MS).map((task) => task.title)).toEqual([
+      "Set up a weekly harness check",
+    ]);
+    const reminded = recordReminders(waiting, waiting.tasks, { now: noon + FIRST_REMINDER_MS });
+    expect(dueReminders(reminded.tasks, noon + FIRST_REMINDER_MS + REMINDER_EVERY_MS - 1_000)).toEqual([]);
+    expect(dueReminders(reminded.tasks, noon + FIRST_REMINDER_MS + REMINDER_EVERY_MS)).toHaveLength(1);
+    expect(dueReminders(waiting.tasks, quiet)).toEqual([]);
+  });
+
+  it("rolls several waiting items into one plain reminder", () => {
+    const added = addTasks(emptyLedger(), splitTasks("1. Weekly check 2. Task tracking"), {
+      now: noon,
+      id: (() => {
+        let i = 0;
+        return () => `t_${i++}`;
+      })(),
+    });
+    const first = applySync(added.ledger, [thread({ status: "waiting", pendingRequestCount: 1 })], { now: noon });
+    const second = applySync(
+      first.ledger,
+      [
+        thread({ status: "waiting", pendingRequestCount: 1 }),
+        thread({
+          threadId: "mcp:work-2",
+          title: "Task tracking",
+          status: "waiting",
+          pendingRequestCount: 1,
+          updatedAt: new Date(noon).toISOString(),
+        }),
+      ],
+      { now: noon },
+    );
+    const text = formatWaiting(second.ledger.tasks, { reminder: true });
+    expect(text.startsWith("Just a reminder:")).toBe(true);
+    expect(text).toMatch(/two things are waiting/i);
+    assertPlain(text);
+  });
+
+  it("resumes a safe idle chat once, and texts when a running chat is stuck or a resume did not help", () => {
+    const added = addTasks(emptyLedger(), splitTasks("Set up a weekly harness check"), { now: noon, id: () => "t_a" });
+    const working = applySync(added.ledger, [thread({ status: "running", updatedAt: new Date(noon).toISOString() })], {
+      now: noon,
+    }).ledger;
+    const stuck = idleDecisions(
+      working.tasks,
+      [thread({ status: "running", updatedAt: new Date(noon).toISOString() })],
+      noon + 16 * 60 * 1000,
+    );
+    expect(stuck).toEqual([expect.objectContaining({ action: "text", reason: "stuck" })]);
+    const idle = idleDecisions(
+      working.tasks,
+      [thread({ status: "idle", updatedAt: new Date(noon).toISOString() })],
+      noon + 16 * 60 * 1000,
+    );
+    expect(idle).toEqual([expect.objectContaining({ action: "resume", reason: "idle" })]);
+    const resumed = recordResume(working, working.tasks[0].id, { now: noon + 16 * 60 * 1000 });
+    const still = idleDecisions(
+      resumed.tasks,
+      [thread({ status: "idle", updatedAt: new Date(noon).toISOString() })],
+      noon + 32 * 60 * 1000,
+    );
+    expect(still).toEqual([expect.objectContaining({ action: "text", reason: "still-idle" })]);
+    const queued = addTasks(emptyLedger(), splitTasks("Set up a weekly harness check"), { now: noon, id: () => "t_a" });
+    const unstarted = idleDecisions(queued.ledger.tasks, [], noon + 16 * 60 * 1000);
+    expect(unstarted).toEqual([expect.objectContaining({ action: "text", reason: "unstarted" })]);
+  });
+});
+
+describe("plain-language texts", () => {
+  it("confirms one task or a list, with no ids, paths or ticket keys", () => {
+    const one = formatConfirmation([{ title: "Weekly harness check" }]);
+    expect(one).toContain("Weekly harness check");
+    expect(one).toMatch(/keep track/i);
+    const many = formatConfirmation([
+      { title: "Weekly harness check" },
+      { title: "Task tracking" },
+      { title: "Browsing fallback" },
+    ]);
+    expect(many).toContain("three things");
+    expect(many).toContain("Weekly harness check");
+    assertPlain(one, many);
+  });
+
+  it("describes milestones, waiting items and idle nudges in plain words", () => {
+    const started = formatMilestone({
+      title: "Weekly harness check",
+      threadTitle: "Weekly harness check",
+      progress: 15,
+      progressNote: "just getting started",
+      status: "working",
+    });
+    const almost = formatMilestone({
+      title: "Task tracking",
+      threadTitle: "iMessage task ledger",
+      progress: 80,
+      progressNote: "almost there",
+      status: "working",
+    });
+    expect(started).toMatch(/started/i);
+    expect(almost).toMatch(/almost there/i);
+    expect(almost).toMatch(/iMessage task ledger chat/i);
+    const waiting = formatWaiting([
+      {
+        title: "Weekly harness check",
+        status: "waiting_on_shawn",
+        blockerNote: "approve Calendar access",
+      },
+    ]);
+    expect(waiting).toMatch(/waiting on you/i);
+    expect(waiting).toMatch(/approve Calendar access/i);
+    const idle = formatIdleNudge({
+      reason: "stuck",
+      task: { title: "Weekly harness check" },
+    });
+    expect(idle).toMatch(/gone quiet/i);
+    assertPlain(started, almost, waiting, idle, RESUME_MESSAGE);
+  });
+
+  it("answers a status ask with four plain parts, a live agent count, progress and leftovers", () => {
+    const added = addTasks(
+      emptyLedger(),
+      splitTasks("1. Weekly harness check 2. Skill mining dry run"),
+      {
+        now: noon,
+        id: (() => {
+          let i = 0;
+          return () => `t_${i++}`;
+        })(),
+      },
+    );
+    const synced = applySync(
+      added.ledger,
+      [
+        thread({
+          title: "Weekly harness check",
+          status: "running",
+          updatedAt: new Date(noon + 120_000).toISOString(),
+        }),
+      ],
+      { now: noon + 120_000 },
+    );
+    // two pulses so the running work is "underway"
+    const pulsed = applySync(
+      synced.ledger,
+      [
+        thread({
+          title: "Weekly harness check",
+          status: "running",
+          updatedAt: new Date(noon + 180_000).toISOString(),
+        }),
+      ],
+      { now: noon + 180_000 },
+    );
+    const ideState = ideStateFromThreads([thread({ title: "Weekly harness check", status: "running" })], {
+      assistantThreadIds: [],
+    });
+    const texts = ledgerStatusTexts(pulsed.ledger, ideState, { now: noon + 180_000 });
+    expect(texts).toHaveLength(4);
+    expect(texts[0]).toMatch(/one agent is running/i);
+    expect(texts[0]).toMatch(/weekly harness check/i);
+    expect(texts[2]).toMatch(/hasn't been started yet/i);
+    expect(texts[2]).toMatch(/skill mining/i);
+    expect(texts[3]).toMatch(/nothing needs you/i);
+    for (const text of texts) assertPlain(text);
+    expect(hasContradictoryAgentCount(texts)).toBe(false);
+  });
+
+  it("keeps the agent count as the live running sessions, even when more work is queued", () => {
+    const added = addTasks(emptyLedger(), splitTasks("1. Weekly check 2. Task tracking 3. Browsing fallback"), {
+      now: noon,
+      id: (() => {
+        let i = 0;
+        return () => `t_${i++}`;
+      })(),
+    });
+    const ideState = ideStateFromThreads([thread({ title: "Weekly check", status: "running" })], {});
+    const texts = ledgerStatusTexts(added.ledger, { ...ideState, agentCount: 1 }, { now: noon });
+    expect(texts[0]).toMatch(/one agent is running/i);
+    expect(hasContradictoryAgentCount(texts)).toBe(false);
+  });
+
+  it("marks a sample text clearly as a sample", () => {
+    const text = sampleTrackerText();
+    expect(text.toLowerCase()).toContain("sample");
+    expect(text.toLowerCase()).not.toContain("real update: i need you");
+    assertPlain(text);
+  });
+});
+
+describe("titlesMatch and markDone", () => {
+  it("matches human titles without depending on ids", () => {
+    expect(titlesMatch("Weekly harness check", "the weekly harness check")).toBe(true);
+    expect(titlesMatch("Task tracking", "Browsing fallback")).toBe(false);
+  });
+
+  it("marks a task done from an explicit signal", () => {
+    const added = addTasks(emptyLedger(), splitTasks("Set up a weekly harness check"), { now: noon, id: () => "t_a" });
+    const done = markDone(added.ledger, "Weekly harness check", { now: noon + 1_000 });
+    expect(done.ledger.tasks[0].status).toBe("done");
+    expect(done.ledger.tasks[0].progress).toBe(100);
+  });
+});
+
+describe("ledgerTick", () => {
+  it("emits a waiting text immediately, holds milestones in quiet hours, and rolls up reminders", () => {
+    const added = addTasks(emptyLedger(), splitTasks("Set up a weekly harness check"), { now: noon, id: () => "t_a" });
+    const started = ledgerTick({
+      ledger: added.ledger,
+      threads: [thread({ status: "running" })],
+      now: noon + 1_000,
+    });
+    expect(started.events.some((event) => event.type === "started")).toBe(true);
+    expect(started.milestones.length).toBeGreaterThan(0);
+
+    const waiting = ledgerTick({
+      ledger: started.ledger,
+      threads: [thread({ status: "waiting", pendingRequestCount: 2, pendingPrompt: "approve Calendar access" })],
+      now: noon + 2_000,
+    });
+    expect(waiting.waiting).toHaveLength(1);
+    expect(waiting.waiting[0].blockerNote).toBeTruthy();
+
+    const duringQuiet = ledgerTick({
+      ledger: started.ledger,
+      threads: [thread({ status: "running", updatedAt: new Date(quiet).toISOString() })],
+      now: quiet,
+    });
+    expect(duringQuiet.milestones).toEqual([]);
+    expect(duringQuiet.reminders).toEqual([]);
+  });
+});

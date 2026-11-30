@@ -63,6 +63,25 @@ import {
   redactLogText,
 } from "./core.mjs";
 import { notifyHandler } from "./notify.mjs";
+import {
+  RESUME_MESSAGE,
+  addTasks,
+  formatConfirmation,
+  formatIdleNudge,
+  formatMilestone,
+  formatWaiting,
+  ledgerPath,
+  ledgerStatusTexts,
+  ledgerTick,
+  markDone,
+  markStepFinished,
+  openLedger,
+  recordMilestoneSent,
+  recordReminders,
+  recordResume,
+  recordWaitingNotified,
+  splitTasks,
+} from "./ledger.mjs";
 import { replyBook } from "./replies.mjs";
 
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -255,7 +274,7 @@ async function currentSelection(context, key) {
   return saved;
 }
 
-async function collectIdeState(config, operatorThreadIds) {
+async function collectIdeState(config, operatorThreadIds, ledger) {
   const threads = await listAllThreads(config);
   const pending = [];
   const finished = [];
@@ -289,11 +308,25 @@ async function collectIdeState(config, operatorThreadIds) {
       }
     }
   }
-  return ideStateFromThreads(threads, {
+  const state = ideStateFromThreads(threads, {
     assistantThreadIds: operatorThreadIds,
     pending,
     finished,
   });
+  state.allThreads = threads;
+  if (!ledger) return state;
+  const tasks = ledger.read?.().tasks ?? ledger.tasks ?? [];
+  for (const thread of state.work ?? []) {
+    const match = tasks.find(
+      (task) =>
+        task.status === "working" &&
+        (task.threadId === thread.threadId ||
+          (task.title || "").toLowerCase() === (thread.title || "").toLowerCase() ||
+          (task.threadTitle || "").toLowerCase() === (thread.title || "").toLowerCase()),
+    );
+    if (match?.progressNote) thread.progressNote = match.progressNote;
+  }
+  return state;
 }
 
 function threadTimestamp(thread) {
@@ -619,11 +652,28 @@ export async function handle(context, incoming) {
 
   const current = threads.get(key);
   const operatorIds = threads.operatorIds?.() ?? (current ? [current] : []);
-  const ideState = await collectIdeState(config, operatorIds);
+  const ideState = await collectIdeState(config, operatorIds, context.ledger);
 
   if (command.kind === "status") {
     rememberUser(threads, key, memory, incoming.text);
+    if (context.ledger) {
+      const tick = ledgerTick({
+        ledger: context.ledger.read(),
+        threads: ideState.allThreads ?? ideState.threads ?? [],
+        assistantIds: operatorIds,
+        now: Date.now(),
+      });
+      context.ledger.write(tick.ledger);
+      return reply(ledgerStatusTexts(tick.ledger, ideState).join("\n\n"));
+    }
     return reply(naturalStatusTexts(ideState).join("\n\n"));
+  }
+
+  const drafts = splitTasks(incoming.text, command);
+  if (drafts.length && context.ledger) {
+    const added = addTasks(context.ledger.read(), drafts, { sourceChatKey: key, now: Date.now() });
+    context.ledger.write(added.ledger);
+    if (added.added.length) await reply(formatConfirmation(added.added));
   }
 
   const routed = routeText(
@@ -668,6 +718,63 @@ export async function handle(context, incoming) {
  * Autopilot: every chat whose run just ended is handed to the assistant chat, which sends the
  * next prompt itself or answers with a question or a "done" report that is texted to you.
  */
+async function sendLedgerTexts(context, chatGuid, texts) {
+  const { config, password, threads, outbound } = context;
+  for (const text of texts) {
+    const parts = outgoingParts(text);
+    for (const part of parts) {
+      await bridgeIo.sendText(config, password, chatGuid, part, outbound);
+      if (threads.setConversation) {
+        const key = threadKey(config, chatGuid);
+        threads.setConversation(key, recordTurn(threads.conversation(key), "assistant", part, Date.now()));
+      }
+    }
+  }
+}
+
+async function trackLedger(context, chatGuid, list) {
+  if (!context.ledger) return;
+  const { config } = context;
+  const operatorIds = context.threads.operatorIds?.() ?? [];
+  const tick = ledgerTick({
+    ledger: context.ledger.read(),
+    threads: list,
+    assistantIds: operatorIds,
+    now: Date.now(),
+  });
+  let next = tick.ledger;
+  if (tick.waiting.length) {
+    await sendLedgerTexts(context, chatGuid, [formatWaiting(tick.waiting)]);
+    next = recordWaitingNotified(next, tick.waiting);
+  }
+  if (tick.reminders.length) {
+    await sendLedgerTexts(context, chatGuid, [formatWaiting(tick.reminders, { reminder: true })]);
+    next = recordReminders(next, tick.reminders);
+  }
+  if (tick.milestones.length) {
+    await sendLedgerTexts(
+      context,
+      chatGuid,
+      [tick.milestones.map((event) => formatMilestone(event.task)).join(" ")],
+    );
+    for (const event of tick.milestones) next = recordMilestoneSent(next, event.task.id);
+  }
+  if (tick.idleNudges.length) {
+    await sendLedgerTexts(context, chatGuid, [tick.idleNudges.map((item) => formatIdleNudge(item)).join(" ")]);
+  }
+  for (const item of tick.resumes) {
+    if (!item.threadId) continue;
+    log("resumed an idle chat that still had open work");
+    await bridgeIo.runT3(
+      config,
+      ["thread", "send", item.threadId, "-", "--json", "--base-dir", config.baseDir, "--log-level", "error"],
+      RESUME_MESSAGE,
+    );
+    next = recordResume(next, item.task.id);
+  }
+  context.ledger.write(next);
+}
+
 function startAutopilot(context, enqueue) {
   const { config, password, threads, outbound, brief, bridgeRuns } = context;
   const handle = config.replyTo ?? config.botHandle;
@@ -707,7 +814,7 @@ function startAutopilot(context, enqueue) {
       return;
     }
     if (!isMeaningfulProactiveEvent(packed)) return;
-    const snapshot = ideState ?? (await collectIdeState(config, threads.operatorIds()));
+    const snapshot = ideState ?? (await collectIdeState(config, threads.operatorIds(), context.ledger));
     const parts = naturalStatusTexts(applyProactiveEvent(snapshot, packed, text));
     if (parts.length === 0) return;
     for (const part of parts) {
@@ -800,6 +907,7 @@ function startAutopilot(context, enqueue) {
     }
     lastError = "";
     await flushQueued();
+    await trackLedger(context, chatGuid, list);
     const assistant = threads.get(chatGuid);
     const assistantThread = list.find((thread) => thread.threadId === assistant);
     if (
@@ -821,7 +929,7 @@ function startAutopilot(context, enqueue) {
     const memory = threads.conversation
       ? threads.conversation(chatGuid)
       : { summary: "", turns: [] };
-    const ideState = await collectIdeState(config, operatorIds);
+    const ideState = await collectIdeState(config, operatorIds, context.ledger);
     for (const trigger of next.triggers) {
       const action = routeText(
         config,
@@ -849,6 +957,13 @@ function startAutopilot(context, enqueue) {
         continue;
       }
       const text = autopilotText(result.text);
+      if (context.ledger && trigger.title) {
+        const isDone = typeof result.text === "string" && /^DONE:/i.test(result.text.trim());
+        const next = isDone
+          ? markDone(context.ledger.read(), trigger.title, { now: Date.now(), outcome: text })
+          : markStepFinished(context.ledger.read(), trigger.title, { now: Date.now() });
+        context.ledger.write(next.ledger);
+      }
       if (text) {
         await deliver(
           {
@@ -910,6 +1025,7 @@ function serve() {
     config,
     password,
     threads: bridgeState(statePath),
+    ledger: openLedger(ledgerPath(config.baseDir)),
     outbound,
     brief,
     bridgeRuns,
