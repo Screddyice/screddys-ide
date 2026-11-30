@@ -995,9 +995,9 @@ function serve() {
       return;
     }
     if (routed.kind === "ask") {
-      bridgeIo.sendText(config, password, incoming.chatGuid, routed.text, outbound).catch((error) =>
-        log(`a reply question failed: ${error.message}`),
-      );
+      bridgeIo
+        .sendText(config, password, incoming.chatGuid, routed.text, outbound)
+        .catch((error) => log(`a reply question failed: ${error.message}`));
       return;
     }
     enqueue(incoming.chatGuid, () => handle(context, incoming)).catch((error) =>
