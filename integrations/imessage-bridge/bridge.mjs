@@ -457,11 +457,11 @@ async function handle(context, incoming) {
   const fresh = () =>
     action.kind === "new"
       ? action
-      : routeText(config, sendCommand, undefined, brief, {
+      : (routeText(config, { kind: "send", message: incoming.text }, undefined, brief, {
           summary: memory.summary,
           turns: memory.turns,
           ideState,
-        }) ?? action;
+        }) ?? action);
   const result = await runAssistant(context, key, action, fresh);
   return reply(result.text);
 }
