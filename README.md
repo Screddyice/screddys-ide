@@ -109,6 +109,8 @@ The bridge only listens on `127.0.0.1`, so BlueBubbles must run on the same Mac.
 
 On macOS, the voice button in a chat's composer, or Blurt's "Activate Jarvis" shortcut, starts a voice session with Blurt. Blurt listens and turns what you say into text, Screddy sends it to that chat, and when the reply comes back Blurt speaks it and listens again. The session pauses when the chat needs your approval or an answer. The loop lives in `useBlurtVoiceSession` (`apps/web/src/components/chat/useBlurtVoiceSession.ts`), so any screen can run a session. It also keeps the last thing you said and the last reply spoken, for a transcript.
 
+The Jarvis core (`apps/web/src/components/voice/JarvisCore.tsx`) is the visual for a voice session: a green glowing network of nodes drawn on a canvas, with the agent's name underneath. Pressing anywhere on it starts or stops voice mode. It pulses while listening, spins faster while thinking, sends ripples through the network while speaking, and dims when paused. It holds still if the system asks for reduced motion.
+
 ## Build and run on Apple Silicon
 
 Use Node 26.12.1, pnpm 12.14.0, Xcode Command Line Tools, and Rust with the `aarch64-apple-darwin` target. From the repository root:
