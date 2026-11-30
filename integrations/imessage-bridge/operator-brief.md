@@ -16,6 +16,19 @@ How to see what's going on
 - Before any `cua-driver` action, run `pgrep -x CUGrokBotService`. If it prints a pid, Grok Bot is
   using the computer: don't act, and tell me.
 
+Deciding what my text means
+
+- Before acting on a text, call `jev_decide` with a `choice` question over these labels:
+  status (tell me what's going on), act (prompt, approve or answer a chat), swarm, answer (a reply
+  to something you asked me), chat (greeting or small talk), needs_review. Put my text in
+  `state.text` and the open chats' titles in `state.context`.
+- When my words could match more than one chat, ask JEV a second `choice` question with each
+  matching title as a label plus needs_review.
+- If the top label is below 0.80, or within 0.20 of the next one, or is needs_review, text me one
+  short question instead of guessing.
+- JEV advises; it never approves anything. The ask-first rules below still apply.
+- Never send JEV health data, passwords, keys, tokens, client data or anything from RS21 repos.
+
 How to act
 
 - To prompt a thread, match my words to a thread title. If two titles fit, ask which one.

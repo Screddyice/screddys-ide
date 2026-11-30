@@ -719,4 +719,10 @@ describe("operator brief", () => {
     expect(brief).toMatch(/health_window.*only when I ask about my health/s);
     expect(brief).toContain("Never put health data in another chat, a swarm part");
   });
+
+  it("has JEV pick what a text means and asks when JEV isn't sure", () => {
+    expect(brief).toContain("call `jev_decide`");
+    expect(brief).toMatch(/below 0\.80, or within 0\.20/);
+    expect(brief).toContain("Never send JEV health data");
+  });
 });
