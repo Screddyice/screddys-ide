@@ -29,8 +29,16 @@ import {
   isStatusQuestion,
   stripMarkdown,
   splitPlainTexts,
+  sanitizePlainText,
+  outgoingParts,
+  hasInternalIds,
+  hasContradictoryAgentCount,
+  isInternalWork,
+  isMeaningfulProactiveEvent,
+  looksLikeHelpMenu,
   ideStateFromThreads,
   naturalStatusTexts,
+  applyProactiveEvent,
   emptyConversation,
   loadConversation,
   recordTurn,
@@ -751,9 +759,15 @@ describe("isStatusQuestion", () => {
     expect(isStatusQuestion("what's running?")).toBe(true);
     expect(isStatusQuestion("Anything waiting on me?")).toBe(true);
     expect(isStatusQuestion("how many agents are running right now")).toBe(true);
+    expect(isStatusQuestion("Can you help me see what's running on my IDE")).toBe(true);
+    expect(isStatusQuestion("Can you help me see what’s running on my IDE")).toBe(true);
+    expect(isStatusQuestion("what's being worked on")).toBe(true);
+    expect(isStatusQuestion("what's left to do")).toBe(true);
+    expect(isStatusQuestion("what needs me")).toBe(true);
     expect(isStatusQuestion("what about the second one?")).toBe(false);
     expect(isStatusQuestion("is that done yet")).toBe(false);
     expect(isStatusQuestion("merge 88")).toBe(false);
+    expect(isStatusQuestion("please help me fix the login page")).toBe(false);
   });
 });
 
@@ -875,13 +889,17 @@ describe("natural status texts and live IDE state", () => {
       "Texting assistant",
       "Login page",
     ]);
-    expect(state.agentCount).toBe(3);
-    expect(naturalStatusTexts(state)).toEqual([
-      "Swarm sidebar fix in screddys-ide is rebuilding the app.",
-      "Login page in app is waiting for you.",
-      "Three agents are running right now.",
-      "Two things are waiting on you. Login page: it's waiting for an answer Login page: it needs an approval",
+    expect(state.agentCount).toBe(1);
+    const texts = naturalStatusTexts(state);
+    expect(texts).toEqual([
+      "One agent is running. Swarm sidebar fix in screddys-ide is rebuilding the app.",
+      "Nothing you asked for has finished since the last update.",
+      "Two things are left. Swarm sidebar fix is still in progress. Login page still needs to be finished.",
+      "I need you to approve the Login page.",
     ]);
+    expect(texts).toHaveLength(4);
+    for (const text of texts) expect(hasInternalIds(text)).toBe(false);
+    expect(hasContradictoryAgentCount(texts)).toBe(false);
   });
 });
 
@@ -1065,6 +1083,165 @@ describe("runningSyncAgents", () => {
       { sessionId: "c", event: "stop", at: now - 10 * 60 * 1000 },
     ];
     expect(runningSyncAgents(events, now)).toBe(2);
+  });
+});
+
+
+describe("plain-language status texts", () => {
+  it("rejects leftover internal IDs, links, paths and entry counts", () => {
+    expect(hasInternalIds("I just completed the SCR-30 install check.")).toBe(true);
+    expect(hasInternalIds("See t3-thread://v2/abc?mcp:foo for the chat.")).toBe(true);
+    expect(hasInternalIds("The delegated count came back as 7 entries.")).toBe(true);
+    expect(hasInternalIds("Wrote /Users/screddy/projects/SRC/screddys-ide/README.md")).toBe(true);
+    expect(hasInternalIds("One agent is running. The login page is rebuilding the app.")).toBe(false);
+    expect(
+      sanitizePlainText(
+        "I just completed the SCR-30 install check. The delegated count came back as 7 entries and nothing was changed. See [chat](t3-thread://v2/abc) in /Users/screddy/projects/app.",
+      ),
+    ).not.toMatch(/SCR-\d+|t3-thread:|7 entries|\/Users\//);
+  });
+
+  it("rejects a status burst that contradicts its own agent count", () => {
+    expect(
+      hasContradictoryAgentCount([
+        "Only this texting chat is running right now.",
+        "The IDE snapshot also had 5 agents up.",
+      ]),
+    ).toBe(true);
+    expect(
+      hasContradictoryAgentCount([
+        "Nothing is running right now.",
+        "Five agents are running right now.",
+      ]),
+    ).toBe(true);
+    expect(
+      hasContradictoryAgentCount([
+        "One agent is running. The login page is rebuilding the app.",
+        "Nothing you asked for has finished since the last update.",
+        "The login page is still in progress.",
+        "Nothing needs you right now.",
+      ]),
+    ).toBe(false);
+  });
+
+  it("ignores an inflated agent count and never mentions internal checks as work", () => {
+    const state = ideStateFromThreads(
+      [
+        { threadId: "t-assist", title: "Texting assistant", status: "running" },
+        {
+          threadId: "t-probe",
+          title: "SCR-30 install check: delegate",
+          status: "running",
+        },
+      ],
+      { assistantThreadIds: ["t-assist"], agentCount: 5 },
+    );
+    expect(state.agentCount).toBe(0);
+    const texts = naturalStatusTexts(state);
+    expect(texts).toEqual([
+      "Nothing is running right now.",
+      "Nothing you asked for has finished since the last update.",
+      "Nothing is left to do right now.",
+      "Nothing needs you right now.",
+    ]);
+    for (const text of texts) expect(hasInternalIds(text)).toBe(false);
+    expect(hasContradictoryAgentCount(texts)).toBe(false);
+    expect(texts.join("\n")).not.toMatch(/5 agents|five agents|SCR-/i);
+  });
+
+  it("strips a ticket key from a real task but still reports the goal", () => {
+    const state = ideStateFromThreads([
+      {
+        threadId: "t-1",
+        title: "SCR-30: Login page",
+        status: "running",
+        goal: "rebuilding the app",
+      },
+    ]);
+    const texts = naturalStatusTexts(state);
+    expect(texts[0]).toBe("One agent is running. Login page is rebuilding the app.");
+    expect(texts).toHaveLength(4);
+    for (const text of texts) expect(hasInternalIds(text)).toBe(false);
+    expect(hasContradictoryAgentCount(texts)).toBe(false);
+  });
+
+  it("sends the help menu only for the exact help command, never from a status-like question", () => {
+    expect(parseCommand("help")).toEqual({ kind: "help" });
+    expect(parseCommand("?")).toEqual({ kind: "help" });
+    expect(parseCommand("Can you help me see what's running on my IDE")).toEqual({ kind: "status" });
+    expect(parseCommand("please help me fix the login page").kind).toBe("send");
+    expect(looksLikeHelpMenu("Text me to drive Screddy:\nnew: <task> — start a thread")).toBe(true);
+    expect(outgoingParts("Text me to drive Screddy:\nnew: <task> — start a thread")).toEqual([]);
+    expect(
+      outgoingParts("Text me to drive Screddy:\nnew: <task> — start a thread", { allowHelp: true }).length,
+    ).toBeGreaterThan(0);
+  });
+});
+
+describe("meaningful proactive events", () => {
+  const morning = new Date("2026-12-01T15:15:00Z");
+
+  it("treats install checks, probes and entry counts as internal, not user-facing work", () => {
+    expect(isInternalWork("SCR-30 install check: delegate", "The delegated count came back as 7 entries")).toBe(
+      true,
+    );
+    expect(isInternalWork("rebuild the login page", "The login page is live")).toBe(false);
+    expect(
+      isMeaningfulProactiveEvent({
+        kind: "completed",
+        title: "SCR-30 install check: delegate",
+        text: "The delegated count came back as 7 entries and nothing was changed. No pull request was part of this",
+      }),
+    ).toBe(false);
+    expect(
+      isMeaningfulProactiveEvent({
+        kind: "completed",
+        title: "Login page",
+        text: "The login page is live.",
+      }),
+    ).toBe(true);
+  });
+
+  it("drops internal-check completions even after quiet hours, and never texts a help menu", () => {
+    const probe = {
+      threadId: "t-probe",
+      latestRunId: "run-7",
+      kind: "completed",
+      title: "SCR-30 install check: delegate",
+      text: "I just completed the SCR-30 install check. The delegated count came back as 7 entries and nothing was changed. No pull request was part of this",
+    };
+    expect(
+      proactiveDecision({ enabled: true, event: probe, text: probe.text, now: morning }),
+    ).toEqual({ action: "drop", reason: "internal" });
+    expect(
+      proactiveDecision({
+        enabled: true,
+        event: { kind: "completed", title: "Login page" },
+        text: "Text me to drive Screddy:\nnew: <task> — start a thread",
+        now: morning,
+      }),
+    ).toEqual({ action: "drop", reason: "internal" });
+    const login = {
+      threadId: "t-1",
+      latestRunId: "run-2",
+      kind: "completed",
+      title: "Login page",
+      text: "The login page is live.",
+    };
+    expect(proactiveDecision({ enabled: true, event: login, text: login.text, now: morning })).toEqual({
+      action: "send",
+      reason: "now",
+    });
+    const burst = naturalStatusTexts(
+      applyProactiveEvent(ideStateFromThreads([]), login, login.text),
+    );
+    expect(burst).toHaveLength(4);
+    expect(burst[0]).toBe("Nothing is running right now.");
+    expect(burst[1]).toMatch(/login page/i);
+    expect(burst[2]).toBe("Nothing is left to do right now.");
+    expect(burst[3]).toBe("Nothing needs you right now.");
+    for (const text of burst) expect(hasInternalIds(text)).toBe(false);
+    expect(hasContradictoryAgentCount(burst)).toBe(false);
   });
 });
 
