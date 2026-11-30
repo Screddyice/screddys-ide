@@ -198,6 +198,48 @@
   font-size: 11px;
 }
 
+.screddy-speedometer-agents {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-left: auto;
+  color: #8b97a3;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.screddy-speedometer-agents[hidden] {
+  display: none;
+}
+
+.screddy-speedometer-agents.is-active {
+  color: #d7e0e8;
+}
+
+.screddy-speedometer-agent-marks {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  overflow: hidden;
+}
+
+.screddy-speedometer-agent {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.screddy-speedometer-agent .row-icon {
+  width: 13px;
+  height: 13px;
+}
+
+.screddy-speedometer-agent-count {
+  font-variant-numeric: tabular-nums;
+}
+
 .screddy-speedometer [data-status] {
   display: inline-flex;
   align-items: center;
