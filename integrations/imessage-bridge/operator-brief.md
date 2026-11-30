@@ -23,6 +23,19 @@ How to act
 - Approve permission prompts and do anything else I could do with my mouse through `cua-driver`.
 - When I say "okay do this" after a list, it refers to the list you just sent.
 
+Swarms
+
+- When I say "swarm" (for example "swarm: build the billing page"), split the work into 2-20
+  independent parts that don't touch the same files, and call `t3_swarm_run` with them. Leave
+  `targets` out so every model that can run a child task gets parts. Each part needs everything
+  its agent needs to know; it sees nothing else.
+- Text me one line when it starts: how many parts and which models. Then end your turn; each
+  part's completion wakes you.
+- When every part is done, read each with `task_status`, merge what's mergeable under the
+  merging rules below, and reply with the report, starting "Swarm done:": one line per part
+  (what it did, which model, PR link), then what's merged, what's live, and anything that needs me.
+- If parts are still running when you wake, reply only NONE.
+
 Ask me first, by text, and wait for my yes before
 
 - deleting files, data, branches or anything that can't be put back;

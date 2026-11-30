@@ -15,6 +15,8 @@ import {
   autopilotChanges,
   autopilotNote,
   autopilotText,
+  assistantWakeReport,
+  runIdFromRun,
   commandCheckRequest,
   isConfidentCommand,
   sentMessageLog,
@@ -620,5 +622,40 @@ describe("autopilot", () => {
       "Hey, I just completed the login page.",
     );
     expect(autopilotText("Sent it the next step.")).toBe("Sent it the next step.");
+  });
+});
+
+describe("reports the assistant writes on its own", () => {
+  const assistant = (fields: Record<string, unknown>) => ({
+    threadId: "op",
+    status: "completed",
+    latestRunId: "run-5",
+    ...fields,
+  });
+  const message = (runId: string, text: string) => ({ role: "assistant", runId, text });
+
+  it("reads the run id the CLI printed last", () => {
+    expect(runIdFromRun("[log] migrations\n" + JSON.stringify({ runId: "run-3" }))).toBe("run-3");
+    expect(runIdFromRun("not json")).toBeUndefined();
+  });
+
+  it("texts a finished run the bridge didn't start, such as a swarm's final report", () => {
+    const report = "Swarm done: API by Claude, UI by Codex. PR #12 merged.";
+    expect(assistantWakeReport(assistant({}), new Set(["run-4"]), [message("run-5", report)])).toBe(
+      report,
+    );
+  });
+
+  it("stays quiet for runs the bridge started, unfinished runs and NONE", () => {
+    expect(
+      assistantWakeReport(assistant({}), new Set(["run-5"]), [message("run-5", "hi")]),
+    ).toBeNull();
+    expect(
+      assistantWakeReport(assistant({ status: "running" }), new Set(), [message("run-5", "x")]),
+    ).toBeNull();
+    expect(assistantWakeReport(assistant({}), new Set(), [message("run-5", "NONE")])).toBeNull();
+    expect(
+      assistantWakeReport(assistant({}), new Set(), [message("run-4", "older reply")]),
+    ).toBeNull();
   });
 });

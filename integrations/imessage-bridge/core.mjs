@@ -332,6 +332,30 @@ export function replyFromRun({ code, stdout, stderr }) {
   return { threadId, text: shorten(`The run stopped (${result.status})${reason}`) };
 }
 
+/** The run id a finished `t3 thread … --json` printed on its last line. */
+export function runIdFromRun(stdout) {
+  try {
+    const runId = JSON.parse(stdout.trim().split("\n").at(-1) ?? "")?.runId;
+    return typeof runId === "string" ? runId : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The assistant chat also wakes without you: when a swarm's parts or a delegated task finish, it
+ * writes a report in a run the bridge never started. Returns that run's reply to text you, or
+ * null for runs the bridge started (already texted), unfinished runs and NONE.
+ */
+export function assistantWakeReport(thread, bridgeRuns, messages) {
+  if (thread.status !== "completed" || !thread.latestRunId) return null;
+  if (bridgeRuns.has(thread.latestRunId)) return null;
+  const reply = messages.findLast(
+    (message) => message.role === "assistant" && message.runId === thread.latestRunId,
+  );
+  return reply ? autopilotText(reply.text) : null;
+}
+
 const COMMAND_CONFIDENCE = 0.8;
 
 /** The JEV request asking whether a text sends the assistant off to look into or do something. */

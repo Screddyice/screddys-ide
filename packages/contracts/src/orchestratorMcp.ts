@@ -248,6 +248,58 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
 });
 export type OrchestratorMcpDelegateTaskResult = typeof OrchestratorMcpDelegateTaskResult.Type;
 
+export const ORCHESTRATOR_MCP_SWARM_NEXT =
+  "Each part's completion wakes this thread. End your turn now. When every part is done, read each with `task_status` and write one combined report: what each model did, what is merged or still open, and anything that needs the user.";
+
+export const OrchestratorMcpSwarmRunInput = Schema.Struct({
+  parts: Schema.Array(
+    Schema.Struct({
+      title: Schema.optional(OrchestratorMcpTitle),
+      task: OrchestratorMcpPrompt.annotate({
+        description: "Everything this part's agent needs; it sees no other part and no history.",
+      }),
+    }),
+  )
+    .check(Schema.isMinLength(1), Schema.isMaxLength(20))
+    .annotate({ description: "1-20 independent parts of one larger task, run in parallel." }),
+  targets: Schema.optional(
+    Schema.Array(OrchestratorMcpTarget)
+      .check(Schema.isMinLength(1), Schema.isMaxLength(20))
+      .annotate({
+        description:
+          "Models to spread the parts over. Omit to use every provider that can run a child task now.",
+      }),
+  ),
+  isolation: Schema.optional(
+    Schema.Literals(["shared", "worktree"]).annotate({
+      description: "Default 'worktree': each part gets its own checkout, so parts never collide.",
+    }),
+  ),
+});
+export type OrchestratorMcpSwarmRunInput = typeof OrchestratorMcpSwarmRunInput.Type;
+
+export const OrchestratorMcpSwarmRunResult = Schema.Struct({
+  started: Schema.Array(
+    Schema.Struct({
+      title: Schema.String,
+      taskId: NodeId,
+      childThreadId: Schema.NullOr(ThreadId),
+      link: Schema.optional(Schema.String),
+      providerInstanceId: ProviderInstanceId,
+      model: Schema.NullOr(Schema.String),
+    }),
+  ),
+  failed: Schema.Array(
+    Schema.Struct({
+      title: Schema.String,
+      providerInstanceId: Schema.NullOr(ProviderInstanceId),
+      message: Schema.String,
+    }),
+  ),
+  next: Schema.Literal(ORCHESTRATOR_MCP_SWARM_NEXT),
+});
+export type OrchestratorMcpSwarmRunResult = typeof OrchestratorMcpSwarmRunResult.Type;
+
 export const OrchestratorMcpTaskStatusInput = Schema.Struct({
   taskId: NodeId,
 });

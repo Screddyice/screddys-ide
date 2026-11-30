@@ -15,6 +15,8 @@ import {
   OrchestratorMcpDeleteScheduledTaskResult,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpRequestSecretInput,
+  OrchestratorMcpSwarmRunInput,
+  OrchestratorMcpSwarmRunResult,
   OrchestratorMcpRequestSecretResult,
   OrchestratorMcpFailure,
   OrchestratorMcpListScheduledTasksInput,
@@ -222,6 +224,19 @@ const CreateThreadsTool = Tool.make("create_threads", {
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
 
+const SwarmRunTool = Tool.make("t3_swarm_run", {
+  description:
+    "Split one big task into 1-20 independent parts and run them in parallel, spread over different models: every provider that can run a child now, or the `targets` you name. Each part is a child task in its own worktree; completions wake you. Then write one combined report.",
+  parameters: OrchestratorMcpSwarmRunInput,
+  success: OrchestratorMcpSwarmRunResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Run a swarm of agents")
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.OpenWorld, true);
+
 const ThreadListTool = Tool.make("t3_thread_list", {
   description:
     "List threads newest first, in one project or with `allProjects`. Page with `cursor`.",
@@ -361,6 +376,7 @@ export const OrchestratorToolkit = Toolkit.make(
   DeleteScheduledTaskTool,
   RequestSecretTool,
   CreateThreadsTool,
+  SwarmRunTool,
   ThreadListTool,
   ThreadReadTool,
   ThreadUpdateTool,
