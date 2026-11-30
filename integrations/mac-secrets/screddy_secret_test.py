@@ -74,10 +74,56 @@ class ServiceNameTests(unittest.TestCase):
     def test_known_services(self):
         self.assertEqual(s.service_name("admin-password"), "screddys-ide.admin-password")
         self.assertEqual(s.service_name("1password-password"), "screddys-ide.1password-password")
+        self.assertEqual(s.service_name("bitwarden-password"), "screddys-ide.bitwarden-password")
+        self.assertEqual(s.service_name("bitwarden-client-id"), "screddys-ide.bitwarden-client-id")
+        self.assertEqual(s.service_name("bitwarden-client-secret"), "screddys-ide.bitwarden-client-secret")
 
     def test_unknown_service_exits(self):
         with self.assertRaises(SystemExit):
             s.service_name("not-a-secret")
+
+
+class BitwardenHelperTests(unittest.TestCase):
+    def test_unlock_output_uses_last_nonempty_line(self):
+        raw = "warning: ignore me\n\nSESSIONTOKEN\n"
+        self.assertEqual(s.session_token_from_unlock_output(raw), "SESSIONTOKEN")
+
+    def test_parse_status_ignores_leading_noise(self):
+        raw = "notice: hello\n{\"status\": \"locked\", \"serverUrl\": null}\n"
+        self.assertEqual(s.parse_bw_status_json(raw)["status"], "locked")
+
+    def test_public_server_mapping(self):
+        self.assertEqual(s.public_bw_server(None), "bitwarden.com")
+        self.assertEqual(s.public_bw_server("https://vault.bitwarden.eu"), "bitwarden.eu")
+        self.assertEqual(s.public_bw_server("https://vault.example.com/app"), "vault.example.com")
+
+    def test_match_prefers_exact_title(self):
+        items = [
+            {"type": 1, "name": "GitHub", "login": {"username": "a", "password": "secret", "uris": [{"uri": "https://github.com"}]}},
+            {"type": 1, "name": "GitHub Work", "login": {"username": "b", "password": "other"}},
+            {"type": 2, "name": "GitHub note", "login": {}},
+        ]
+        hits = s.match_bitwarden_items(items, "GitHub")
+        self.assertEqual([item["name"] for item in hits], ["GitHub"])
+
+    def test_payload_omits_nothing_needed_and_keeps_provider(self):
+        item = {
+            "type": 1,
+            "name": "GitHub",
+            "login": {"username": "screddy", "password": "secret", "uris": [{"uri": "https://github.com"}]},
+        }
+        payload = s.bitwarden_login_payload(item)
+        self.assertEqual(payload["title"], "GitHub")
+        self.assertEqual(payload["username"], "screddy")
+        self.assertEqual(payload["urls"], ["https://github.com"])
+        self.assertEqual(payload["provider"], "bitwarden")
+        self.assertEqual(payload["password"], "secret")
+
+    def test_get_login_provider_flag(self):
+        args = s.build_parser().parse_args(["get-login", "github", "--provider", "bitwarden", "--title-only"])
+        self.assertEqual(args.provider, "bitwarden")
+        self.assertTrue(args.title_only)
+        self.assertEqual(args.query, "github")
 
 
 if __name__ == "__main__":

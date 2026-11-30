@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Keychain helpers for Screddy's IDE.
 
-Stores and uses the Mac administrator password and the 1Password account
-password. Secret values are never logged, never written to a file, and
-never placed on a process command line.
+Stores and uses the Mac administrator password, the 1Password account
+password, and Bitwarden unlock secrets. Master passwords and API keys are
+never logged, never written to a file, and never placed on a process
+command line. A Bitwarden session token may be cached in a 0600 file
+under $T3CODE_HOME/caches so later CLI calls can reuse an unlock.
 """
 
 from __future__ import annotations
@@ -25,9 +27,14 @@ ACCOUNT = "screddy"
 SERVICES = {
     "admin-password": "screddys-ide.admin-password",
     "1password-password": "screddys-ide.1password-password",
+    "bitwarden-password": "screddys-ide.bitwarden-password",
+    "bitwarden-client-id": "screddys-ide.bitwarden-client-id",
+    "bitwarden-client-secret": "screddys-ide.bitwarden-client-secret",
 }
 IDE_HOME = Path(os.environ.get("T3CODE_HOME") or (Path.home() / ".screddys-ide"))
 LOG_PATH = IDE_HOME / "logs" / "secret-usage.log"
+BW_SESSION_FILE = IDE_HOME / "caches" / "bw-session"
+BW_LOGIN_TYPE = 1
 BRIDGE_CONFIG = IDE_HOME / "imessage-bridge.json"
 NOTIFY_SOURCE = "mac-secrets"
 MAX_NOTIFY_CHARS = 480
@@ -546,7 +553,341 @@ def op_status() -> dict:
     return info
 
 
-def get_login(query: str, *, title_only: bool = False, as_json: bool = False) -> int:
+def bw_binary() -> str | None:
+    return shutil.which("bw")
+
+
+def bw_session_path() -> Path:
+    return BW_SESSION_FILE
+
+
+def load_bw_session() -> str | None:
+    path = bw_session_path()
+    if not path.is_file():
+        return None
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    token = path.read_text().strip()
+    return token or None
+
+
+def save_bw_session(token: str) -> None:
+    path = bw_session_path()
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if path.parent.stat().st_mode & 0o777 != 0o700:
+        try:
+            os.chmod(path.parent, 0o700)
+        except OSError:
+            pass
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as handle:
+        handle.write(token)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def session_token_from_unlock_output(raw: str) -> str:
+    """Keep the last non-empty line from `bw unlock --raw`. Never log this."""
+    lines = [line.strip() for line in (raw or "").splitlines() if line.strip()]
+    return lines[-1] if lines else ""
+
+
+def public_bw_server(server_url: str | None) -> str:
+    if not server_url:
+        return "bitwarden.com"
+    lowered = server_url.lower()
+    if "bitwarden.eu" in lowered:
+        return "bitwarden.eu"
+    if "bitwarden.com" in lowered or "bitwarden.pw" in lowered:
+        return "bitwarden.com"
+    # Self-hosted: hostname only, no path or credentials.
+    try:
+        from urllib.parse import urlparse
+
+        host = urlparse(server_url).hostname
+        return host or "self-hosted"
+    except Exception:
+        return "self-hosted"
+
+
+def keychain_presence(key: str) -> str:
+    return "EXISTS" if keychain_exists(service_name(key)) else "MISSING"
+
+
+def parse_bw_status_json(raw: str) -> dict:
+    text = (raw or "").strip()
+    if not text:
+        return {}
+    try:
+        data = json.loads(text)
+        return data if isinstance(data, dict) else {}
+    except json.JSONDecodeError:
+        # bw may prefix warnings; take the last JSON object.
+        start = text.rfind("{")
+        end = text.rfind("}")
+        if start >= 0 and end > start:
+            try:
+                data = json.loads(text[start : end + 1])
+                return data if isinstance(data, dict) else {}
+            except json.JSONDecodeError:
+                return {}
+        return {}
+
+
+def run_bw(args: list[str], *, session: str | None = None, extra_env: dict[str, str] | None = None, timeout: int = 30) -> subprocess.CompletedProcess[str]:
+    path = bw_binary()
+    if not path:
+        raise SystemExit("Bitwarden CLI (bw) is not installed. Install it with: brew install bitwarden-cli")
+    env = os.environ.copy()
+    if extra_env:
+        env.update(extra_env)
+    if session:
+        env["BW_SESSION"] = session
+        cmd = [path, *args]
+        if "--session" not in args:
+            cmd.extend(["--session", session])
+    else:
+        cmd = [path, *args]
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
+
+
+def raw_bw_status(session: str | None = None) -> dict:
+    if not bw_binary():
+        return {"status": "missing"}
+    proc = run_bw(["status"], session=session, timeout=20)
+    data = parse_bw_status_json(proc.stdout or proc.stderr or "")
+    if data:
+        return data
+    return {"status": "unknown"}
+
+
+def bw_status() -> dict:
+    notes: list[str] = []
+    path = bw_binary()
+    info: dict = {
+        "bw_installed": bool(path),
+        "bw_path": path,
+        "bw_version": None,
+        "status": "missing",
+        "server": None,
+        "session_cached": False,
+        "keychain": {
+            "bitwarden-password": keychain_presence("bitwarden-password"),
+            "bitwarden-client-id": keychain_presence("bitwarden-client-id"),
+            "bitwarden-client-secret": keychain_presence("bitwarden-client-secret"),
+        },
+        "desktop_app": "Bitwarden" if Path("/Applications/Bitwarden.app").exists() else "not found",
+        "notes": notes,
+    }
+    if not path:
+        notes.append("Bitwarden CLI (bw) is not installed. Install it with: brew install bitwarden-cli")
+        return info
+    ver = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=10)
+    version = (ver.stdout or ver.stderr).strip().splitlines()
+    info["bw_version"] = version[0] if version else None
+    session = load_bw_session()
+    info["session_cached"] = bool(session)
+    raw = raw_bw_status(session)
+    info["status"] = raw.get("status") or "unknown"
+    info["server"] = public_bw_server(raw.get("serverUrl"))
+    if info["status"] == "unauthenticated":
+        if info["keychain"]["bitwarden-client-id"] == "MISSING" or info["keychain"]["bitwarden-client-secret"] == "MISSING":
+            notes.append(
+                "Vault is signed out. Store the personal API key with "
+                "`screddy-secret put bitwarden-client-id` and `screddy-secret put bitwarden-client-secret`, "
+                "then run `screddy-secret bw-unlock`."
+            )
+        else:
+            notes.append("Vault is signed out. Run `screddy-secret bw-unlock` to log in with the stored API key.")
+    elif info["status"] == "locked":
+        if info["keychain"]["bitwarden-password"] == "MISSING":
+            notes.append(
+                "Vault is locked. Store the master password with `screddy-secret put bitwarden-password`, "
+                "then run `screddy-secret bw-unlock`."
+            )
+        else:
+            notes.append("Vault is locked. Run `screddy-secret bw-unlock` to unlock it from the Keychain.")
+    return info
+
+
+def _bw_login_with_api_key() -> None:
+    if keychain_presence("bitwarden-client-id") == "MISSING" or keychain_presence("bitwarden-client-secret") == "MISSING":
+        raise SystemExit(
+            "Bitwarden is signed out. Store the personal API key with "
+            "`screddy-secret put bitwarden-client-id` and `screddy-secret put bitwarden-client-secret`. "
+            "Get it from the Bitwarden web vault under Settings → Security → Keys → View API key. "
+            "Do not paste the values into chat."
+        )
+    extra = {
+        "BW_CLIENTID": keychain_get(service_name("bitwarden-client-id")),
+        "BW_CLIENTSECRET": keychain_get(service_name("bitwarden-client-secret")),
+    }
+    try:
+        proc = run_bw(["login", "--apikey"], extra_env=extra, timeout=45)
+    finally:
+        extra.clear()
+    if proc.returncode != 0:
+        err = redact((proc.stderr or proc.stdout or "bw login --apikey failed").strip().splitlines()[0] if (proc.stderr or proc.stdout) else "bw login --apikey failed")
+        raise SystemExit(err)
+
+
+def bw_unlock(*, notify: bool = True) -> str:
+    """Log in if needed, unlock from the Keychain, and return a session token."""
+    session = load_bw_session()
+    status = raw_bw_status(session)
+    if status.get("status") == "unlocked" and session:
+        return session
+    if status.get("status") == "unauthenticated" or (not session and status.get("status") not in {"locked", "unlocked"} and raw_bw_status(None).get("status") == "unauthenticated"):
+        _bw_login_with_api_key()
+        status = raw_bw_status(None)
+    if status.get("status") == "unlocked":
+        # Unlocked in this environment without a cached token; still require a fresh unlock to capture a session.
+        pass
+    if keychain_presence("bitwarden-password") == "MISSING":
+        raise SystemExit(
+            "Bitwarden master password is not in the Keychain. "
+            "Store it with `screddy-secret put bitwarden-password`. Do not paste the value into chat."
+        )
+    extra = {"BW_PASSWORD": keychain_get(service_name("bitwarden-password"))}
+    try:
+        proc = run_bw(["unlock", "--passwordenv", "BW_PASSWORD", "--raw"], extra_env=extra, timeout=45)
+    finally:
+        extra.clear()
+    if proc.returncode != 0:
+        err = redact((proc.stderr or "bw unlock failed").strip().splitlines()[0] if proc.stderr else "bw unlock failed")
+        raise SystemExit(err)
+    token = session_token_from_unlock_output(proc.stdout or "")
+    if not token:
+        raise SystemExit("bw unlock returned no session token")
+    save_bw_session(token)
+    write_log("Bitwarden vault unlocked")
+    if notify:
+        send_notify("Screddy's IDE just unlocked your Bitwarden vault.")
+    confirm = raw_bw_status(token)
+    if confirm.get("status") != "unlocked":
+        raise SystemExit(f"Bitwarden vault is still {confirm.get('status') or 'unknown'} after unlock")
+    return token
+
+
+def bitwarden_login_items(items: list) -> list:
+    logins = []
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        try:
+            item_type = int(item.get("type") or 0)
+        except (TypeError, ValueError):
+            continue
+        if item_type == BW_LOGIN_TYPE:
+            logins.append(item)
+    return logins
+
+
+def match_bitwarden_items(items: list, query: str) -> list:
+    logins = bitwarden_login_items(items)
+    if not query:
+        return logins
+    needle = query.lower()
+
+    def title(item: dict) -> str:
+        return str(item.get("name") or item.get("title") or "")
+
+    exact = [item for item in logins if title(item).lower() == needle]
+    if exact:
+        return exact
+    partial = [item for item in logins if needle in title(item).lower()]
+    if partial:
+        return partial
+    hits = []
+    for item in logins:
+        login = item.get("login") or {}
+        for entry in login.get("uris") or []:
+            uri = entry.get("uri") if isinstance(entry, dict) else str(entry or "")
+            if uri and needle in uri.lower():
+                hits.append(item)
+                break
+    return hits
+
+
+def bitwarden_login_payload(item: dict) -> dict:
+    login = item.get("login") or {}
+    urls: list[str] = []
+    for entry in login.get("uris") or []:
+        uri = entry.get("uri") if isinstance(entry, dict) else str(entry or "")
+        if uri:
+            urls.append(uri)
+    return {
+        "title": item.get("name") or "(untitled)",
+        "username": login.get("username") or "",
+        "urls": urls,
+        "password": login.get("password") or "",
+        "provider": "bitwarden",
+    }
+
+
+def get_bitwarden_login(query: str, *, title_only: bool = False, as_json: bool = False) -> int:
+    if not bw_binary():
+        print("Bitwarden CLI is not installed. Install it with: brew install bitwarden-cli", file=sys.stderr)
+        return 1
+    try:
+        session = bw_unlock()
+    except SystemExit as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    args = ["list", "items"]
+    if query:
+        args.extend(["--search", query])
+    proc = run_bw(args, session=session, timeout=45)
+    if proc.returncode != 0:
+        print(redact((proc.stderr or "bw list items failed").strip()), file=sys.stderr)
+        return proc.returncode
+    try:
+        items = json.loads(proc.stdout or "[]")
+        if not isinstance(items, list):
+            raise json.JSONDecodeError("not a list", proc.stdout or "", 0)
+    except json.JSONDecodeError:
+        print("could not parse Bitwarden list", file=sys.stderr)
+        return 1
+    hits = match_bitwarden_items(items, query)
+    if not hits:
+        print("no login items found", file=sys.stderr)
+        return 1
+    if title_only:
+        title = hits[0].get("name") or "(untitled)"
+        print(title)
+        write_log(f"Bitwarden login title read for {title}")
+        return 0
+    if len(hits) > 1:
+        titles = [str(item.get("name") or "(untitled)") for item in hits[:10]]
+        print("several logins match. Be more specific:", file=sys.stderr)
+        for title in titles:
+            print(f"  {title}", file=sys.stderr)
+        return 2
+    payload = bitwarden_login_payload(hits[0])
+    title = payload["title"]
+    write_log(f"Bitwarden login read for {title}")
+    send_notify(f"Screddy's IDE just read a Bitwarden login named {title}.")
+    if as_json:
+        json.dump(payload, sys.stdout)
+        sys.stdout.write("\n")
+    else:
+        print(f"title: {title}")
+        print(f"username: {payload['username']}")
+        print(f"urls: {', '.join(payload['urls'])}")
+        print(f"password: {payload['password']}")
+    return 0
+
+
+def get_login(query: str, *, title_only: bool = False, as_json: bool = False, provider: str = "1password") -> int:
+    if provider == "bitwarden":
+        return get_bitwarden_login(query, title_only=title_only, as_json=as_json)
+    if provider != "1password":
+        print("provider must be 1password or bitwarden", file=sys.stderr)
+        return 2
     path = op_binary()
     if not path:
         print("1Password CLI is not installed. Install it with: brew install --cask 1password-cli", file=sys.stderr)
@@ -762,10 +1103,29 @@ def cmd_op_status() -> int:
     return 0 if info["op_installed"] else 1
 
 
+def cmd_bw_status() -> int:
+    info = bw_status()
+    json.dump(info, sys.stdout, indent=2)
+    sys.stdout.write("\n")
+    if not info["bw_installed"]:
+        return 1
+    return 0
+
+
+def cmd_bw_unlock() -> int:
+    try:
+        bw_unlock()
+    except SystemExit as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    print("unlocked")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="screddy-secret",
-        description="Use Keychain-backed admin and 1Password secrets for Screddy's IDE.",
+        description="Use Keychain-backed admin, 1Password, and Bitwarden secrets for Screddy's IDE.",
     )
     sub = parser.add_subparsers(dest="cmd", required=True)
     put = sub.add_parser("put", help="read a password from stdin (or a hidden prompt) and store it in Keychain")
@@ -777,11 +1137,14 @@ def build_parser() -> argparse.ArgumentParser:
     typ.add_argument("--kind", choices=("admin", "1password"), required=True)
     typ.add_argument("--submit", action="store_true", help="press Return after typing (SecurityAgent and 1Password unlock)")
     sub.add_parser("inspect-dialog", help="print the frontmost app id and window title, no secrets")
-    login = sub.add_parser("get-login", help="fetch a 1Password login with the CLI")
-    login.add_argument("query", nargs="?", default="", help="item title or id")
+    login = sub.add_parser("get-login", help="fetch a 1Password or Bitwarden login with the CLI")
+    login.add_argument("query", nargs="?", default="", help="item title, service name, or id")
+    login.add_argument("--provider", choices=("1password", "bitwarden"), default="1password")
     login.add_argument("--title-only", action="store_true", help="print only a matching item title, never a password")
     login.add_argument("--json", action="store_true", dest="as_json")
     sub.add_parser("op-status", help="report whether op is installed and signed in, with no secrets")
+    sub.add_parser("bw-status", help="report Bitwarden CLI status and Keychain presence, with no secrets")
+    sub.add_parser("bw-unlock", help="unlock Bitwarden from the Keychain and cache a session")
     return parser
 
 
@@ -802,9 +1165,13 @@ def main(argv: list[str] | None = None) -> int:
         if not args.title_only and not args.query:
             print("get-login needs a service or item name, or --title-only", file=sys.stderr)
             return 2
-        return get_login(args.query, title_only=args.title_only, as_json=args.as_json)
+        return get_login(args.query, title_only=args.title_only, as_json=args.as_json, provider=args.provider)
     if args.cmd == "op-status":
         return cmd_op_status()
+    if args.cmd == "bw-status":
+        return cmd_bw_status()
+    if args.cmd == "bw-unlock":
+        return cmd_bw_unlock()
     parser.print_help()
     return 2
 
