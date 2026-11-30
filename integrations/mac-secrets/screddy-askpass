@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# SUDO_ASKPASS entry point. Prints only the password to stdout.
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+exec /usr/bin/python3 "$HERE/screddy_secret.py" askpass
