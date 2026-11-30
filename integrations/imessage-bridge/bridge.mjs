@@ -27,7 +27,7 @@ import {
   autopilotChanges,
   autopilotNote,
   autopilotText,
-  assistantWakeReport,
+  assistantWakeReports,
   runIdFromRun,
   commandCheckRequest,
   isConfidentCommand,
@@ -354,15 +354,17 @@ function startAutopilot(context, enqueue) {
   let busy = false;
   let lastError = "";
   let lastAssistantRun;
+  // Assistant runs already texted, or there before the bridge started; null until first read.
+  let reported = null;
 
-  // A swarm's report: the assistant woke on its own when the parts finished.
-  const textAssistantReport = async (thread) => {
+  // Reports the assistant wrote on its own, such as a swarm's, when its parts finished.
+  const textAssistantReports = async (thread) => {
     const shown = await runT3(config, [
       "thread",
       "show",
       thread.threadId,
       "--messages",
-      "3",
+      "12",
       "--json",
       "--base-dir",
       config.baseDir,
@@ -376,8 +378,14 @@ function startAutopilot(context, enqueue) {
       log("autopilot could not read the assistant chat's latest reply");
       return;
     }
-    const text = assistantWakeReport(thread, bridgeRuns, messages);
-    if (text) await sendText(config, password, chatGuid, text, outbound);
+    if (reported === null) {
+      reported = new Set(messages.map((message) => message.runId));
+      return;
+    }
+    for (const report of assistantWakeReports(thread, bridgeRuns, reported, messages)) {
+      reported.add(report.runId);
+      await sendText(config, password, chatGuid, report.text, outbound);
+    }
   };
 
   const tick = async () => {
@@ -404,8 +412,11 @@ function startAutopilot(context, enqueue) {
     lastError = "";
     const assistant = threads.get(chatGuid);
     const assistantThread = list.find((thread) => thread.threadId === assistant);
-    if (assistantThread && seen && assistantThread.latestRunId !== lastAssistantRun) {
-      await textAssistantReport(assistantThread);
+    if (
+      assistantThread &&
+      (reported === null || assistantThread.latestRunId !== lastAssistantRun)
+    ) {
+      await textAssistantReports(assistantThread);
     }
     lastAssistantRun = assistantThread?.latestRunId ?? lastAssistantRun;
     const next = autopilotChanges(list, seen, assistant ? [assistant] : []);

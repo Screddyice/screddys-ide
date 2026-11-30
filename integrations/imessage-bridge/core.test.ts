@@ -15,7 +15,7 @@ import {
   autopilotChanges,
   autopilotNote,
   autopilotText,
-  assistantWakeReport,
+  assistantWakeReports,
   runIdFromRun,
   commandCheckRequest,
   isConfidentCommand,
@@ -642,22 +642,35 @@ describe("reports the assistant writes on its own", () => {
 
   it("texts a finished run the bridge didn't start, such as a swarm's final report", () => {
     const report = "Swarm done: API by Claude, UI by Codex. PR #12 merged.";
-    expect(assistantWakeReport(assistant({}), new Set(["run-4"]), [message("run-5", report)])).toBe(
-      report,
-    );
+    expect(
+      assistantWakeReports(assistant({}), new Set(["run-4"]), new Set(), [
+        message("run-5", report),
+      ]),
+    ).toEqual([{ runId: "run-5", text: report }]);
   });
 
-  it("stays quiet for runs the bridge started, unfinished runs and NONE", () => {
+  it("still texts a report when a later run came right after it", () => {
+    // The swarm report (run-5) and an autopilot step the bridge started (run-6) land in one check.
+    const messages = [message("run-5", "Swarm done: all six parts in."), message("run-6", "NONE")];
     expect(
-      assistantWakeReport(assistant({}), new Set(["run-5"]), [message("run-5", "hi")]),
-    ).toBeNull();
-    expect(
-      assistantWakeReport(assistant({ status: "running" }), new Set(), [message("run-5", "x")]),
-    ).toBeNull();
-    expect(assistantWakeReport(assistant({}), new Set(), [message("run-5", "NONE")])).toBeNull();
-    expect(
-      assistantWakeReport(assistant({}), new Set(), [message("run-4", "older reply")]),
-    ).toBeNull();
+      assistantWakeReports(
+        assistant({ latestRunId: "run-6", status: "running" }),
+        new Set(["run-6"]),
+        new Set(),
+        messages,
+      ),
+    ).toEqual([{ runId: "run-5", text: "Swarm done: all six parts in." }]);
+  });
+
+  it("stays quiet for runs the bridge started, already texted, unfinished, and NONE", () => {
+    const one = (fields: Record<string, unknown>, bridge: string[], done: string[], text: string) =>
+      assistantWakeReports(assistant(fields), new Set(bridge), new Set(done), [
+        message("run-5", text),
+      ]);
+    expect(one({}, ["run-5"], [], "hi")).toEqual([]);
+    expect(one({}, [], ["run-5"], "Swarm done: again")).toEqual([]);
+    expect(one({ status: "running" }, [], [], "half way")).toEqual([]);
+    expect(one({}, [], [], "NONE")).toEqual([]);
   });
 });
 
