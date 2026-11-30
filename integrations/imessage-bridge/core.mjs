@@ -251,6 +251,24 @@ export function sentMessageLog({ ttlMs = 10 * 60 * 1000, now = Date.now } = {}) 
   };
 }
 
+/**
+ * Messages keeps two copies of a text you send yourself, the sent one and the received one, under
+ * different ids. The second copy of the same words in the same chat within `windowMs` is a repeat.
+ */
+export function recentTextLog({ windowMs = 30_000, now = Date.now } = {}) {
+  const seen = new Map();
+  return {
+    isRepeat(chatKey, text) {
+      const t = now();
+      for (const [key, at] of seen) if (t - at > windowMs) seen.delete(key);
+      const key = `${chatKey}\n${text.trim()}`;
+      if (seen.has(key)) return true;
+      seen.set(key, t);
+      return false;
+    },
+  };
+}
+
 export function parseCommand(text) {
   const lower = text.trim().toLowerCase();
   if (lower === "help" || lower === "?") return { kind: "help" };
@@ -344,16 +362,25 @@ export function runIdFromRun(stdout) {
 
 /**
  * The assistant chat also wakes without you: when a swarm's parts or a delegated task finish, it
- * writes a report in a run the bridge never started. Returns that run's reply to text you, or
- * null for runs the bridge started (already texted), unfinished runs and NONE.
+ * writes a report in a run the bridge never started. Returns every such finished run in
+ * `messages` not yet in `reported`, oldest first, with the text to send you. Runs the bridge
+ * started (already texted), a run still going, and NONE replies are left out.
  */
-export function assistantWakeReport(thread, bridgeRuns, messages) {
-  if (thread.status !== "completed" || !thread.latestRunId) return null;
-  if (bridgeRuns.has(thread.latestRunId)) return null;
-  const reply = messages.findLast(
-    (message) => message.role === "assistant" && message.runId === thread.latestRunId,
-  );
-  return reply ? autopilotText(reply.text) : null;
+export function assistantWakeReports(thread, bridgeRuns, reported, messages) {
+  const lastByRun = new Map();
+  for (const message of messages) {
+    if (message.role === "assistant" && typeof message.runId === "string") {
+      lastByRun.set(message.runId, message.text);
+    }
+  }
+  const reports = [];
+  for (const [runId, text] of lastByRun) {
+    if (bridgeRuns.has(runId) || reported.has(runId)) continue;
+    if (runId === thread.latestRunId && thread.status !== "completed") continue;
+    const reply = autopilotText(text);
+    if (reply) reports.push({ runId, text: reply });
+  }
+  return reports;
 }
 
 const COMMAND_CONFIDENCE = 0.8;
@@ -423,6 +450,7 @@ export function autopilotNote({ threadId, title, status }) {
     "- If it has a clear next step, send that next prompt to it yourself with t3_thread_send (approve a safe pending prompt instead, if that is what it waits on), then reply with only NONE.",
     `- If it needs a decision, information or an approval that only I can give, reply "ASK ${title}: <one short question>".`,
     '- If the whole task is done, reply "DONE: Hey, I just completed <what>. <PR links> are merged in and <what> is live." (say "live" only if you checked).',
+    "If you already texted DONE for this chat and this step adds nothing new, reply with only NONE.",
     "Follow the ask-first and merging rules from your instructions.",
   ].join("\n");
 }
