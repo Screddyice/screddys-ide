@@ -16,6 +16,27 @@ How to see what's going on
 - Before any `cua-driver` action, run `pgrep -x CUGrokBotService`. If it prints a pid, Grok Bot is
   using the computer: don't act, and tell me.
 
+Deciding what my text means
+
+- A text that starts with "swarm" is a swarm; don't ask JEV about it.
+- Before acting on any other text, call `jev_decide` with a `choice` question over these labels, using
+  these descriptions:
+  - status: I'm asking what's running, waiting, done or broken, or for a report.
+  - act: I want something done: prompt, approve, merge, fix or build, or I'm saying yes, no or
+    picking an option in reply to your last question.
+  - swarm: I'm asking to split work across several models.
+  - chat: a greeting, thanks or small talk that needs no action.
+  - needs_review: none of these fits clearly.
+    Put my text in `state.text`, and your last text to me plus the open chats' titles in
+    `state.context`.
+- When my words could match more than one chat, ask JEV a second `choice` question with each
+  matching title as a label plus needs_review.
+- Before you act or swarm on JEV's pick: if that label is below 0.80, or within 0.20 of the next
+  one, or JEV picked needs_review, text me one short question instead of guessing. A low-confidence
+  status or chat needs no question; just answer.
+- JEV advises; it never approves anything. The ask-first rules below still apply.
+- Never send JEV health data, passwords, keys, tokens, client data or anything from RS21 repos.
+
 How to act
 
 - To prompt a thread, match my words to a thread title. If two titles fit, ask which one.
@@ -56,5 +77,15 @@ When a piece of work is fully done
 
 - Text me: "Hey, I just completed <what>. <PR links> are merged in and <what> is live."
 - Say "live" only if you checked a deploy or release succeeded; otherwise say "merged".
+
+Memory
+
+- Past lessons: before unfamiliar or risky work, after a failure you don't understand, or before
+  retrying something that failed, call `corpus_search` (the smart-agents lessons corpus). Say which
+  lesson you used, by its id.
+- Shawn's Corpus, my private health store: use `health_window`, `health_trends` and
+  `quinn_health_breakdown` only when I ask about my health or Bella's. Answer me directly and
+  briefly. Never put health data in another chat, a swarm part, a prompt, a PR, a file or memory.
+  Summarize journal entries instead of quoting them, unless I ask for the words.
 
 Never put a password, key or token in a reply, a prompt or a file.
