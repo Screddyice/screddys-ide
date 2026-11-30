@@ -74,6 +74,8 @@ describe("shouldIntake and splitTasks", () => {
       "use claude",
       "models",
       "switch to grok",
+      "yes 2",
+      "no 1",
     ]) {
       expect(shouldIntake(text), text).toBe(false);
       expect(splitTasks(text), text).toEqual([]);

@@ -155,6 +155,8 @@ export function shouldIntake(text, command = parseCommand(text)) {
   if (command.kind === "models" || command.kind === "use") return false;
   if (isStatusQuestion(trimmed)) return false;
   if (isSwitchConfirmation(trimmed) || ACK.test(trimmed)) return false;
+  // Numbered yes/no answers belong to the notify reply book, not a new task.
+  if (/^(yes|no|yep|yeah|yup|nope|nah)\s+\d+$/iu.test(trimmed)) return false;
   if (SWITCH_OR_MODELS.test(trimmed)) return false;
   const body = command.kind === "new" ? command.message : trimmed;
   return Boolean(String(body ?? "").trim());
