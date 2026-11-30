@@ -22,14 +22,15 @@ import {
   preferredReplyChatGuid,
   replyFromRun,
   routeText,
-  withSlowNotice,
+  commandCheckRequest,
+  isConfidentCommand,
   sentMessageLog,
   threadArgs,
 } from "./core.mjs";
 
 const MAX_BODY_BYTES = 1024 * 1024;
 const SEEN_LIMIT = 500;
-const SLOW_NOTICE_MS = 15_000;
+const COMMAND_CHECK_TIMEOUT_MS = 10_000;
 
 const log = (line) => console.log(`[imessage-bridge] ${line}`);
 
@@ -163,6 +164,60 @@ async function resolveReplyChatGuid(config, password, incomingChatGuid) {
   return preferredReplyChatGuid(config, incomingChatGuid);
 }
 
+/** Asks JEV whether a text is a command. Any failure, timeout or unsure answer is a no. */
+function checkCommand(config, text) {
+  if (!config.jevCommand) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const child = NodeChildProcess.spawn(config.jevCommand, [], {
+      stdio: ["pipe", "pipe", "ignore"],
+    });
+    let stdout = "";
+    const timer = setTimeout(() => {
+      child.kill();
+      resolve(false);
+    }, COMMAND_CHECK_TIMEOUT_MS);
+    child.stdout.on("data", (chunk) => (stdout += chunk));
+    child.on("error", () => {
+      clearTimeout(timer);
+      resolve(false);
+    });
+    child.on("close", () => {
+      clearTimeout(timer);
+      const reply = stdout
+        .split("\n")
+        .map((line) => {
+          try {
+            return JSON.parse(line);
+          } catch {
+            return undefined;
+          }
+        })
+        .find((message) => message?.id === 2);
+      resolve(isConfidentCommand(reply?.result?.content?.[0]?.text ?? ""));
+    });
+    const messages = [
+      {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2025-06-18",
+          capabilities: {},
+          clientInfo: { name: "imessage-bridge", version: "1" },
+        },
+      },
+      { jsonrpc: "2.0", method: "notifications/initialized" },
+      {
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "jev_decide", arguments: commandCheckRequest(text) },
+      },
+    ];
+    child.stdin.end(messages.map((message) => JSON.stringify(message)).join("\n") + "\n");
+  });
+}
+
 async function sendText(config, password, incomingChatGuid, message, outbound) {
   const chatGuid = await resolveReplyChatGuid(config, password, incomingChatGuid);
   // Record the text before the request so a webhook cannot race the reply.
@@ -258,14 +313,16 @@ async function handle(context, incoming) {
   if (action.kind === "new" && !config.operator) {
     await reply("Started. I'll text you when the agent finishes.");
   }
-  const run = runT3(config, args, action.message);
-  // The assistant answers quick questions in seconds; only work that takes a while gets a notice.
-  const finished = config.operator
-    ? await withSlowNotice(run, SLOW_NOTICE_MS, () => {
-        void reply("On it. I'll text you back.");
-      })
-    : await run;
-  const result = replyFromRun(finished);
+  let finished = false;
+  if (config.operator) {
+    // "On it" only for texts that tell the assistant to do something; questions just get answered.
+    void checkCommand(config, command.message).then((isCommand) => {
+      if (isCommand && !finished) void reply("On it. I'll text you back.");
+    });
+  }
+  const ran = await runT3(config, args, action.message);
+  finished = true;
+  const result = replyFromRun(ran);
   if (result.threadId) threads.set(incoming.chatGuid, result.threadId);
   return reply(result.text);
 }

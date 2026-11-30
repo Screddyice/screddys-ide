@@ -89,6 +89,7 @@ export function loadConfig(raw, home) {
     botHandle,
     replyTo,
     operator: raw.operator === true,
+    jevCommand: raw.jevCommand === undefined ? undefined : absolute(raw.jevCommand, "jevCommand"),
   };
 }
 
@@ -303,10 +304,34 @@ export function replyFromRun({ code, stdout, stderr }) {
   return { threadId, text: shorten(`The run stopped (${result.status})${reason}`) };
 }
 
-/** Calls `notify` once if `work` is still running after `delayMs`; quick answers get no notice. */
-export function withSlowNotice(work, delayMs, notify) {
-  const timer = setTimeout(notify, delayMs);
-  return work.finally(() => clearTimeout(timer));
+const COMMAND_CONFIDENCE = 0.8;
+
+/** The JEV request asking whether a text tells the assistant to go do something. */
+export function commandCheckRequest(text) {
+  return {
+    state: { text },
+    questions: {
+      is_command: {
+        type: "noul",
+        instructions: "A text message to a coding assistant. Is it an instruction to go do work?",
+        criteria: {
+          true: "It tells the assistant to do something: run, fix, build, merge, prompt a thread, continue, approve or change something.",
+          false:
+            "It is a greeting, thanks, small talk, or a question asking for information or status.",
+        },
+      },
+    },
+  };
+}
+
+/** True only for a confident yes; an error or an unsure answer counts as no. */
+export function isConfidentCommand(resultText) {
+  try {
+    const score = JSON.parse(resultText)?.answers?.is_command?.noul;
+    return typeof score === "number" && score >= COMMAND_CONFIDENCE;
+  } catch {
+    return false;
+  }
 }
 
 /** Runs jobs one at a time per key, so two texts in one chat never race. */
