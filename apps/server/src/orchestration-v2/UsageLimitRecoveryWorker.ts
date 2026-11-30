@@ -8,6 +8,8 @@ import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as SelfPromptJudge from "../selfPrompt/SelfPromptJudge.ts";
+import { selfPromptGoal } from "../selfPrompt/SelfPromptCore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
@@ -92,6 +94,7 @@ const makeSweep = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const settings = yield* ServerSettings.ServerSettingsService;
+  const selfPrompt = yield* SelfPromptJudge.SelfPromptJudge;
   const due = DueHint.make();
   yield* forkParked(
     Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
@@ -127,6 +130,20 @@ const makeSweep = Effect.gen(function* () {
             threadId: command.threadId,
             limitRecovery: command.limitRecovery,
           });
+        } else if (command.type === "message.dispatch") {
+          // The resume prompt is self-written: the judge tailors it to the thread and route.
+          const titles: Readonly<Record<string, string>> = yield* projections
+            .getThreadTitles([command.threadId])
+            .pipe(Effect.orElseSucceed(() => ({})));
+          const choice = yield* selfPrompt.choose({
+            site: "usage_limit_resume",
+            goal: selfPromptGoal(titles[command.threadId], undefined),
+            baseline: command.text,
+            priorFailures: 1,
+            route: { instanceId: "thread-default", model: null, source: "thread" },
+            threadId: command.threadId,
+          });
+          yield* threads.dispatch({ ...command, text: choice.text });
         } else {
           yield* threads.dispatch(command);
         }
