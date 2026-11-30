@@ -1,3 +1,5 @@
+import * as NodeFS from "node:fs";
+
 import { describe, expect, it } from "vitest";
 
 import {
@@ -16,6 +18,7 @@ import {
   autopilotNote,
   autopilotText,
   assistantWakeReports,
+  settledAssistantRun,
   runIdFromRun,
   commandCheckRequest,
   isConfidentCommand,
@@ -691,5 +694,35 @@ describe("recentTextLog", () => {
     expect(recent.isRepeat("chat-a", "yes")).toBe(false);
     clock = 31_000;
     expect(recent.isRepeat("chat-a", "yes")).toBe(false);
+  });
+});
+
+describe("settledAssistantRun", () => {
+  it("only counts a run as looked at once it has finished, so an unfinished one is read again", () => {
+    expect(settledAssistantRun({ latestRunId: "run-19", status: "running" }, "run-18")).toBe(
+      "run-18",
+    );
+    expect(settledAssistantRun({ latestRunId: "run-19", status: "completed" }, "run-18")).toBe(
+      "run-19",
+    );
+    expect(settledAssistantRun({ latestRunId: "run-19", status: "failed" }, "run-18")).toBe(
+      "run-19",
+    );
+  });
+});
+
+describe("operator brief", () => {
+  const brief = NodeFS.readFileSync(new URL("./operator-brief.md", import.meta.url), "utf8");
+
+  it("points the assistant at past lessons and keeps health data to direct answers", () => {
+    expect(brief).toContain("`corpus_search`");
+    expect(brief).toMatch(/health_window.*only when I ask about my health/s);
+    expect(brief).toContain("Never put health data in another chat, a swarm part");
+  });
+
+  it("has JEV pick what a text means and asks when JEV isn't sure", () => {
+    expect(brief).toContain("call `jev_decide`");
+    expect(brief).toMatch(/below 0\.80, or within 0\.20/);
+    expect(brief).toContain("Never send JEV health data");
   });
 });

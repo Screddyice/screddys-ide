@@ -2,11 +2,11 @@
   "tmApi": 1,
   "id": "screddy-speedometer",
   "name": "Screddy Token Speedometer",
-  "version": "1.6.7",
+  "version": "1.6.8",
   "ui": "speedometer.mjs",
   "backend": "activity.cjs",
   "css": ["speedometer.css"],
-  "description": "Current token throughput and session totals, plus the application Screddy is actively controlling through CuaDriver.",
+  "description": "Current token throughput and session totals, the agents working right now, plus the application Screddy is actively controlling through CuaDriver.",
   "files": ["speedometer.mjs", "speedometer.css", "screddy.png", "activity.cjs"],
   "views": [
     {

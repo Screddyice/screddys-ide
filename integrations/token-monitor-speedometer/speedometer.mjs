@@ -51,6 +51,36 @@ function watch(ctx, query, show) {
   };
 }
 
+// Token Monitor paints a vendor mark for every `.row-icon-<id>` it knows; the
+// ids below are the agent tools Screddy runs. Anything else gets the generic mark.
+const agentMarks = new Set([
+  "claude", "codex", "cursor", "grok", "devin", "opencode", "gemini", "copilot", "cline", "amp",
+  "droid", "kimi", "qwen", "goose", "kiro", "junie", "hermes", "openclaw", "antigravity", "pi", "omp",
+]);
+const agentNames = {
+  claude: "Claude Code", codex: "Codex", cursor: "Cursor", grok: "Grok", devin: "Devin",
+  opencode: "OpenCode", gemini: "Gemini CLI", copilot: "Copilot",
+};
+
+// The live-rate row's working sessions, one entry per tool with how many of its
+// sessions are running. Grok Bot runs are filed under Cursor but shown as Grok.
+export function agentGroups(rate) {
+  const count = Number.isInteger(rate?.activeAgents) && rate.activeAgents >= 0 ? rate.activeAgents : null;
+  if (count === null) return null;
+  const groups = new Map();
+  for (const agent of Array.isArray(rate.agents) ? rate.agents : []) {
+    const client = agent?.grokBot ? "grok" : String(agent?.client ?? "").toLowerCase();
+    const mark = agentMarks.has(client) ? client : "thirdparty";
+    const name = agent?.grokBot ? "Grok Bot" : (agentNames[client] ?? (client || "Agent"));
+    const group = groups.get(name) ?? { mark, name, count: 0, models: [] };
+    group.count++;
+    if (agent?.model && !group.models.includes(agent.model)) group.models.push(agent.model);
+    groups.set(name, group);
+  }
+  const list = [...groups.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  return { count, groups: list, label: `${count} ${count === 1 ? "agent" : "agents"}` };
+}
+
 function sessionName(session) {
   const clients = { claude: "Claude Code", codex: "Codex", cursor: "Cursor", opencode: "OpenCode" };
   const client = clients[session.client] ?? session.client ?? "Unknown tool";
@@ -144,6 +174,10 @@ export async function activate(ctx) {
         </div>
         <div class="screddy-speedometer-heading">
           <span>Token Speedometer</span>
+          <span class="screddy-speedometer-agents" data-agents hidden>
+            <span class="screddy-speedometer-agent-marks" data-agent-marks></span>
+            <span class="screddy-speedometer-agent-count" data-agent-count></span>
+          </span>
           <span data-status>Sampling</span>
         </div>
         <div class="screddy-speedometer-dial">
@@ -178,6 +212,10 @@ export async function activate(ctx) {
         return mark;
       });
       const status = panel.querySelector("[data-status]");
+      const agentsBox = panel.querySelector("[data-agents]");
+      const agentMarksBox = panel.querySelector("[data-agent-marks]");
+      const agentCount = panel.querySelector("[data-agent-count]");
+      let agentsSignature = "";
       const speed = panel.querySelector("[data-speed]");
       const total = panel.querySelector("[data-total]");
       const totalLabel = panel.querySelector("[data-total-label]");
@@ -193,7 +231,41 @@ export async function activate(ctx) {
       let activityTimer;
       let activityRevision = 0;
 
+      function renderAgents() {
+        const working = agentGroups(latestRate);
+        const signature = JSON.stringify(working);
+        if (signature === agentsSignature) return;
+        agentsSignature = signature;
+        agentsBox.hidden = working === null;
+        if (!working) return;
+        agentCount.textContent = working.label;
+        agentsBox.classList.toggle("is-active", working.count > 0);
+        agentsBox.title = working.groups.length
+          ? working.groups
+              .map((group) => `${group.name} × ${group.count}${group.models.length ? ` (${group.models.join(", ")})` : ""}`)
+              .join("\n")
+          : "No agents working right now";
+        agentMarksBox.replaceChildren(
+          ...working.groups.map((group) => {
+            const chip = document.createElement("span");
+            chip.className = "screddy-speedometer-agent";
+            const mark = document.createElement("span");
+            mark.className = `row-icon row-icon-${group.mark}`;
+            mark.setAttribute("aria-hidden", "true");
+            chip.append(mark);
+            if (group.count > 1) {
+              const times = document.createElement("span");
+              times.textContent = String(group.count);
+              chip.append(times);
+            }
+            chip.setAttribute("aria-label", `${group.name}: ${group.count}`);
+            return chip;
+          }),
+        );
+      }
+
       function renderRate() {
+        renderAgents();
         const sample = latestRate;
         const live = sample?.state === "live" && Number.isFinite(sample.speed) && sample.speed >= 0;
         const idle = sample?.state === "idle";

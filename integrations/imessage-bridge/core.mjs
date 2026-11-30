@@ -383,6 +383,16 @@ export function assistantWakeReports(thread, bridgeRuns, reported, messages) {
   return reports;
 }
 
+const ASSISTANT_RUN_ACTIVE = new Set(["preparing", "queued", "starting", "running"]);
+
+/**
+ * The assistant run the bridge has finished looking at. A run still going stays unsettled, so
+ * the next check reads it again instead of missing the report it ends with.
+ */
+export function settledAssistantRun(thread, previous) {
+  return ASSISTANT_RUN_ACTIVE.has(thread.status) ? previous : thread.latestRunId;
+}
+
 const COMMAND_CONFIDENCE = 0.8;
 
 /** The JEV request asking whether a text sends the assistant off to look into or do something. */
