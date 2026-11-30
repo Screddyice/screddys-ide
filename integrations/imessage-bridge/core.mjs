@@ -251,6 +251,24 @@ export function sentMessageLog({ ttlMs = 10 * 60 * 1000, now = Date.now } = {}) 
   };
 }
 
+/**
+ * Messages keeps two copies of a text you send yourself, the sent one and the received one, under
+ * different ids. The second copy of the same words in the same chat within `windowMs` is a repeat.
+ */
+export function recentTextLog({ windowMs = 30_000, now = Date.now } = {}) {
+  const seen = new Map();
+  return {
+    isRepeat(chatKey, text) {
+      const t = now();
+      for (const [key, at] of seen) if (t - at > windowMs) seen.delete(key);
+      const key = `${chatKey}\n${text.trim()}`;
+      if (seen.has(key)) return true;
+      seen.set(key, t);
+      return false;
+    },
+  };
+}
+
 export function parseCommand(text) {
   const lower = text.trim().toLowerCase();
   if (lower === "help" || lower === "?") return { kind: "help" };

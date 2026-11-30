@@ -31,6 +31,7 @@ import {
   runIdFromRun,
   commandCheckRequest,
   isConfidentCommand,
+  recentTextLog,
   sentMessageLog,
   threadArgs,
 } from "./core.mjs";
@@ -463,6 +464,7 @@ const sameToken = (a, b) => {
 function serve() {
   const { config, password, statePath, brief } = readConfig();
   const outbound = sentMessageLog();
+  const recentTexts = recentTextLog();
   // Runs the bridge started itself; their replies are texted when they end.
   const bridgeRuns = new Set();
   const context = {
@@ -499,6 +501,10 @@ function serve() {
     if (seen.size > SEEN_LIMIT) seen.delete(seen.values().next().value);
     if (outbound.has(incoming.chatGuid, incoming.text, incoming.guid)) {
       log("ignored a message the bridge just sent");
+      return;
+    }
+    if (recentTexts.isRepeat(threadKey(config, incoming.chatGuid), incoming.text)) {
+      log("ignored the second copy of a text");
       return;
     }
     if (!isAllowedSender(incoming.sender, config.allowedSenders)) {

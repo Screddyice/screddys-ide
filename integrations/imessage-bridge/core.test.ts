@@ -19,6 +19,7 @@ import {
   runIdFromRun,
   commandCheckRequest,
   isConfidentCommand,
+  recentTextLog,
   sentMessageLog,
   threadArgs,
 } from "./core.mjs";
@@ -657,5 +658,25 @@ describe("reports the assistant writes on its own", () => {
     expect(
       assistantWakeReport(assistant({}), new Set(), [message("run-4", "older reply")]),
     ).toBeNull();
+  });
+});
+
+describe("recentTextLog", () => {
+  it("drops the second copy of the same text in the same chat within 30 seconds", () => {
+    let clock = 0;
+    const recent = recentTextLog({ windowMs: 30_000, now: () => clock });
+    expect(recent.isRepeat("chat-a", "swarm: test")).toBe(false);
+    clock = 2_000;
+    expect(recent.isRepeat("chat-a", "swarm: test")).toBe(true);
+    expect(recent.isRepeat("chat-b", "swarm: test")).toBe(false);
+    expect(recent.isRepeat("chat-a", "something else")).toBe(false);
+  });
+
+  it("lets the same words through again once the window has passed", () => {
+    let clock = 0;
+    const recent = recentTextLog({ windowMs: 30_000, now: () => clock });
+    expect(recent.isRepeat("chat-a", "yes")).toBe(false);
+    clock = 31_000;
+    expect(recent.isRepeat("chat-a", "yes")).toBe(false);
   });
 });
