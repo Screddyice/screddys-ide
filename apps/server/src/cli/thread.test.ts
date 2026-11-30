@@ -323,3 +323,94 @@ it.effect("list pages through every project's threads with --all-projects", () =
     assert.notProperty(calls[0], "projectId");
   }),
 );
+
+it.effect("models lists providers and configure switches a thread's model", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-models-" });
+    yield* persistServerRuntimeState({
+      path: path.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      }),
+    });
+    const providers = [
+      {
+        providerInstanceId: "claudeAgent",
+        driverKind: "claudeAgent",
+        displayName: "Claude",
+        models: [{ id: "claude-sonnet-4-5", label: "Claude Sonnet 4.5" }],
+        canRunChildTask: true,
+        canRunCrossProviderChildTask: true,
+        constraints: [],
+      },
+    ];
+    const calls: Array<{ tool: string; args: unknown }> = [];
+    using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
+      Effect.succeed({
+        call: (tool, args) => {
+          calls.push({ tool, args });
+          switch (tool) {
+            case "orchestrator_capabilities":
+              return Effect.succeed({
+                structuredContent: {
+                  parentThreadId: null,
+                  inheritedProviderInstanceId: null,
+                  inheritedModel: null,
+                  runtimeMode: "full-access",
+                  interactionMode: "default",
+                  providers,
+                  features: {
+                    appOwnedSubagents: true,
+                    asyncPolling: true,
+                    cancellation: true,
+                    batchThreadCreation: true,
+                    threadManagement: true,
+                    incrementalThreadRead: true,
+                    scheduledTasks: true,
+                    maxBatchThreads: 20,
+                  },
+                },
+              });
+            case "t3_thread_configure":
+              return Effect.succeed({ structuredContent: { sequence: 7 } });
+            default:
+              return Effect.die(`unexpected ${tool} call`);
+          }
+        },
+      }),
+    );
+    const run = Command.runWith(threadCommand, { version: "0.0.0" });
+
+    yield* run(["models", "--json", "--base-dir", baseDir]);
+    assert.deepStrictEqual(JSON.parse((yield* TestConsole.logLines).at(-1) as string), providers);
+
+    yield* run([
+      "configure",
+      threadId,
+      "--provider",
+      "claudeAgent",
+      "--model",
+      "claude-sonnet-4-5",
+      "--json",
+      "--base-dir",
+      baseDir,
+    ]);
+    assert.deepStrictEqual(calls.at(-1), {
+      tool: "t3_thread_configure",
+      args: { threadId, modelSelection: { instanceId: "claudeAgent", model: "claude-sonnet-4-5" } },
+    });
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+      ),
+    ),
+  ),
+);

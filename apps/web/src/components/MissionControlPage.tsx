@@ -49,7 +49,7 @@ import { MissionControlTokenBar } from "./MissionControlTokenBar.tsx";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { sortScopedProjectsForSidebar } from "./Sidebar.logic";
 import { MissionControlJarvis } from "./voice/MissionControlJarvis";
-import { findTextingAssistant } from "./voice/jarvisVoice.logic";
+import { findTextingAssistant, isTextingAssistantThread } from "./voice/jarvisVoice.logic";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { Button } from "./ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
@@ -173,9 +173,11 @@ export function MissionControlPage() {
       };
     })
     .sort((left, right) => right.activityMs - left.activityMs);
-  const running = recent.filter(({ status }) => missionControlThreadView(status) === "running");
-  const attention = recent.filter(({ status }) => missionControlThreadView(status) === "attention");
-  const threadViews = { recent: recent.slice(0, recentThreadLimit), running, attention };
+  // Your texting chat is private, not work: Jarvis talks to it, but no list or count shows it.
+  const work = recent.filter(({ thread }) => !isTextingAssistantThread(thread));
+  const running = work.filter(({ status }) => missionControlThreadView(status) === "running");
+  const attention = work.filter(({ status }) => missionControlThreadView(status) === "attention");
+  const threadViews = { recent: work.slice(0, recentThreadLimit), running, attention };
   const assistantThread = findTextingAssistant(recent.map(({ thread }) => thread));
   const assistantRow = recent.find(({ thread }) => thread === assistantThread);
   const shown = threadViews[view];
@@ -272,7 +274,7 @@ export function MissionControlPage() {
               />
             ) : (
               <MissionControlAgentActivity
-                threads={threads}
+                threads={threads.filter((thread) => !isTextingAssistantThread(thread))}
                 projects={allProjects}
                 environments={environments}
               />

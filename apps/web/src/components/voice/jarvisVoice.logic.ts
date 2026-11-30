@@ -9,6 +9,14 @@ interface AssistantCandidate {
   readonly deletedAt: unknown;
 }
 
+/**
+ * The iMessage bridge titles every chat it makes for your texts "Texting assistant", including
+ * the new one after a model switch. That chat is private, so work lists and counts leave it out.
+ */
+export function isTextingAssistantThread(thread: { readonly title: string }): boolean {
+  return thread.title.trim().toLowerCase() === TEXTING_ASSISTANT_TITLE.toLowerCase();
+}
+
 /** The newest live "Texting assistant" chat; `threads` comes newest first. */
 export function findTextingAssistant<T extends AssistantCandidate>(
   threads: readonly T[],
