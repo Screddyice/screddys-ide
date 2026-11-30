@@ -1,0 +1,4 @@
+{
+  "url": "http://127.0.0.1:<port>/v1/context",
+  "tokenFile": "<absolute path to a file that contains only the bearer token>"
+}
