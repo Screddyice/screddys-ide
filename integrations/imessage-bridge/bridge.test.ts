@@ -56,7 +56,9 @@ function setup({ threads, sendFails }: { threads: object[]; sendFails?: string }
     if (verb === "models") return json(providers);
     if (verb === "list") return json(threads);
     if (verb === "configure") return json({ ok: true });
-    if (verb === "send" && sendFails) return { code: 1, stdout: "", stderr: `${sendFails}\n` };
+    if (verb === "send" && sendFails && args[2] === "op-grok") {
+      return { code: 1, stdout: "", stderr: `${sendFails}\n` };
+    }
     if (verb === "send") {
       return json({ threadId: args[2], runId: "run-send", status: "completed", reply: "Hi." });
     }
@@ -175,7 +177,7 @@ describe("model switching over iMessage", () => {
     ]);
   });
 
-  it("turns a Grok sign-in failure into a plain offer, and 'yes' takes it", async () => {
+  it("switches off a Grok sign-in failure without asking", async () => {
     const bridge = setup({
       threads: [grokChat],
       sendFails:
@@ -185,20 +187,11 @@ describe("model switching over iMessage", () => {
 
     await bridge.text("what's on my plate today?");
     expect(bridge.texts).toEqual([
-      "Grok needs you to sign in again in Screddy. Want me to switch to Claude Sonnet 4.5?",
+      "Grok needs you to sign in again in Screddy. So I switched to Claude Sonnet 4.5.",
+      "Hi.",
     ]);
-
-    await bridge.text("yes");
-    expect(bridge.texts.at(-1)).toBe(
-      "Switched to Claude Sonnet 4.5. I carried over what we were talking about.",
-    );
     expect(bridge.state.get(chat)).toBe("op-new");
-
-    // The offer is used up: another "yes" is just a text to the new chat.
-    const before = bridge.calls.length;
-    await bridge.text("yes");
-    const sends = bridge.calls.slice(before).filter((call) => call.args[1] === "send");
-    expect(sends.map((call) => call.args[2])).toEqual(["op-new"]);
+    expect(bridge.texts.join(" ")).not.toMatch(/want me to switch/i);
   });
 
   it("leaves every operator chat out of the status texts", async () => {

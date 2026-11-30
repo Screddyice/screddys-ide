@@ -524,8 +524,8 @@ async function switchModel(context, key, entry, { userText } = {}) {
 }
 
 /**
- * Answers a failed run in plain words. Offers the best other provider, which "yes" or "switch"
- * accepts, or with `autoFallback` on switches right away and says so.
+ * Answers a failed texting run in plain words. Switches to the next model right away
+ * and says so. The texting chat does not ask "want me to switch?" first.
  */
 async function answerFailure(context, key, result, userText, reply) {
   const { config, threads } = context;
@@ -544,26 +544,28 @@ async function answerFailure(context, key, result, userText, reply) {
     config.operator && SWITCHABLE_FAILURES.has(result.failure)
       ? fallbackModel(catalog, current?.provider)
       : undefined;
-  if (alternative && config.autoFallback && userText) {
-    const switched = await switchModel(context, key, alternative, { userText });
-    if (switched.ok && switched.result && !switched.result.failure) {
-      const why = friendlyFailureText(result.failure, { provider: failedName }).replace(
-        /\s*Try again in a bit\.$/u,
-        "",
-      );
-      await reply(`${why} So I switched to ${modelDisplayName(alternative)}.`);
-      return reply(switched.result.text);
+  if (alternative && userText) {
+    const switched = await switchModel(context, key, alternative);
+    if (!switched.ok) return reply("I couldn't switch just now. Try again in a bit.");
+    const why = friendlyFailureText(result.failure, { provider: failedName }).replace(
+      /\s*Try again in a bit\.$/u,
+      "",
+    );
+    await reply(`${why} So I switched to ${modelDisplayName(alternative)}.`);
+    const threadId = threads.get(key);
+    const sent = await bridgeIo.runT3(
+      config,
+      threadArgs(config, { kind: "send", threadId }),
+      userText,
+    );
+    context.bridgeRuns.add(runIdFromRun(sent.stdout));
+    const next = replyFromRun(sent);
+    if (next.failure) {
+      return reply(friendlyFailureText(next.failure, { provider: modelDisplayName(alternative) }));
     }
+    return reply(next.text);
   }
-  if (alternative) {
-    threads.setOffer(key, { provider: alternative.provider, model: alternative.model });
-  }
-  return reply(
-    friendlyFailureText(result.failure, {
-      provider: failedName,
-      alternative: alternative ? modelDisplayName(alternative) : undefined,
-    }),
-  );
+  return reply(friendlyFailureText(result.failure, { provider: failedName }));
 }
 
 export async function handle(context, incoming) {
