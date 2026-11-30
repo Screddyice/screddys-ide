@@ -19,6 +19,7 @@ import { Route as ChatRouteImport } from './routes/_chat'
 import { Route as ChatIndexRouteImport } from './routes/_chat.index'
 import { Route as ProjectsProjectKeyRouteImport } from './routes/projects.$projectKey'
 import { Route as ChatUsageRouteImport } from './routes/_chat.usage'
+import { Route as ChatSwarmRouteImport } from './routes/_chat.swarm'
 import { Route as ChatSplitRouteImport } from './routes/_chat.split'
 import { Route as ChatSettingsRouteImport } from './routes/_chat.settings'
 import { Route as ChatPullRequestsRouteImport } from './routes/_chat.pull-requests'
@@ -102,6 +103,11 @@ const ProjectsProjectKeyRoute = ProjectsProjectKeyRouteImport.update({
 const ChatUsageRoute = ChatUsageRouteImport.update({
   id: '/usage',
   path: '/usage',
+  getParentRoute: () => ChatRoute,
+} as any)
+const ChatSwarmRoute = ChatSwarmRouteImport.update({
+  id: '/swarm',
+  path: '/swarm',
   getParentRoute: () => ChatRoute,
 } as any)
 const ChatSplitRoute = ChatSplitRouteImport.update({
@@ -299,6 +305,7 @@ export interface FileRoutesByFullPath {
   '/pull-requests': typeof ChatPullRequestsRoute
   '/settings': typeof ChatSettingsRouteWithChildren
   '/split': typeof ChatSplitRoute
+  '/swarm': typeof ChatSwarmRoute
   '/usage': typeof ChatUsageRoute
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
   '/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
@@ -344,6 +351,7 @@ export interface FileRoutesByTo {
   '/pull-requests': typeof ChatPullRequestsRoute
   '/settings': typeof ChatSettingsRouteWithChildren
   '/split': typeof ChatSplitRoute
+  '/swarm': typeof ChatSwarmRoute
   '/usage': typeof ChatUsageRoute
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
   '/': typeof ChatIndexRoute
@@ -392,6 +400,7 @@ export interface FileRoutesById {
   '/_chat/pull-requests': typeof ChatPullRequestsRoute
   '/_chat/settings': typeof ChatSettingsRouteWithChildren
   '/_chat/split': typeof ChatSplitRoute
+  '/_chat/swarm': typeof ChatSwarmRoute
   '/_chat/usage': typeof ChatUsageRoute
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
   '/_chat/': typeof ChatIndexRoute
@@ -441,6 +450,7 @@ export interface FileRouteTypes {
     | '/pull-requests'
     | '/settings'
     | '/split'
+    | '/swarm'
     | '/usage'
     | '/projects/$projectKey'
     | '/$environmentId/$threadId'
@@ -486,6 +496,7 @@ export interface FileRouteTypes {
     | '/pull-requests'
     | '/settings'
     | '/split'
+    | '/swarm'
     | '/usage'
     | '/projects/$projectKey'
     | '/'
@@ -533,6 +544,7 @@ export interface FileRouteTypes {
     | '/_chat/pull-requests'
     | '/_chat/settings'
     | '/_chat/split'
+    | '/_chat/swarm'
     | '/_chat/usage'
     | '/projects/$projectKey'
     | '/_chat/'
@@ -650,6 +662,13 @@ declare module '@tanstack/react-router' {
       path: '/usage'
       fullPath: '/usage'
       preLoaderRoute: typeof ChatUsageRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/swarm': {
+      id: '/_chat/swarm'
+      path: '/swarm'
+      fullPath: '/swarm'
+      preLoaderRoute: typeof ChatSwarmRouteImport
       parentRoute: typeof ChatRoute
     }
     '/_chat/split': {
@@ -970,6 +989,7 @@ interface ChatRouteChildren {
   ChatPullRequestsRoute: typeof ChatPullRequestsRoute
   ChatSettingsRoute: typeof ChatSettingsRouteWithChildren
   ChatSplitRoute: typeof ChatSplitRoute
+  ChatSwarmRoute: typeof ChatSwarmRoute
   ChatUsageRoute: typeof ChatUsageRoute
   ChatIndexRoute: typeof ChatIndexRoute
   ChatEnvironmentIdThreadIdRoute: typeof ChatEnvironmentIdThreadIdRoute
@@ -982,6 +1002,7 @@ const ChatRouteChildren: ChatRouteChildren = {
   ChatPullRequestsRoute: ChatPullRequestsRoute,
   ChatSettingsRoute: ChatSettingsRouteWithChildren,
   ChatSplitRoute: ChatSplitRoute,
+  ChatSwarmRoute: ChatSwarmRoute,
   ChatUsageRoute: ChatUsageRoute,
   ChatIndexRoute: ChatIndexRoute,
   ChatEnvironmentIdThreadIdRoute: ChatEnvironmentIdThreadIdRoute,

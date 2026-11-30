@@ -10,8 +10,7 @@ import {
 } from "@t3tools/shared/agentSwarm";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import { Link } from "@tanstack/react-router";
-import { ActivityIcon, ChevronDownIcon, TriangleAlertIcon } from "lucide-react";
-import { useState } from "react";
+import { TriangleAlertIcon } from "lucide-react";
 
 import { cn } from "../../lib/utils";
 import { useThreadShells } from "../../state/entities";
@@ -20,7 +19,7 @@ import { useSwarmSnapshot } from "../../state/swarm";
 import { runningSwarmThreads } from "./agentSwarm.logic";
 import { SwarmModelIcon } from "./SwarmModelIcon";
 
-const MAX_PILL_FAMILIES = 5;
+const MAX_READOUT_FAMILIES = 3;
 
 /** A live dot; the ring pulses only while tokens are flowing. */
 function PulseDot({
@@ -168,7 +167,16 @@ function AgentRow({ agent }: { readonly agent: SwarmViewAgent }) {
   );
 }
 
-function SwarmPanel({
+/** Live swarm data shared by the sidebar readout and the Agent Swarm page. */
+export function useAgentSwarm() {
+  const environmentId = usePrimaryEnvironmentId();
+  const { snapshot, failed } = useSwarmSnapshot(environmentId);
+  const threads = runningSwarmThreads(useThreadShells());
+  return { view: buildSwarmView(snapshot, threads), routes: snapshot?.routes ?? [], failed };
+}
+
+/** The full swarm: totals, burn meter, models, every agent, recent routes and gaps in the data. */
+export function AgentSwarmView({
   view,
   routes,
   failed,
@@ -179,9 +187,8 @@ function SwarmPanel({
 }) {
   const windowSeconds = view.windowMs === null ? null : Math.round(view.windowMs / 1000);
   return (
-    <div
-      className="pointer-events-auto mt-2 w-[min(380px,calc(100vw-24px))] overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-lg/10 shadow-xl"
-      role="dialog"
+    <section
+      className="w-full max-w-3xl overflow-hidden rounded-xl border border-border bg-card text-card-foreground"
       aria-label="Agent swarm"
     >
       <div className="flex items-center gap-2 border-b border-border px-3 py-2">
@@ -231,18 +238,24 @@ function SwarmPanel({
           ))}
         </ul>
       ) : null}
-      <ul className="mt-2 max-h-[320px] overflow-y-auto px-1 pb-1">
-        {view.agents.map((agent) => (
-          <AgentRow key={agent.key} agent={agent} />
-        ))}
-      </ul>
+      {view.agents.length > 0 ? (
+        <ul className="mt-2 px-1 pb-1">
+          {view.agents.map((agent) => (
+            <AgentRow key={agent.key} agent={agent} />
+          ))}
+        </ul>
+      ) : (
+        <p className="px-3 py-6 text-center text-xs text-muted-foreground">
+          No agents are running right now.
+        </p>
+      )}
       {routes.length > 0 ? (
         <div className="border-t border-border px-3 py-2">
           <div className="mb-1 text-3xs font-medium tracking-wide text-muted-foreground uppercase">
             Routed recently
           </div>
           <ul className="flex flex-col gap-0.5">
-            {routes.slice(0, 4).map((route) => (
+            {routes.slice(0, 8).map((route) => (
               <li key={`${route.at}:${route.model}`} className="flex items-center gap-1.5 text-2xs">
                 <SwarmModelIcon family={swarmModelFamily(null, route.model)} className="size-3" />
                 <span className="truncate text-foreground">{route.model}</span>
@@ -280,69 +293,36 @@ function SwarmPanel({
         Rates add per agent over the last {windowSeconds ?? 30}s. Cursor transcripts carry no token
         counts.
       </p>
-    </div>
+    </section>
   );
 }
 
 /**
- * A pill under the top bar while any agent runs: which models (by maker mark), how many agents,
- * and how fast tokens burn. Click it for the full swarm.
+ * A compact live readout for the sidebar's Agent Swarm row: maker marks, how many agents run and
+ * how fast tokens burn. Renders nothing while the swarm is idle, so the row stays quiet.
  */
-export function AgentSwarmHud() {
-  const environmentId = usePrimaryEnvironmentId();
-  const { snapshot, failed } = useSwarmSnapshot(environmentId);
-  const threads = runningSwarmThreads(useThreadShells());
-  const view = buildSwarmView(snapshot, threads);
-  const [open, setOpen] = useState(false);
-  if (view.running === 0 && !open) return null;
+export function AgentSwarmReadout({ view }: { readonly view: SwarmView }) {
+  if (view.running === 0) return null;
   const families = familiesOf(view);
   const flowing = (view.outputTokensPerSecond ?? 0) > 0;
   return (
-    <div
-      className="pointer-events-none fixed top-[calc(var(--workspace-controls-top,0px)+var(--workspace-topbar-height,44px)+6px)] right-3 z-40 flex flex-col items-end"
-      data-agent-swarm-hud=""
+    <span
+      className="ml-auto flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground tabular-nums"
+      aria-label={`${view.running} ${view.running === 1 ? "agent" : "agents"} running, ${formatTokensPerSecond(view.outputTokensPerSecond)}`}
     >
-      <button
-        type="button"
-        onClick={() => setOpen((value) => !value)}
-        aria-expanded={open}
-        aria-label={`${view.running} agents running, ${formatTokensPerSecond(view.outputTokensPerSecond)}. Show agent swarm`}
-        className="pointer-events-auto flex items-center gap-2 rounded-full border border-border bg-popover/90 py-1 pr-2 pl-2.5 text-xs text-popover-foreground shadow-md backdrop-blur transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset outline-none"
-      >
-        <PulseDot active={flowing} />
-        <span className="flex -space-x-1">
-          {families.slice(0, MAX_PILL_FAMILIES).map(({ family, count }) => (
-            <span
-              key={family}
-              className="relative flex size-5 items-center justify-center rounded-full border border-border bg-background"
-              aria-label={`${SWARM_FAMILY_LABELS[family]} ×${count}`}
-            >
-              <SwarmModelIcon family={family} className="size-3" />
-              {count > 1 ? (
-                <span className="absolute -right-1 -bottom-1 min-w-3 rounded-full bg-foreground px-0.5 text-center text-4xs leading-3 font-semibold text-background">
-                  {count}
-                </span>
-              ) : null}
-            </span>
-          ))}
-          {view.running === 0 ? <ActivityIcon className="size-3.5 text-muted-foreground" /> : null}
-        </span>
-        <span className="font-medium tabular-nums">
-          {view.running} {view.running === 1 ? "agent" : "agents"}
-        </span>
-        <span className="text-muted-foreground tabular-nums">
-          {formatTokensPerSecond(view.outputTokensPerSecond)}
-        </span>
-        <BurnMeter rate={view.outputTokensPerSecond} className="w-10" />
-        <ChevronDownIcon
-          className={cn(
-            "size-3.5 text-muted-foreground transition-transform",
-            open && "rotate-180",
-          )}
-          aria-hidden="true"
-        />
-      </button>
-      {open ? <SwarmPanel view={view} routes={snapshot?.routes ?? []} failed={failed} /> : null}
-    </div>
+      <PulseDot active={flowing} />
+      <span className="flex -space-x-1" aria-hidden="true">
+        {families.slice(0, MAX_READOUT_FAMILIES).map(({ family }) => (
+          <span
+            key={family}
+            className="flex size-4 items-center justify-center rounded-full border border-border bg-background"
+          >
+            <SwarmModelIcon family={family} className="size-2.5" />
+          </span>
+        ))}
+      </span>
+      <span className="font-medium text-foreground">{view.running}</span>
+      <span>{formatTokensPerSecond(view.outputTokensPerSecond)}</span>
+    </span>
   );
 }
