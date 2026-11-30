@@ -15,7 +15,6 @@ export function AgentSwarmPage() {
       <WorkspacePageHeader electron={isElectron} />
       <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both px-6 py-6">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
-          <h1 className="text-xl font-semibold tracking-tight">Agent Swarm</h1>
           <AgentSwarmView view={view} routes={routes} failed={failed} />
         </div>
       </div>
