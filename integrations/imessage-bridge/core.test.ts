@@ -25,6 +25,23 @@ import {
   recentTextLog,
   sentMessageLog,
   threadArgs,
+  isReactionMessage,
+  isStatusQuestion,
+  stripMarkdown,
+  splitPlainTexts,
+  ideStateFromThreads,
+  naturalStatusTexts,
+  emptyConversation,
+  loadConversation,
+  recordTurn,
+  MEMORY_MAX_TURNS,
+  operatorMessage,
+  isQuietHours,
+  proactiveDecision,
+  flushProactiveQueue,
+  proactiveEventId,
+  batchProactiveEvents,
+  runningSyncAgents,
 } from "./core.mjs";
 
 const home = "/fixture";
@@ -404,11 +421,11 @@ describe("routeText", () => {
   const brief = "You are my texting assistant.";
 
   it("starts the assistant chat with its brief from your first plain text", () => {
-    expect(routeText(assistant, parseCommand("what's waiting on me?"), undefined, brief)).toEqual({
+    expect(routeText(assistant, parseCommand("can you check the login page?"), undefined, brief)).toEqual({
       kind: "new",
       project: undefined,
       title: "Texting assistant",
-      message: "You are my texting assistant.\n\n---\n\nMy text: what's waiting on me?",
+      message: "You are my texting assistant.\n\n---\n\nMy text: can you check the login page?",
     });
   });
 
@@ -724,5 +741,342 @@ describe("operator brief", () => {
     expect(brief).toContain("call `jev_decide`");
     expect(brief).toMatch(/below 0\.80, or within 0\.20/);
     expect(brief).toContain("Never send JEV health data");
+  });
+});
+
+describe("isStatusQuestion", () => {
+  it("recognizes natural status questions and leaves follow-ups alone", () => {
+    expect(isStatusQuestion("status")).toBe(true);
+    expect(isStatusQuestion("What tasks are you running right now")).toBe(true);
+    expect(isStatusQuestion("what's running?")).toBe(true);
+    expect(isStatusQuestion("Anything waiting on me?")).toBe(true);
+    expect(isStatusQuestion("how many agents are running right now")).toBe(true);
+    expect(isStatusQuestion("what about the second one?")).toBe(false);
+    expect(isStatusQuestion("is that done yet")).toBe(false);
+    expect(isStatusQuestion("merge 88")).toBe(false);
+  });
+});
+
+describe("reactions", () => {
+  const message = {
+    type: "new-message",
+    data: {
+      guid: "m-like",
+      text: "Liked “Hey”",
+      isFromMe: false,
+      associated_message_type: 2001,
+      associated_message_guid: "m-1",
+      handle: { address: "+15555550123" },
+      chats: [{ guid: "iMessage;-;+15555550123" }],
+    },
+  };
+
+  it("ignores tapbacks, emoji reactions and reaction events, with no reply", () => {
+    expect(isReactionMessage(message.data, message.type)).toBe(true);
+    expect(incomingFromWebhook(message)).toBeUndefined();
+    expect(
+      incomingFromWebhook({
+        ...message,
+        data: { ...message.data, associated_message_type: 2000, text: "Loved “Hey”" },
+      }),
+    ).toBeUndefined();
+    expect(
+      incomingFromWebhook({
+        ...message,
+        data: {
+          ...message.data,
+          associated_message_type: undefined,
+          associatedMessageType: 2003,
+          text: "Laughed at “Hey”",
+        },
+      }),
+    ).toBeUndefined();
+    expect(
+      incomingFromWebhook({
+        type: "new-reaction",
+        data: { ...message.data, associated_message_type: undefined, text: "👍" },
+      }),
+    ).toBeUndefined();
+    expect(
+      incomingFromWebhook({
+        ...message,
+        data: { ...message.data, associated_message_type: 0, text: "what's running?" },
+      })?.text,
+    ).toBe("what's running?");
+  });
+});
+
+describe("stripMarkdown and splitPlainTexts", () => {
+  it("strips markdown links, t3-thread URIs and emphasis, leaving the words", () => {
+    expect(
+      stripMarkdown("See [Texting assistant](t3-thread://v2/abc?mcp:foo) and **the login page**."),
+    ).toBe("See Texting assistant and the login page.");
+    expect(stripMarkdown("Read https://example.com/pr/1 please").replace(/ +/g, " ")).toBe("Read please");
+  });
+
+  it("splits a status answer into separate texts on --- or a blank line", () => {
+    const source = [
+      "The swarm sidebar fix is rebuilding the app.",
+      "",
+      "Two agents are running right now.",
+      "---",
+      "Nothing is waiting on you.",
+    ].join("\n");
+    expect(splitPlainTexts(source)).toEqual([
+      "The swarm sidebar fix is rebuilding the app.",
+      "Two agents are running right now.",
+      "Nothing is waiting on you.",
+    ]);
+    expect(
+      splitPlainTexts(
+        "[Texting assistant](t3-thread://v2/abc)\n\n**Two agents** are running right now.",
+      ),
+    ).toEqual(["Texting assistant", "Two agents are running right now."]);
+  });
+});
+
+describe("natural status texts and live IDE state", () => {
+  const threads = [
+    {
+      threadId: "t-1",
+      title: "Swarm sidebar fix",
+      projectId: "p-ide",
+      status: "running",
+      goal: "rebuilding the app",
+    },
+    {
+      threadId: "t-2",
+      title: "Texting assistant",
+      projectId: "p-ide",
+      status: "running",
+    },
+    {
+      threadId: "t-3",
+      title: "Login page",
+      projectId: "p-app",
+      status: "waiting",
+    },
+    {
+      threadId: "t-done",
+      title: "Old work",
+      status: "completed",
+    },
+  ];
+
+  it("lists running work, counts agents, and says what is waiting, skipping the assistant", () => {
+    const state = ideStateFromThreads(threads, {
+      projectNames: { "p-ide": "screddys-ide", "p-app": "app" },
+      assistantThreadIds: ["t-2"],
+      pending: [{ title: "Login page", need: "it needs an approval" }],
+      agentCount: 3,
+    });
+    expect(state.threads.map((thread) => thread.title)).toEqual([
+      "Swarm sidebar fix",
+      "Texting assistant",
+      "Login page",
+    ]);
+    expect(state.agentCount).toBe(3);
+    expect(naturalStatusTexts(state)).toEqual([
+      "Swarm sidebar fix in screddys-ide is rebuilding the app.",
+      "Login page in app is waiting for you.",
+      "Three agents are running right now.",
+      "Two things are waiting on you. Login page: it's waiting for an answer Login page: it needs an approval",
+    ]);
+  });
+});
+
+describe("conversation memory", () => {
+  it("records turns, caps history, and summarizes older ones", () => {
+    let memory = emptyConversation();
+    for (let i = 1; i <= 26; i++) {
+      memory = recordTurn(memory, "user", `question ${i}`, i);
+      memory = recordTurn(memory, "assistant", `answer ${i}`, i);
+    }
+    expect(memory.turns).toHaveLength(MEMORY_MAX_TURNS);
+    expect(memory.turns[0].text).toBe("question 15");
+    expect(memory.summary).toContain("question 1");
+    expect(memory.summary).toContain("answer 14");
+    expect(memory.summary).not.toContain("question 26");
+  });
+
+  it("survives a restart from the object written to disk", () => {
+    const stored = recordTurn(
+      recordTurn(emptyConversation(), "user", "What tasks are you running right now", 1),
+      "assistant",
+      "Two agents are running right now.",
+      2,
+    );
+    const json = JSON.stringify({ conversations: { chat: stored } });
+    const loaded = loadConversation(JSON.parse(json).conversations.chat);
+    expect(loaded.turns).toEqual(stored.turns);
+    expect(loaded.summary).toBe(stored.summary);
+  });
+});
+
+describe("operator context pack", () => {
+  it("feeds recent texts and live IDE state so a follow-up can refer to them", () => {
+    const ideState = ideStateFromThreads(
+      [
+        {
+          threadId: "t-1",
+          title: "Swarm sidebar fix",
+          status: "running",
+          goal: "rebuilding the app",
+        },
+        { threadId: "t-3", title: "Login page", status: "running" },
+      ],
+      { agentCount: 2 },
+    );
+    const packed = operatorMessage({
+      summary: "Shawn asked about the billing swarm earlier.",
+      turns: [
+        { role: "user", text: "What tasks are you running right now" },
+        { role: "assistant", text: "The swarm sidebar fix is rebuilding the app." },
+        { role: "assistant", text: "Two agents are running right now." },
+      ],
+      ideState,
+      userText: "what about the second one?",
+    });
+    expect(packed).toContain("Earlier conversation:");
+    expect(packed).toContain("billing swarm");
+    expect(packed).toContain("Recent texts:");
+    expect(packed).toContain("Shawn: What tasks are you running right now");
+    expect(packed).toContain("You: The swarm sidebar fix is rebuilding the app.");
+    expect(packed).toContain("Live IDE state:");
+    expect(packed).toContain("Login page");
+    expect(packed).toContain("Agents running: 2");
+    expect(packed).toContain("My text: what about the second one?");
+    expect(packed).not.toContain("t3-thread://");
+  });
+
+  it("wraps the first operator text with the brief, context and the user's words", () => {
+    const assistant = loadConfig(
+      {
+        blueBubblesUrl: "http://127.0.0.1:1234",
+        blueBubblesPasswordFile: "/fixture/pw",
+        webhookToken: "a".repeat(32),
+        allowedSenders: ["+15555550123"],
+        t3Command: "/t3",
+        defaultProject: "/fixture/projects/app",
+        operator: true,
+      },
+      home,
+    );
+    const brief = "You are my texting assistant.";
+    const action = routeText(
+      assistant,
+      { kind: "send", message: "what's running?" },
+      undefined,
+      brief,
+      { turns: [], ideState: ideStateFromThreads([], { agentCount: 0 }) },
+    );
+    expect(action?.kind).toBe("new");
+    expect(action?.title).toBe("Texting assistant");
+    expect(action?.message).toContain(brief);
+    expect(action?.message).toContain("Live IDE state:");
+    expect(action?.message).toContain("My text: what's running?");
+  });
+});
+
+describe("proactive texts", () => {
+  // 11:30 PM PT on Nov 30, 2026 is 2026-12-01T07:30:00Z (PST is UTC-8).
+  const late = new Date("2026-12-01T07:30:00Z");
+  // 7:15 AM PT is 2026-12-01T15:15:00Z.
+  const morning = new Date("2026-12-01T15:15:00Z");
+
+  it("is on by default when autopilot is on, and can be turned off", () => {
+    const base = {
+      blueBubblesUrl: "http://127.0.0.1:1234",
+      blueBubblesPasswordFile: "/p",
+      webhookToken: "a".repeat(32),
+      allowedSenders: ["+15555550123"],
+      t3Command: "/t3",
+      defaultProject: "/repo",
+      operator: true,
+      autopilot: true,
+    };
+    expect(loadConfig(base, home).proactive).toBe(true);
+    expect(loadConfig({ ...base, proactive: false }, home).proactive).toBe(false);
+    expect(loadConfig({ ...base, autopilot: false, proactive: true }, home).proactive).toBe(true);
+    expect(() => loadConfig({ ...base, proactive: "yes" }, home)).toThrow(/proactive/);
+  });
+
+  it("sends items that need Shawn immediately, even during quiet hours", () => {
+    const waiting = { threadId: "t-2", latestRunId: "run-2", kind: "waiting", needsYou: true };
+    expect(
+      proactiveDecision({ enabled: true, event: waiting, now: late, alreadySent: false }),
+    ).toEqual({ action: "send", reason: "needs-you" });
+  });
+
+  it("queues non-urgent events during quiet hours and flushes them in the morning", () => {
+    const done = { threadId: "t-1", latestRunId: "run-2", kind: "completed" };
+    expect(isQuietHours(late)).toBe(true);
+    expect(isQuietHours(morning)).toBe(false);
+    expect(proactiveDecision({ enabled: true, event: done, now: late })).toEqual({
+      action: "queue",
+      reason: "quiet-hours",
+    });
+    expect(proactiveDecision({ enabled: true, event: done, now: morning })).toEqual({
+      action: "send",
+      reason: "now",
+    });
+    const flushed = flushProactiveQueue([{ event: done, text: "The login page just finished." }], morning);
+    expect(flushed.send).toHaveLength(1);
+    expect(flushed.queue).toEqual([]);
+    const held = flushProactiveQueue([{ event: done, text: "The login page just finished." }], late);
+    expect(held.send).toEqual([]);
+    expect(held.queue).toHaveLength(1);
+  });
+
+  it("drops events when proactive is off or the same event was already sent", () => {
+    const done = { threadId: "t-1", latestRunId: "run-2", kind: "completed" };
+    expect(proactiveDecision({ enabled: false, event: done, now: morning })).toEqual({
+      action: "drop",
+      reason: "disabled",
+    });
+    expect(
+      proactiveDecision({ enabled: true, event: done, now: morning, alreadySent: true }),
+    ).toEqual({ action: "drop", reason: "deduped" });
+    expect(proactiveEventId(done)).toBe("t-1:run-2");
+  });
+
+  it("batches urgent and non-urgent events separately", () => {
+    const batches = batchProactiveEvents([
+      { threadId: "t-1", kind: "completed" },
+      { threadId: "t-2", kind: "waiting", needsYou: true },
+      { threadId: "t-3", kind: "failed" },
+    ]);
+    expect(batches.map((batch) => [batch.urgency, batch.events.map((event) => event.threadId)])).toEqual([
+      ["urgent", ["t-2"]],
+      ["normal", ["t-1", "t-3"]],
+    ]);
+  });
+});
+
+describe("runningSyncAgents", () => {
+  it("counts sessions still working and ignores ones that already ended", () => {
+    const now = Date.parse("2026-11-30T20:00:00Z");
+    const hour = 60 * 60 * 1000;
+    const events = [
+      { sessionId: "a", event: "sessionStart", at: now - 30 * 60 * 1000 },
+      { sessionId: "a", event: "promptSubmit", at: now - 5 * 60 * 1000 },
+      { sessionId: "b", event: "sessionStart", at: now - 2 * hour },
+      { sessionId: "b", event: "sessionEnd", at: now - hour },
+      { sessionId: "c", event: "stop", at: now - 10 * 60 * 1000 },
+    ];
+    expect(runningSyncAgents(events, now)).toBe(2);
+  });
+});
+
+describe("operator brief voice", () => {
+  const brief = NodeFS.readFileSync(new URL("./operator-brief.md", import.meta.url), "utf8");
+
+  it("asks for short natural split status texts with no markdown or filler", () => {
+    expect(brief).toContain("line that is only ---");
+    expect(brief).toMatch(/no markdown/i);
+    expect(brief).toContain("[context]");
+    expect(brief).toContain("what about the second one?");
+    expect(brief).toContain('Don\'t send filler like "Okay, I\'ll look into it"');
+    expect(brief).toContain("`corpus_search`");
   });
 });
