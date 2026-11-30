@@ -72,6 +72,9 @@ export function loadConfig(raw, home) {
     }
     replyTo = normalizeHandle(raw.replyTo);
   }
+  if (raw.operator !== undefined && typeof raw.operator !== "boolean") {
+    fail("operator", "must be true or false");
+  }
   return {
     blueBubblesUrl: raw.blueBubblesUrl.replace(/\/+$/, ""),
     blueBubblesPasswordFile: absolute(raw.blueBubblesPasswordFile, "blueBubblesPasswordFile"),
@@ -85,6 +88,7 @@ export function loadConfig(raw, home) {
     listenPort,
     botHandle,
     replyTo,
+    operator: raw.operator === true,
   };
 }
 
@@ -232,6 +236,26 @@ export function parseCommand(text) {
   return { kind: "send", message: text.trim() };
 }
 
+export const OPERATOR_TITLE = "Texting assistant";
+
+/**
+ * Which thread a text goes to. With `operator` on, your first plain text starts one assistant
+ * chat that opens with `brief`, and every later plain text goes to it unchanged.
+ * Returns null when a plain text has no thread to go to.
+ */
+export function routeText(config, command, current, brief) {
+  if (command.kind === "new") return command;
+  if (command.kind !== "send") throw new Error(`"${command.kind}" does not run a thread.`);
+  if (current) return { ...command, threadId: current };
+  if (!config.operator) return null;
+  return {
+    kind: "new",
+    project: undefined,
+    title: OPERATOR_TITLE,
+    message: `${brief.trim()}\n\n---\n\nMy text: ${command.message}`,
+  };
+}
+
 /** Arguments for `t3`. The message itself goes on stdin ("-"), never on the command line. */
 export function threadArgs(config, action) {
   // Without --log-level the CLI can print migration logs to stdout ahead of its JSON.
@@ -244,7 +268,8 @@ export function threadArgs(config, action) {
     if (project === undefined)
       throw new Error(`No project named "${action.project}" in the bridge config.`);
   }
-  return ["thread", "start", project, ...tail];
+  const title = action.title ? ["--title", action.title] : [];
+  return ["thread", "start", project, ...title, ...tail];
 }
 
 const shorten = (text) =>

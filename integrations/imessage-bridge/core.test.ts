@@ -10,6 +10,7 @@ import {
   parseCommand,
   preferredReplyChatGuid,
   replyFromRun,
+  routeText,
   sentMessageLog,
   threadArgs,
 } from "./core.mjs";
@@ -372,5 +373,77 @@ describe("keyedQueue", () => {
       "boom",
     );
     await expect(enqueue("a", async () => "ok")).resolves.toBe("ok");
+  });
+});
+
+describe("routeText", () => {
+  const assistant = loadConfig(
+    {
+      blueBubblesUrl: "http://127.0.0.1:1234",
+      blueBubblesPasswordFile: "/fixture/pw",
+      webhookToken: "a".repeat(32),
+      allowedSenders: ["+15555550123"],
+      t3Command: "/t3",
+      defaultProject: "/fixture/projects/app",
+      operator: true,
+    },
+    home,
+  );
+  const brief = "You are my texting assistant.";
+
+  it("starts the assistant chat with its brief from your first plain text", () => {
+    expect(routeText(assistant, parseCommand("what's waiting on me?"), undefined, brief)).toEqual({
+      kind: "new",
+      project: undefined,
+      title: "Texting assistant",
+      message: "You are my texting assistant.\n\n---\n\nMy text: what's waiting on me?",
+    });
+  });
+
+  it("sends later texts to the assistant chat as you wrote them", () => {
+    expect(routeText(assistant, parseCommand("okay do that"), "t-9", brief)).toEqual({
+      kind: "send",
+      threadId: "t-9",
+      message: "okay do that",
+    });
+  });
+
+  it("keeps the old behavior when the assistant is off", () => {
+    expect(routeText(config, parseCommand("hello"), undefined, brief)).toBeNull();
+    expect(routeText(config, parseCommand("hello"), "t-1", brief)).toEqual({
+      kind: "send",
+      threadId: "t-1",
+      message: "hello",
+    });
+    expect(routeText(config, parseCommand("new: x"), undefined, brief)).toEqual({
+      kind: "new",
+      project: undefined,
+      message: "x",
+    });
+  });
+
+  it("names the assistant chat when it starts it, and refuses a non-boolean switch", () => {
+    const action = routeText(assistant, parseCommand("hi"), undefined, brief);
+    expect(threadArgs(assistant, action!).slice(0, 5)).toEqual([
+      "thread",
+      "start",
+      "/fixture/projects/app",
+      "--title",
+      "Texting assistant",
+    ]);
+    expect(() =>
+      loadConfig(
+        {
+          blueBubblesUrl: "http://127.0.0.1:1234",
+          blueBubblesPasswordFile: "/p",
+          webhookToken: "a".repeat(32),
+          allowedSenders: ["+15555550123"],
+          t3Command: "/t3",
+          defaultProject: "/repo",
+          operator: "yes",
+        },
+        home,
+      ),
+    ).toThrow(/operator/);
   });
 });

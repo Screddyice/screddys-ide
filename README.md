@@ -85,6 +85,10 @@ The iMessage bridge lets you start and steer threads by texting. It runs on the 
 
 Text `new: <task>` to start a thread in your default project, or `new nebos: <task>` for a named one. Every other text goes to that chat's current thread, and the agent's reply comes back when the run ends. `status` shows the thread's state, `forget` detaches the chat, and `help` lists the commands. When an agent stops to ask you something, the bridge says so; answer it in Screddy.
 
+### Texting assistant
+
+Add `"operator": true` to the config and Screddy answers you through one assistant chat instead of the `new:` commands. Your first plain text starts a chat titled "Texting assistant" in your default project. It opens with the instructions in `integrations/imessage-bridge/operator-brief.md`, followed by your text, and every later text goes to the same chat. The assistant reads and acts through Screddy's own tools: it lists chats waiting on you, reads them, prompts a chat you name and answers its questions. For anything without a tool, such as a permission prompt or a terminal, it uses the `cua-driver` computer-use server, so that server must be in your Claude config. The brief tells it to text you and wait for a yes before deleting, force-pushing, spending money or messaging anyone else. It merges a PR on its own only after you told it to keep going and every check on the exact head passes. It uses an admin override only when a missing review is the last thing blocking, and in `teamnebula-ai` repos only for a PR you named. To text yourself, set `botHandle` and `replyTo` to your own number: your note-to-self chat becomes the chat with Screddy. `forget` starts a fresh assistant chat with your next text.
+
 The bridge only listens on `127.0.0.1`, so BlueBubbles must run on the same Mac. To keep it running after you log out, start `bridge.mjs` from a launchd agent with `KeepAlive`.
 
 ## Build and run on Apple Silicon

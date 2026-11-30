@@ -21,6 +21,7 @@ import {
   parseCommand,
   preferredReplyChatGuid,
   replyFromRun,
+  routeText,
   sentMessageLog,
   threadArgs,
 } from "./core.mjs";
@@ -44,6 +45,16 @@ function readConfig() {
   return {
     config,
     password,
+    // The assistant chat's opening instructions; edit operator-brief.md to change them.
+    brief: config.operator
+      ? NodeFS.readFileSync(
+          NodePath.join(
+            NodePath.dirname(NodeURL.fileURLToPath(import.meta.url)),
+            "operator-brief.md",
+          ),
+          "utf8",
+        )
+      : "",
     statePath: NodePath.join(config.baseDir, "imessage-bridge-state.json"),
   };
 }
@@ -212,7 +223,7 @@ async function threadStatus(config, threadId) {
 }
 
 async function handle(context, incoming) {
-  const { config, password, threads, outbound } = context;
+  const { config, password, threads, outbound, brief } = context;
   const reply = (text) => sendText(config, password, incoming.chatGuid, text, outbound);
   const command = parseCommand(incoming.text);
   const current = threads.get(incoming.chatGuid);
@@ -220,7 +231,11 @@ async function handle(context, incoming) {
   if (command.kind === "help") return reply(HELP_TEXT);
   if (command.kind === "forget") {
     threads.clear(incoming.chatGuid);
-    return reply("OK. Start the next thread with new: <task>.");
+    return reply(
+      config.operator
+        ? "OK. Your next text starts a fresh assistant chat."
+        : "OK. Start the next thread with new: <task>.",
+    );
   }
   if (command.kind === "status") {
     return reply(
@@ -229,21 +244,23 @@ async function handle(context, incoming) {
         : "No current thread. Text new: <task> to start one.",
     );
   }
-  if (command.kind === "send" && !current) {
-    return reply("No current thread. Text new: <task> to start one, or help.");
-  }
+  const action = routeText(config, command, current, brief);
+  if (!action) return reply("No current thread. Text new: <task> to start one, or help.");
 
   let args;
   try {
-    args = threadArgs(
-      config,
-      command.kind === "send" ? { ...command, threadId: current } : command,
-    );
+    args = threadArgs(config, action);
   } catch (error) {
     return reply(error.message);
   }
-  if (command.kind === "new") await reply("Started. I'll text you when the agent finishes.");
-  const result = replyFromRun(await runT3(config, args, command.message));
+  if (action.kind === "new") {
+    await reply(
+      action.title
+        ? "On it. I'll text you back."
+        : "Started. I'll text you when the agent finishes.",
+    );
+  }
+  const result = replyFromRun(await runT3(config, args, action.message));
   if (result.threadId) threads.set(incoming.chatGuid, result.threadId);
   return reply(result.text);
 }
@@ -271,9 +288,9 @@ const sameToken = (a, b) => {
 };
 
 function serve() {
-  const { config, password, statePath } = readConfig();
+  const { config, password, statePath, brief } = readConfig();
   const outbound = sentMessageLog();
-  const context = { config, password, threads: threadStore(statePath), outbound };
+  const context = { config, password, threads: threadStore(statePath), outbound, brief };
   const enqueue = keyedQueue();
   const seen = new Set();
   const expectedPath = webhookPath(config);
