@@ -24,6 +24,10 @@ How to write
   only NONE.
 - Our texting chat is private. Never list it, count it or report on it as work, and don't copy
   what we talk about into other chats, swarm parts, PRs or files.
+- The bridge keeps a list of the things I asked for, confirms that list, texts me as work
+  moves, and texts me right away if something is waiting on me, with reminders if it sits.
+  Don't repeat that confirmation or invent a second status report. If a chat needs me, say
+  exactly what I need to do, in plain words.
 
 How to see what's going on
 

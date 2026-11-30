@@ -713,6 +713,8 @@ const STATUS_QUESTION = [
   /^(?:what(?:'s|s| is) left(?: to do)?|what(?:'s|s| is) left to do)(?: right now)?$/u,
   /^(?:what )?(?:needs|needed) (?:me|shawn)(?: right now)?$/u,
   /^(?:is )?anything i need to (?:do|know|step in(?: for)?)(?:.*)?$/u,
+  /^what(?:'s|s| is| are)(?: you)? work(?:ing)? on(?: right now)?$/u,
+  /^what(?:'s|s| is)? in motion(?: right now)?$/u,
 ];
 
 /** True for questions about what's running, waiting, finished, left, or how many agents are at work. */
@@ -1063,9 +1065,11 @@ const describeWork = (thread) => {
   const project = thread.project ? ` in ${thread.project}` : "";
   const raw = thread.goal && thread.goal !== thread.title ? thread.goal : "";
   const goal = sanitizePlainText(raw).replace(/\.$/u, "");
+  const howClose = sanitizePlainText(thread.progressNote ?? "").replace(/\.$/u, "");
   if (goal && goal.toLowerCase() !== title.toLowerCase()) {
-    return `${title}${project} is ${goal}.`;
+    return howClose ? `${title}${project} is ${goal}, ${howClose}.` : `${title}${project} is ${goal}.`;
   }
+  if (howClose) return `${title}${project} is ${howClose}.`;
   return `${title}${project} is still running.`;
 };
 

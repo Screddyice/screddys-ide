@@ -858,6 +858,8 @@ describe("isStatusQuestion", () => {
     expect(isStatusQuestion("what's being worked on")).toBe(true);
     expect(isStatusQuestion("what's left to do")).toBe(true);
     expect(isStatusQuestion("what needs me")).toBe(true);
+    expect(isStatusQuestion("what are you working on")).toBe(true);
+    expect(isStatusQuestion("What's in motion right now?")).toBe(true);
     expect(isStatusQuestion("what about the second one?")).toBe(false);
     expect(isStatusQuestion("is that done yet")).toBe(false);
     expect(isStatusQuestion("merge 88")).toBe(false);
@@ -996,6 +998,19 @@ describe("natural status texts and live IDE state", () => {
     expect(texts).toHaveLength(4);
     for (const text of texts) expect(hasInternalIds(text)).toBe(false);
     expect(hasContradictoryAgentCount(texts)).toBe(false);
+  });
+
+  it("includes a how-close note on running work when the ledger provides one", () => {
+    const state = ideStateFromThreads(threads, {
+      projectNames: { "p-ide": "screddys-ide", "p-app": "app" },
+      assistantThreadIds: ["t-2"],
+    });
+    state.work = state.work.map((thread) =>
+      thread.title === "Swarm sidebar fix" ? { ...thread, progressNote: "almost there" } : thread,
+    );
+    const texts = naturalStatusTexts(state);
+    expect(texts[0]).toContain("almost there");
+    expect(hasInternalIds(texts[0])).toBe(false);
   });
 });
 
