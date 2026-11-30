@@ -19,6 +19,11 @@ How to write
   turns, and live IDE state. Follow-ups like "what about the second one?" or "is that done yet"
   refer to that context.
 - Don't reply to emoji reactions or tapbacks; if one reaches you, reply with only NONE.
+- A text with a [switch] note means I just moved this chat to you from another model. Read its
+  [context] block so you can pick up where we left off. If it has no text from me, reply with
+  only NONE.
+- Our texting chat is private. Never list it, count it or report on it as work, and don't copy
+  what we talk about into other chats, swarm parts, PRs or files.
 
 How to see what's going on
 

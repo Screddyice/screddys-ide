@@ -1,4 +1,5 @@
 import {
+  OrchestratorMcpCapabilitiesResult,
   OrchestratorMcpFailure,
   OrchestratorMcpThreadListResult,
   OrchestratorMcpThreadReadResult,
@@ -782,6 +783,66 @@ const threadShowCommand = Command.make("show", {
   ),
 );
 
+const threadModelsCommand = Command.make("models", {
+  ...projectLocationFlags,
+  search: Flag.String("search").pipe(
+    Flag.withDescription("Match model ids and labels instead of the short list."),
+    Flag.optional,
+  ),
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription("List the providers and models a new thread can use."),
+  Command.withHandler((flags) =>
+    withThreadTools(
+      flags,
+      Effect.fn("cli.thread.models")(function* (tools) {
+        const capabilities = yield* tools.call(
+          "orchestrator_capabilities",
+          Option.isSome(flags.search) ? { search: flags.search.value } : {},
+          OrchestratorMcpCapabilitiesResult,
+        );
+        if (flags.json) {
+          return yield* printJson(capabilities.providers);
+        }
+        for (const provider of capabilities.providers) {
+          const name = provider.displayName ?? provider.providerInstanceId;
+          yield* Console.log(`${provider.providerInstanceId}  ${name}`);
+          for (const model of provider.models) {
+            yield* Console.log(`  ${model.id}${model.label ? `  ${model.label}` : ""}`);
+          }
+        }
+      }),
+    ).pipe(reportThreadErrors),
+  ),
+);
+
+const threadConfigureCommand = Command.make("configure", {
+  ...projectLocationFlags,
+  thread: threadArgument,
+  provider: Flag.String("provider").pipe(Flag.withDescription("Provider instance id.")),
+  model: Flag.String("model").pipe(Flag.withDescription("Model slug.")),
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription("Switch a thread to another model. Its next turn uses it."),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const threadId = yield* decodeThreadId(flags.thread);
+      yield* withThreadTools(
+        flags,
+        Effect.fn("cli.thread.configure")(function* (tools) {
+          yield* tools.call(
+            "t3_thread_configure",
+            { threadId, modelSelection: { instanceId: flags.provider, model: flags.model } },
+            Schema.Unknown,
+          );
+          const result = { threadId, providerInstanceId: flags.provider, model: flags.model };
+          yield* flags.json ? printJson(result) : Console.log("Configured.");
+        }),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
 export const threadCommand = Command.make("thread").pipe(
   Command.withDescription("Start, message, and read threads on the running server."),
   Command.withSubcommands([
@@ -789,5 +850,7 @@ export const threadCommand = Command.make("thread").pipe(
     threadStartCommand,
     threadSendCommand,
     threadShowCommand,
+    threadModelsCommand,
+    threadConfigureCommand,
   ]),
 );
