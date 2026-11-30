@@ -31,6 +31,7 @@ import {
   sampleTrackerText,
   shouldIntake,
   splitTasks,
+  STALE_WAITING_MS,
   statusFromThread,
   titlesMatch,
 } from "./ledger.mjs";
@@ -76,6 +77,10 @@ describe("shouldIntake and splitTasks", () => {
       "switch to grok",
       "yes 2",
       "no 1",
+      sampleTrackerText(),
+      "I'll keep track of the weekly harness check and text you as it moves, or right away if it needs you.",
+      "Four things are waiting on you. I need you to check on it; the last run failed for the weekly harness check.",
+      "Just a reminder: the weekly harness check work is stuck. I need you to check on it for the weekly harness check.",
     ]) {
       expect(shouldIntake(text), text).toBe(false);
       expect(splitTasks(text), text).toEqual([]);
@@ -241,6 +246,30 @@ describe("sync with live sessions", () => {
     expect(almost.events.some((event) => event.type === "milestone")).toBe(true);
   });
 
+  it("does not page or start a reminder clock when first seeing a long-idle failed chat", () => {
+    const staleAt = new Date(noon - STALE_WAITING_MS - 60_000).toISOString();
+    const { ledger, events } = applySync(
+      emptyLedger(),
+      [thread({ title: "Old failed chat", status: "failed", updatedAt: staleAt })],
+      { now: noon },
+    );
+    expect(ledger.tasks).toHaveLength(1);
+    expect(ledger.tasks[0].status).toBe("blocked");
+    expect(ledger.tasks[0].waitingSince).toBeFalsy();
+    expect(events.some((event) => event.type === "blocked" || event.type === "waiting")).toBe(false);
+    expect(dueReminders(ledger.tasks, noon + FIRST_REMINDER_MS * 2)).toEqual([]);
+  });
+
+  it("still texts right away when a recently failed chat is first ingested", () => {
+    const { events, ledger } = applySync(
+      emptyLedger(),
+      [thread({ title: "Just failed", status: "failed", updatedAt: new Date(noon - 60_000).toISOString() })],
+      { now: noon },
+    );
+    expect(events.some((event) => event.type === "blocked")).toBe(true);
+    expect(ledger.tasks[0].waitingSince).toBeTruthy();
+  });
+
   it("does not call a settled-incomplete finished run 'done' without a signal", () => {
     const prog = progressFromThread(thread({ status: "completed", settled: false }), {
       status: "working",
@@ -264,6 +293,13 @@ describe("reminders, quiet hours and idle nudges", () => {
     expect(dueReminders(reminded.tasks, noon + FIRST_REMINDER_MS + REMINDER_EVERY_MS - 1_000)).toEqual([]);
     expect(dueReminders(reminded.tasks, noon + FIRST_REMINDER_MS + REMINDER_EVERY_MS)).toHaveLength(1);
     expect(dueReminders(waiting.tasks, quiet)).toEqual([]);
+  });
+
+  it("does not remind about blocked work that has no waiting episode", () => {
+    const added = addTasks(emptyLedger(), splitTasks("Set up a weekly harness check"), { now: noon, id: () => "t_a" });
+    const blocked = applySync(added.ledger, [thread({ status: "failed" })], { now: noon }).ledger;
+    blocked.tasks[0].waitingSince = null;
+    expect(dueReminders(blocked.tasks, noon + FIRST_REMINDER_MS * 4)).toEqual([]);
   });
 
   it("rolls several waiting items into one plain reminder", () => {

@@ -269,16 +269,21 @@ export function sentMessageLog({ ttlMs = 10 * 60 * 1000, now = Date.now } = {}) 
     remember(chatGuid, text, guid) {
       const exp = now() + ttlMs;
       sent.set(keyFor(chatGuid, text), exp);
+      // Also remember by text alone: the webhook's chat GUID can differ from the
+      // one used to send (any;-; vs iMessage;-;, or a server-assigned id).
+      if (text) sent.set(keyFor("*", text), exp);
       if (typeof guid === "string" && guid) sent.set(`guid:${guid}`, exp);
     },
     /** Drops a text whose send failed, so the user sending the same words is not mistaken for an echo. */
     forget(chatGuid, text) {
       sent.delete(keyFor(chatGuid, text));
+      sent.delete(keyFor("*", text));
     },
     has(chatGuid, text, guid) {
       prune(now());
       if (typeof guid === "string" && guid && sent.has(`guid:${guid}`)) return true;
-      return sent.has(keyFor(chatGuid, text));
+      if (sent.has(keyFor(chatGuid, text))) return true;
+      return Boolean(text) && sent.has(keyFor("*", text));
     },
   };
 }

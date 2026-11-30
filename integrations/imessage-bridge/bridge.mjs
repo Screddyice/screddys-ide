@@ -440,7 +440,8 @@ async function sendBlueBubblesText(config, password, incomingChatGuid, message, 
     throw error;
   }
   if (!response.ok) {
-    outbound?.forget(chatGuid, message);
+    // Keep the outbound log entry. A 500 can still mean the message was
+    // delivered, and forgetting it lets the echo get read as a new command.
     // The URL holds the password, so only the status is logged.
     log(`BlueBubbles refused a reply: HTTP ${response.status}`);
     return;
