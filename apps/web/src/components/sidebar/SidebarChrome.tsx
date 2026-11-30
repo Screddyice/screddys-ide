@@ -29,7 +29,7 @@ import {
   useEnvironmentStageLabel,
 } from "../SidebarStageBackdrop";
 import { Badge } from "../ui/badge";
-import { AgentSwarmReadout, useAgentSwarm } from "../swarm/AgentSwarm";
+import { AgentSwarmRowLabel, useAgentSwarm } from "../swarm/AgentSwarm";
 import { AppearanceToggleButton } from "../chat/AppearanceToggleButton";
 import { Button } from "../ui/button";
 import {
@@ -252,6 +252,7 @@ export function SidebarWorkspaceLinks({
       </SidebarMenuItem>
       <SidebarMenuItem>
         <SidebarMenuButton
+          className="h-auto min-h-8"
           isActive={pathname === "/swarm"}
           render={
             <Link
@@ -264,8 +265,7 @@ export function SidebarWorkspaceLinks({
           }
         >
           <NetworkIcon aria-hidden="true" />
-          <span className="min-w-0 truncate">Agent Swarm</span>
-          <AgentSwarmReadout view={swarm.view} />
+          <AgentSwarmRowLabel view={swarm.view} />
         </SidebarMenuButton>
       </SidebarMenuItem>
     </SidebarMenu>
