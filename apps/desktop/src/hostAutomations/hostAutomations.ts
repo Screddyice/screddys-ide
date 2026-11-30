@@ -438,7 +438,7 @@ async function readPlist(path: string): Promise<Obj | null> {
 
 /**
  * Every launchd job (yours and system-wide), cron line and Codex automation on this Mac, timed or
- * always running. Read-only; nothing is started, stopped or changed.
+ * always running. Read-only; deleteHostAutomation is the one write.
  */
 export async function readHostAutomations(home: string): Promise<HostAutomation[]> {
   const uid = process.getuid?.();
@@ -508,4 +508,76 @@ export async function readHostAutomations(home: string): Promise<HostAutomation[
     (a, b) =>
       KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || a.name.localeCompare(b.name),
   );
+}
+
+export type DeleteHostAutomationResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly error: string };
+
+const sameJob = (a: HostAutomation, b: HostAutomation) =>
+  a.id === b.id &&
+  a.name === b.name &&
+  a.schedule === b.schedule &&
+  a.command === b.command &&
+  a.path === b.path;
+
+/**
+ * Deletes one of your own launch agents: its plist goes to the Trash (so it can be put back), then
+ * the job is unloaded. System jobs need an administrator, and cron and Codex jobs are refused here.
+ * `current` is a fresh read, so a list that changed since the page loaded deletes nothing.
+ */
+export async function deleteUserLaunchAgent(input: {
+  readonly item: HostAutomation;
+  readonly current: readonly HostAutomation[];
+  readonly home: string;
+  readonly uid: number;
+  readonly trash: (path: string) => Promise<void>;
+  readonly bootout: (target: string) => Promise<void>;
+}): Promise<DeleteHostAutomationResult> {
+  const { item } = input;
+  const folder = NodePath.join(input.home, "Library", "LaunchAgents");
+  const prefix = "launchd:user:";
+  if (
+    item.source !== "launchd" ||
+    item.scope !== "user" ||
+    !item.id.startsWith(prefix) ||
+    NodePath.dirname(NodePath.resolve(item.path)) !== folder
+  ) {
+    return { ok: false, error: "Only your own launch agents can be deleted here." };
+  }
+  const live = input.current.find((entry) => entry.id === item.id);
+  if (!live || !sameJob(live, item)) {
+    return { ok: false, error: "This job changed since the list was read. Refresh and try again." };
+  }
+  try {
+    await input.trash(live.path);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return {
+      ok: false,
+      error: `Couldn't move ${NodePath.basename(live.path)} to the Trash: ${reason}`,
+    };
+  }
+  // A job that isn't loaded makes bootout fail; the plist is already gone, so that's fine.
+  await input.bootout(`gui/${input.uid}/${item.id.slice(prefix.length)}`).catch(() => undefined);
+  return { ok: true };
+}
+
+export async function deleteHostAutomation(
+  item: HostAutomation,
+  home: string,
+  trash: (path: string) => Promise<void>,
+): Promise<DeleteHostAutomationResult> {
+  const uid = process.getuid?.();
+  if (uid === undefined) return { ok: false, error: "Deleting jobs works on macOS only." };
+  return deleteUserLaunchAgent({
+    item,
+    current: await readHostAutomations(home),
+    home,
+    uid,
+    trash,
+    bootout: async (target) => {
+      await runWithError("/bin/launchctl", ["bootout", target]);
+    },
+  });
 }

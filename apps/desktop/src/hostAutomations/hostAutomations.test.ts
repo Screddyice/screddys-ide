@@ -1,9 +1,11 @@
+import type { HostAutomation } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   codexAutomation,
   commandLine,
   cronAutomations,
+  deleteUserLaunchAgent,
   launchdAutomation,
   parseDisabled,
   parseLaunchctlList,
@@ -340,5 +342,84 @@ describe("codexAutomation", () => {
     expect(schedule("FREQ=YEARLY;BYMONTH=1")).toBe("FREQ=YEARLY;BYMONTH=1");
     expect(codexAutomation(toml("ACTIVE", "FREQ=DAILY"), "/opt/a")?.state).toBe("idle");
     expect(codexAutomation('version = 1\nname = "No id"\n', "/opt/a")).toBeNull();
+  });
+});
+
+describe("deleteUserLaunchAgent", () => {
+  const home = "/fixture";
+  const mine = (fields: Partial<HostAutomation> = {}): HostAutomation => ({
+    id: "launchd:user:com.example.weekly",
+    source: "launchd",
+    scope: "user",
+    name: "com.example.weekly",
+    kind: "scheduled",
+    schedule: "Sundays at 03:00",
+    command: "/bin/bash /opt/example/weekly.sh",
+    path: "/fixture/Library/LaunchAgents/com.example.weekly.plist",
+    state: "idle",
+    ...fields,
+  });
+  const run = (item: HostAutomation, current: readonly HostAutomation[], trashFails = false) => {
+    const calls: string[] = [];
+    const result = deleteUserLaunchAgent({
+      item,
+      current,
+      home,
+      uid: 501,
+      trash: async (path) => {
+        calls.push(`trash ${path}`);
+        if (trashFails) throw new Error("permission denied");
+      },
+      bootout: async (target) => {
+        calls.push(`bootout ${target}`);
+      },
+    });
+    return result.then((value) => ({ value, calls }));
+  };
+
+  it("moves the plist to the Trash first, then unloads the job", async () => {
+    const { value, calls } = await run(mine(), [mine({ state: "failed", detail: "Last exit 2" })]);
+    expect(value).toEqual({ ok: true });
+    expect(calls).toEqual([
+      "trash /fixture/Library/LaunchAgents/com.example.weekly.plist",
+      "bootout gui/501/com.example.weekly",
+    ]);
+  });
+
+  it("refuses system jobs, Codex and cron, and anything outside your LaunchAgents folder", async () => {
+    for (const item of [
+      mine({ id: "launchd:system:com.example.weekly", scope: "system" }),
+      mine({ id: "codex:daily", source: "codex" }),
+      mine({ id: "cron:0", source: "cron", path: "crontab" }),
+      mine({ path: "/fixture/Library/LaunchAgents/../../elsewhere/x.plist" }),
+    ]) {
+      const { value, calls } = await run(item, [item]);
+      expect(value.ok).toBe(false);
+      expect(calls).toEqual([]);
+    }
+  });
+
+  it("refuses a job that changed or disappeared since the list was read", async () => {
+    for (const current of [
+      [],
+      [mine({ schedule: "Daily at 03:00" })],
+      [mine({ path: "/fixture/Library/LaunchAgents/other.plist" })],
+    ]) {
+      const { value, calls } = await run(mine(), current);
+      expect(value).toEqual({
+        ok: false,
+        error: "This job changed since the list was read. Refresh and try again.",
+      });
+      expect(calls).toEqual([]);
+    }
+  });
+
+  it("leaves the job loaded and says why when the Trash refuses the file", async () => {
+    const { value, calls } = await run(mine(), [mine()], true);
+    expect(value).toEqual({
+      ok: false,
+      error: "Couldn't move com.example.weekly.plist to the Trash: permission denied",
+    });
+    expect(calls).toEqual(["trash /fixture/Library/LaunchAgents/com.example.weekly.plist"]);
   });
 });

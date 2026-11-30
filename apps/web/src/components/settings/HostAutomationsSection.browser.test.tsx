@@ -3,7 +3,7 @@ import { expect, it, vi } from "vite-plus/test";
 import "~/index.css";
 
 import { render, stubGlobal } from "../../../test/render";
-import { HostAutomationsSection } from "./HostAutomationsSection";
+import { HostAutomationsSection, hostAutomationChatPrompt } from "./HostAutomationsSection";
 
 const job = (
   fields: Pick<HostAutomation, "id" | "name" | "kind" | "state" | "schedule"> &
@@ -16,9 +16,13 @@ const job = (
   ...fields,
 });
 
-const bridge = (getHostAutomations: () => Promise<HostAutomations>) =>
+const bridge = (
+  getHostAutomations: () => Promise<HostAutomations>,
+  extra: Record<string, unknown> = {},
+) =>
   stubGlobal("desktopBridge", {
     getHostAutomations,
+    ...extra,
     getLocalEnvironmentEnabled: () => true,
     getLocalEnvironmentBootstraps: () => [],
   });
@@ -82,4 +86,87 @@ it("shows nothing where this Mac's jobs are unavailable", async () => {
   using _bridge = bridge(async () => ({ available: false, checkedAt: null, items: [] }));
   await using screen = await render(<HostAutomationsSection />);
   await expect.element(screen.getByText("On this Mac")).not.toBeInTheDocument();
+});
+
+const mine = job({
+  id: "launchd:user:com.example.backup",
+  name: "com.example.backup",
+  kind: "scheduled",
+  state: "failed",
+  schedule: "Sundays at 08:23",
+  detail: "Last exit 2",
+  path: "/fixture/Library/LaunchAgents/com.example.backup.plist",
+});
+const system = job({
+  id: "launchd:system:com.example.update",
+  name: "com.example.update",
+  scope: "system",
+  kind: "scheduled",
+  state: "idle",
+  schedule: "Every hour",
+});
+
+it("deletes your own launch agent after you confirm, then reads the list again", async () => {
+  const getHostAutomations = vi.fn(async (): Promise<HostAutomations> => ({
+    available: true,
+    checkedAt: null,
+    items: getHostAutomations.mock.calls.length > 1 ? [system] : [mine, system],
+  }));
+  const deleteHostAutomation = vi.fn(async () => ({ ok: true as const }));
+  using _bridge = bridge(getHostAutomations, { deleteHostAutomation });
+  using _confirm = stubGlobal(
+    "confirm",
+    vi.fn(() => true),
+  );
+  await using screen = await render(<HostAutomationsSection />);
+
+  await expect
+    .element(screen.getByRole("button", { name: "Delete com.example.update" }))
+    .not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Delete com.example.backup" }).click();
+  await vi.waitFor(() => expect(deleteHostAutomation).toHaveBeenCalledWith(mine));
+  await vi.waitFor(() => expect(getHostAutomations).toHaveBeenCalledTimes(2));
+  await expect.element(screen.getByText("com.example.backup")).not.toBeInTheDocument();
+});
+
+it("keeps the job and shows why when deleting fails or you cancel", async () => {
+  const deleteHostAutomation = vi.fn(async () => ({
+    ok: false as const,
+    error: "This job changed since the list was read. Refresh and try again.",
+  }));
+  using _bridge = bridge(async () => ({ available: true, checkedAt: null, items: [mine] }), {
+    deleteHostAutomation,
+  });
+  const confirm = vi.fn(() => false);
+  using _confirm = stubGlobal("confirm", confirm);
+  await using screen = await render(<HostAutomationsSection />);
+
+  await screen.getByRole("button", { name: "Delete com.example.backup" }).click();
+  await vi.waitFor(() => expect(confirm).toHaveBeenCalled());
+  expect(deleteHostAutomation).not.toHaveBeenCalled();
+
+  confirm.mockReturnValue(true);
+  await screen.getByRole("button", { name: "Delete com.example.backup" }).click();
+  await expect
+    .element(screen.getByText("This job changed since the list was read. Refresh and try again."))
+    .toBeVisible();
+  await expect.element(screen.getByText("com.example.backup")).toBeVisible();
+});
+
+it("opens any job in a new chat with its details", async () => {
+  const onEditInChat = vi.fn();
+  using _bridge = bridge(async () => ({ available: true, checkedAt: null, items: [system] }));
+  await using screen = await render(<HostAutomationsSection onEditInChat={onEditInChat} />);
+
+  await screen.getByRole("button", { name: "Edit com.example.update in chat" }).click();
+  expect(onEditInChat).toHaveBeenCalledWith(system);
+});
+
+it("writes a chat prompt that names the job and its file", () => {
+  const prompt = hostAutomationChatPrompt(mine);
+  expect(prompt).toContain("com.example.backup");
+  expect(prompt).toContain("/fixture/Library/LaunchAgents/com.example.backup.plist");
+  expect(prompt).toContain("Sundays at 08:23");
+  expect(prompt).toContain("/bin/bash /opt/example/run.sh");
+  expect(prompt).toContain("Failed · Last exit 2");
 });

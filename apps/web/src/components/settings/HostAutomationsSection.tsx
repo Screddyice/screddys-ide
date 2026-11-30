@@ -1,7 +1,8 @@
 import type { HostAutomation, HostAutomations } from "@t3tools/contracts";
-import { RefreshCwIcon } from "lucide-react";
+import { MessageSquareIcon, RefreshCwIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { requestConfirmDialog } from "../../confirmDialog";
 import { cn } from "../../lib/utils";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -34,8 +35,39 @@ function sourceLabel({ source, scope }: HostAutomation) {
   return scope === "system" ? "System launchd" : "Launch agent";
 }
 
-function AutomationRow({ item }: { item: HostAutomation }) {
-  const [label, variant] = states[item.state];
+function stateText(item: HostAutomation) {
+  const [label] = states[item.state];
+  return item.detail && item.state === "failed" ? `${label} · ${item.detail}` : label;
+}
+
+/** Your own launch agents; system jobs need an administrator, and cron and Codex go through chat. */
+const deletable = (item: HostAutomation) => item.source === "launchd" && item.scope === "user";
+
+/** The opening message for a chat about one job, so the agent knows which file to change. */
+export function hostAutomationChatPrompt(item: HostAutomation): string {
+  return [
+    `I want to change this ${sourceLabel(item).toLowerCase()} on my Mac:`,
+    "",
+    `- Name: ${item.name}`,
+    `- File: ${item.path}`,
+    `- Runs: ${item.schedule}`,
+    ...(item.command ? [`- Command: ${item.command}`] : []),
+    `- State: ${stateText(item)}`,
+    "",
+    "Read the file first, tell me what it does, and ask what I want changed before editing it.",
+  ].join("\n");
+}
+
+function AutomationRow({
+  item,
+  onEditInChat,
+  onDelete,
+}: {
+  item: HostAutomation;
+  onEditInChat: ((item: HostAutomation) => void) | undefined;
+  onDelete: ((item: HostAutomation) => void) | undefined;
+}) {
+  const [, variant] = states[item.state];
   return (
     <SettingsRow
       title={
@@ -60,9 +92,31 @@ function AutomationRow({ item }: { item: HostAutomation }) {
         </span>
       }
       control={
-        <Badge variant={variant}>
-          {item.detail && item.state === "failed" ? `${label} · ${item.detail}` : label}
-        </Badge>
+        <span className="flex items-center gap-1">
+          <Badge variant={variant}>{stateText(item)}</Badge>
+          {onEditInChat ? (
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-label={`Edit ${item.name} in chat`}
+              title="Edit in chat"
+              onClick={() => onEditInChat(item)}
+            >
+              <MessageSquareIcon className="size-3.5" />
+            </Button>
+          ) : null}
+          {onDelete && deletable(item) ? (
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-label={`Delete ${item.name}`}
+              title="Move to Trash"
+              onClick={() => onDelete(item)}
+            >
+              <Trash2Icon className="size-3.5" />
+            </Button>
+          ) : null}
+        </span>
       }
     />
   );
@@ -70,9 +124,14 @@ function AutomationRow({ item }: { item: HostAutomation }) {
 
 /**
  * Everything this Mac runs on a schedule or in the background: launchd jobs, cron lines and Codex
- * automations. Read-only; the desktop app reads them when the page opens and on Refresh.
+ * automations. The desktop app reads them when the page opens and on Refresh. Your own launch
+ * agents can be moved to the Trash, and any job can be opened in a new chat to change it.
  */
-export function HostAutomationsSection() {
+export function HostAutomationsSection({
+  onEditInChat,
+}: {
+  readonly onEditInChat?: (item: HostAutomation) => void;
+} = {}) {
   const bridge = typeof window === "undefined" ? undefined : window.desktopBridge;
   const [revision, setRevision] = useState(0);
   const [result, setResult] = useState<{
@@ -101,6 +160,23 @@ export function HostAutomationsSection() {
       active = false;
     };
   }, [bridge, revision]);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const deleteJob = bridge?.deleteHostAutomation;
+  const onDelete = deleteJob
+    ? async (item: HostAutomation) => {
+        const message = `Move ${item.name} to the Trash and stop it? You can put it back from the Trash.`;
+        const confirmed =
+          (await requestConfirmDialog(message, { variant: "destructive" })) ??
+          window.confirm(message);
+        if (!confirmed) return;
+        const outcome = await deleteJob(item).catch((error: unknown) => ({
+          ok: false as const,
+          error: error instanceof Error ? error.message : String(error),
+        }));
+        setDeleteError(outcome.ok ? null : outcome.error);
+        if (outcome.ok) setRevision((current) => current + 1);
+      }
+    : undefined;
   const loading = result?.revision !== revision;
   const data = result?.data;
   const failed = result?.failed === true && !data;
@@ -132,12 +208,22 @@ export function HostAutomationsSection() {
         </SettingsSection>
       ) : (
         <div className="space-y-6">
+          {deleteError ? (
+            <p role="alert" className="text-destructive text-sm">
+              {deleteError}
+            </p>
+          ) : null}
           {groups.map(([kind, title]) => {
             const items = data.items.filter((item) => item.kind === kind);
             return items.length ? (
               <SettingsSection key={kind} title={`${title} · ${items.length}`}>
                 {items.map((item) => (
-                  <AutomationRow key={item.id} item={item} />
+                  <AutomationRow
+                    key={item.id}
+                    item={item}
+                    onEditInChat={onEditInChat}
+                    onDelete={onDelete ? (job) => void onDelete(job) : undefined}
+                  />
                 ))}
               </SettingsSection>
             ) : null;

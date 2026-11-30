@@ -149,5 +149,6 @@ export const GET_MISSION_CONTROL_AGENT_ACTIVITY_CHANNEL =
   "desktop:get-mission-control-agent-activity";
 
 export const GET_HOST_AUTOMATIONS_CHANNEL = "desktop:get-host-automations";
+export const DELETE_HOST_AUTOMATION_CHANNEL = "desktop:delete-host-automation";
 export const ROUTE_MISSION_CONTROL_ITEMS_CHANNEL = "desktop:route-mission-control-items";
 export const SEND_GROK_BOT_PROMPT_CHANNEL = "desktop:send-grok-bot-prompt";
