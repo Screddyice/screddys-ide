@@ -8,6 +8,10 @@ import {
   type UsagePricing,
   type UsageSummary,
   type UsageSummaryInput,
+  type SwarmAgent,
+  type SwarmRoute,
+  type SwarmSnapshot,
+  type SwarmSource,
   UsageReadError,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -35,10 +39,11 @@ import { BUILT_IN_USAGE_DRIVERS, type BuiltInUsageReadersEnv } from "../provider
 import type { ProviderDriver } from "@t3tools/provider-core/server/driver";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
-import type {
-  ProviderUsageInstance,
-  TranscriptUsageFormat,
-  UsageRecord,
+import {
+  totalTokens,
+  type ProviderUsageInstance,
+  type TranscriptUsageFormat,
+  type UsageRecord,
 } from "@t3tools/provider-core/server/usage";
 import {
   AGENT_SYNC_DAY_FILE,
@@ -48,12 +53,26 @@ import {
   transcriptRoots,
   type AgentSyncEvent,
 } from "./agentSync.ts";
+import {
+  claudeSubagentDirectory,
+  codexRolloutDayFolders,
+  isClaudeSubagentTranscript,
+  isSwarmSessionLive,
+  parseRoutingTail,
+  SWARM_SUBAGENT_LIVE_MS,
+  SWARM_WINDOW_MS,
+  swarmTokenRates,
+  workingSwarmSessions,
+  type SwarmTokenRates,
+  type SwarmTokenSample,
+} from "./swarm.ts";
 import { canonicalModelFilter, resolveModelAliases, UsageAggregator } from "./usageAggregation.ts";
 import { createOverrideRateTable, parseRateTable, type RateTable } from "./usagePricing.ts";
 import {
   listTranscriptFiles,
   readDirectoryVolumeId,
   readTranscriptRecords,
+  type TranscriptParsePosition,
 } from "./usageTranscriptReader.ts";
 import {
   decodeScanCache,
@@ -155,6 +174,8 @@ export class UsageService extends Context.Service<
   {
     readonly readSummary: (input: UsageSummaryInput) => Effect.Effect<UsageSummary, UsageReadError>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
+    /** Agents working right now outside this IDE's threads, with their live token rates. */
+    readonly readSwarm: Effect.Effect<SwarmSnapshot>;
   }
 >()("t3/usage/UsageService") {}
 
@@ -1085,7 +1106,270 @@ export const make = Effect.gen(function* () {
     return yield* Deferred.await(deferred);
   });
 
-  return { readSummary, refreshRates, awaitPersisted } as const;
+  // Live agent swarm: Agent Sync sessions mid-turn, their Claude subagents, and the routing log.
+  interface SwarmFile {
+    readonly size: bigint;
+    readonly mtimeMs: number;
+    readonly position: TranscriptParsePosition;
+    readonly samples: SwarmTokenSample[];
+    readonly seen: Set<string>;
+  }
+  const MAX_SWARM_SAMPLES = 20_000;
+  const MAX_SWARM_SESSIONS = 40;
+  const ROUTING_TAIL_BYTES = 64 * 1024;
+  const swarmFiles = new Map<string, SwarmFile>();
+  // Reads resume from cached offsets, so two at once would count the same records twice.
+  const swarmLock = yield* Semaphore.make(1);
+  const codexRollouts = new Map<string, string>();
+  const swarmHome = hostEnvironment["HOME"]?.trim() || null;
+  const codexHome =
+    hostEnvironment["CODEX_HOME"]?.trim() ||
+    (swarmHome === null ? null : path.join(swarmHome, ".codex"));
+  const routingLogPath =
+    swarmHome === null
+      ? null
+      : path.join(swarmHome, ".local", "state", "model-routing", "routing.jsonl");
+  const isoAt = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
+
+  const statSwarmFile = (filePath: string) =>
+    fileSystem.stat(filePath).pipe(
+      Effect.option,
+      Effect.map((info) =>
+        Option.isSome(info) && info.value.type === "File"
+          ? {
+              size: info.value.size,
+              mtimeMs: Option.match(info.value.mtime, {
+                onNone: () => 0,
+                onSome: (date) => date.getTime(),
+              }),
+            }
+          : null,
+      ),
+    );
+
+  /** Every usage record in a live transcript, read from where the last read stopped. */
+  const readSwarmSamples = Effect.fn("UsageService.readSwarmSamples")(function* (
+    filePath: string,
+    format: TranscriptUsageFormat<unknown>,
+    info: { readonly size: bigint; readonly mtimeMs: number },
+  ) {
+    let cached = swarmFiles.get(filePath);
+    if (cached !== undefined && cached.size === info.size && cached.mtimeMs === info.mtimeMs) {
+      return cached.samples;
+    }
+    if (cached !== undefined && info.size < cached.size) cached = undefined;
+    const result = yield* Effect.promise(() =>
+      readTranscriptRecords(filePath, format, cached?.position),
+    );
+    if (result === null) return cached?.samples ?? null;
+    const base =
+      result.resumed && cached !== undefined
+        ? cached
+        : { samples: [] as SwarmTokenSample[], seen: new Set<string>() };
+    for (const record of result.records) {
+      if (record.dedupeKey !== null) {
+        if (base.seen.has(record.dedupeKey)) continue;
+        base.seen.add(record.dedupeKey);
+      }
+      base.samples.push({
+        timestampMs: record.timestampMs,
+        outputTokens: record.totals.outputTokens,
+        totalTokens: totalTokens(record.totals),
+        model: record.model,
+      });
+    }
+    if (base.samples.length > MAX_SWARM_SAMPLES) {
+      base.samples.splice(0, base.samples.length - MAX_SWARM_SAMPLES);
+    }
+    swarmFiles.set(filePath, {
+      size: info.size,
+      mtimeMs: info.mtimeMs,
+      position: result.position,
+      samples: base.samples,
+      seen: base.seen,
+    });
+    return base.samples;
+  });
+
+  /** Codex sessions run with `codex exec` report no transcript path; their rollout names the id. */
+  const findCodexRollout = Effect.fn("UsageService.findCodexRollout")(function* (
+    sessionId: string,
+    nowMs: number,
+  ) {
+    const known = codexRollouts.get(sessionId);
+    if (known !== undefined) return known;
+    if (codexHome === null) return null;
+    for (const folder of codexRolloutDayFolders(nowMs)) {
+      const dir = path.join(codexHome, "sessions", ...folder.split("/"));
+      const names = yield* fileSystem.readDirectory(dir).pipe(Effect.orElseSucceed(() => []));
+      const name = names.find((entry) => entry.endsWith(`-${sessionId}.jsonl`));
+      if (name !== undefined) {
+        const found = path.join(dir, name);
+        codexRollouts.set(sessionId, found);
+        return found;
+      }
+    }
+    return null;
+  });
+
+  const readRoutes = Effect.fn("UsageService.readSwarmRoutes")(function* (nowMs: number) {
+    if (routingLogPath === null) return null;
+    const info = yield* statSwarmFile(routingLogPath);
+    if (info === null) return null;
+    const text = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const file = yield* fileSystem.open(routingLogPath, { flag: "r" });
+        const tail =
+          info.size > BigInt(ROUTING_TAIL_BYTES) ? BigInt(ROUTING_TAIL_BYTES) : info.size;
+        yield* file.seek(info.size - tail, "start");
+        const bytes = yield* file.readAlloc(Number(tail));
+        return Option.match(bytes, {
+          onNone: () => "",
+          onSome: (buffer) => new TextDecoder().decode(buffer),
+        });
+      }),
+    ).pipe(Effect.option);
+    return Option.isNone(text) ? null : parseRoutingTail(text.value, nowMs);
+  });
+
+  const readSwarm = Effect.gen(function* () {
+    const nowMs = yield* Clock.currentTimeMillis;
+    const events = yield* readAgentSyncEvents().pipe(Effect.orElseSucceed(() => null));
+    const agents: SwarmAgent[] = [];
+    const touched = new Set<string>();
+    const unreadable = new Map<"claude" | "codex" | "grok", number>();
+    const tokenFields = (rates: SwarmTokenRates | null) => ({
+      outputTokensPerSecond: rates?.outputTokensPerSecond ?? null,
+      burnTokensPerSecond: rates?.burnTokensPerSecond ?? null,
+      sessionTokens: rates?.sessionTokens ?? null,
+    });
+
+    for (const candidate of workingSwarmSessions(events ?? [], nowMs).slice(
+      0,
+      MAX_SWARM_SESSIONS,
+    )) {
+      const provider = candidate.provider;
+      const transcriptPath =
+        candidate.transcriptPath ??
+        (provider === "codex" ? yield* findCodexRollout(candidate.sessionId, nowMs) : null);
+      const info = transcriptPath === null ? null : yield* statSwarmFile(transcriptPath);
+      const finishing = candidate.state === "finishing";
+      if (!finishing && !isSwarmSessionLive(candidate, info?.mtimeMs ?? null, nowMs)) continue;
+      const format = provider === "cursor" ? undefined : transcriptFormats.get(provider);
+      let rates: SwarmTokenRates | null = null;
+      if (format !== undefined && transcriptPath !== null && info !== null) {
+        touched.add(transcriptPath);
+        const samples = yield* readSwarmSamples(transcriptPath, format, info);
+        if (samples !== null) rates = swarmTokenRates(samples, nowMs, candidate.startedAtMs);
+      }
+      // A finished session matters only for the tokens its last reply adds to the window.
+      if (finishing && !(rates !== null && rates.burnTokensPerSecond > 0)) continue;
+      if (
+        format !== undefined &&
+        rates === null &&
+        (provider === "claude" || provider === "codex" || provider === "grok")
+      ) {
+        unreadable.set(provider, (unreadable.get(provider) ?? 0) + 1);
+      }
+      const key = `${provider}:${candidate.sessionId}`;
+      agents.push({
+        key,
+        kind: "session",
+        state: candidate.state,
+        provider,
+        sessionId: candidate.sessionId,
+        parentSessionId: null,
+        model: rates?.latestModel ?? candidate.model,
+        cwd: candidate.cwd,
+        startedAt: isoAt(candidate.startedAtMs),
+        lastActivityAt: isoAt(Math.max(candidate.lastEventMs, info?.mtimeMs ?? 0)),
+        ...tokenFields(rates),
+      });
+
+      if (finishing || provider !== "claude" || transcriptPath === null || format === undefined) {
+        continue;
+      }
+      const subagentDir = claudeSubagentDirectory(transcriptPath, path.sep);
+      if (subagentDir === null) continue;
+      const names = yield* fileSystem
+        .readDirectory(subagentDir)
+        .pipe(Effect.orElseSucceed((): string[] => []));
+      for (const name of names) {
+        if (!isClaudeSubagentTranscript(name)) continue;
+        const subagentPath = path.join(subagentDir, name);
+        const subagentInfo = yield* statSwarmFile(subagentPath);
+        if (subagentInfo === null || nowMs - subagentInfo.mtimeMs > SWARM_SUBAGENT_LIVE_MS)
+          continue;
+        touched.add(subagentPath);
+        const samples = yield* readSwarmSamples(subagentPath, format, subagentInfo);
+        const subagentRates = samples === null ? null : swarmTokenRates(samples, nowMs, 0);
+        const firstMs = samples?.reduce(
+          (earliest, sample) => Math.min(earliest, sample.timestampMs),
+          subagentInfo.mtimeMs,
+        );
+        const agentId = name.slice(0, -".jsonl".length);
+        agents.push({
+          key: `${key}:${agentId}`,
+          kind: "subagent",
+          state: "running",
+          provider,
+          sessionId: agentId,
+          parentSessionId: candidate.sessionId,
+          model: subagentRates?.latestModel ?? null,
+          cwd: candidate.cwd,
+          startedAt: isoAt(firstMs ?? subagentInfo.mtimeMs),
+          lastActivityAt: isoAt(subagentInfo.mtimeMs),
+          ...tokenFields(subagentRates),
+        });
+      }
+    }
+    for (const filePath of swarmFiles.keys()) {
+      if (!touched.has(filePath)) swarmFiles.delete(filePath);
+    }
+
+    const routes: SwarmRoute[] | null = yield* readRoutes(nowMs).pipe(
+      Effect.orElseSucceed(() => null),
+    );
+    const transcriptSource = (id: "claude" | "codex" | "grok", label: string): SwarmSource => {
+      const count = unreadable.get(id) ?? 0;
+      return count === 0
+        ? { id, status: "ok", detail: null }
+        : {
+            id,
+            status: "unavailable",
+            detail: `${count} running ${label} ${count === 1 ? "session has" : "sessions have"} no readable transcript, so ${count === 1 ? "its" : "their"} tokens are not counted.`,
+          };
+    };
+    const sources: SwarmSource[] = [
+      events === null
+        ? {
+            id: "agentSync",
+            status: "unavailable",
+            detail:
+              "Agent Sync hooks have not written here, so CLI agents outside Screddy are not visible.",
+          }
+        : { id: "agentSync", status: "ok", detail: null },
+      transcriptSource("claude", "Claude Code"),
+      transcriptSource("codex", "Codex"),
+      transcriptSource("grok", "Grok"),
+      routes === null
+        ? {
+            id: "routing",
+            status: "unavailable",
+            detail: "No model-routing log at ~/.local/state/model-routing/routing.jsonl.",
+          }
+        : { id: "routing", status: "ok", detail: null },
+    ];
+    return {
+      readAt: isoAt(nowMs),
+      windowMs: SWARM_WINDOW_MS,
+      agents,
+      routes: routes ?? [],
+      sources,
+    } satisfies SwarmSnapshot;
+  }).pipe(swarmLock.withPermit, Effect.withSpan("UsageService.readSwarm"));
+
+  return { readSummary, refreshRates, readSwarm, awaitPersisted } as const;
 });
 
 export const layer = Layer.effect(UsageService, make);

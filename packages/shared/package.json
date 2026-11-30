@@ -383,6 +383,10 @@
       "types": "./src/devProxy.ts",
       "import": "./src/devProxy.ts"
     },
+    "./agentSwarm": {
+      "types": "./src/agentSwarm.ts",
+      "import": "./src/agentSwarm.ts"
+    },
     "./usageAgentSessions": {
       "types": "./src/usageAgentSessions.ts",
       "import": "./src/usageAgentSessions.ts"
