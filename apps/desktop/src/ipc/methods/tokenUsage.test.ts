@@ -3,7 +3,13 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 vi.mock("electron", () => ({}));
 
-import { usageMenuTemplate, usageTrayTitle, usageTrayTooltip } from "./tokenUsage.ts";
+import {
+  TOKEN_MONITOR_OPEN_ARGS,
+  compactCount,
+  usageMenuTemplate,
+  usageTrayTitle,
+  usageTrayTooltip,
+} from "./tokenUsage.ts";
 
 const period = (totalTokens: number): DesktopTokenUsagePeriod => ({
   totalTokens,
@@ -38,13 +44,48 @@ describe("usageTrayTooltip", () => {
 });
 
 describe("usageTrayTitle", () => {
-  it("shows today's total beside the logo, then the throughput once it is measured", () => {
+  it("shows only the compact throughput beside the logo, once it is measured", () => {
     expect(usageTrayTitle({ loading: true, summary: null })).toBe("");
-    expect(usageTrayTitle({ loading: false, summary: summary() })).toBe("2.73B");
-    expect(usageTrayTitle({ loading: false, summary: summary(1_200_000) })).toBe(
-      "2.73B · 1.20M/min",
-    );
-    expect(usageTrayTitle({ loading: false, summary: summary(0) })).toBe("2.73B · 0/min");
+    expect(usageTrayTitle({ loading: false, summary: summary() })).toBe("");
+    expect(usageTrayTitle({ loading: false, summary: summary(4_420_000) })).toBe("4.4M/m");
+    expect(usageTrayTitle({ loading: false, summary: summary(1_200_000) })).toBe("1.2M/m");
+    expect(usageTrayTitle({ loading: false, summary: summary(0) })).toBe("0/m");
+  });
+
+  it("stays short enough to keep the item out of the menu bar overflow", () => {
+    for (const rate of [0, 7, 999, 9_960, 99_500, 999_600, 4_420_000, 12_345_678, 9.99e11, 5e13]) {
+      expect(usageTrayTitle({ loading: false, summary: summary(rate) }).length).toBeLessThanOrEqual(
+        6,
+      );
+    }
+  });
+});
+
+describe("compactCount", () => {
+  it("uses two significant digits and one unit letter", () => {
+    expect(compactCount(0)).toBe("0");
+    expect(compactCount(999)).toBe("999");
+    expect(compactCount(999.6)).toBe("1K");
+    expect(compactCount(1_000)).toBe("1K");
+    expect(compactCount(1_250)).toBe("1.3K");
+    expect(compactCount(950_000)).toBe("950K");
+    expect(compactCount(999_600)).toBe("1M");
+    expect(compactCount(4_420_000)).toBe("4.4M");
+    expect(compactCount(12_345_678)).toBe("12M");
+    expect(compactCount(2_730_000_000)).toBe("2.7B");
+    expect(compactCount(Number.NaN)).toBe("0");
+  });
+});
+
+describe("TOKEN_MONITOR_OPEN_ARGS", () => {
+  it("relaunches Token Monitor with --show-popover, since tray mode ignores plain activation", () => {
+    expect(TOKEN_MONITOR_OPEN_ARGS).toEqual([
+      "-n",
+      "-b",
+      "com.javis.tokenmonitor",
+      "--args",
+      "--show-popover",
+    ]);
   });
 });
 
