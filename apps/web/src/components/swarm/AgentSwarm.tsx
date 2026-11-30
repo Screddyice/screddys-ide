@@ -19,8 +19,6 @@ import { useSwarmSnapshot } from "../../state/swarm";
 import { runningSwarmThreads } from "./agentSwarm.logic";
 import { SwarmModelIcon } from "./SwarmModelIcon";
 
-const MAX_READOUT_FAMILIES = 3;
-
 /** A live dot; the ring pulses only while tokens are flowing. */
 function PulseDot({
   active,
@@ -167,6 +165,30 @@ function AgentRow({ agent }: { readonly agent: SwarmViewAgent }) {
   );
 }
 
+/** One maker mark per running model family, with a count badge when more than one runs. */
+function ModelLogos({ view }: { readonly view: SwarmView }) {
+  const families = familiesOf(view);
+  if (families.length === 0) return null;
+  return (
+    <ul className="ml-1 flex items-center gap-1" aria-label="Running models">
+      {families.map(({ family, count }) => (
+        <li
+          key={family}
+          className="relative flex size-6 items-center justify-center rounded-full border border-border bg-background"
+          aria-label={`${SWARM_FAMILY_LABELS[family]} ×${count}`}
+        >
+          <SwarmModelIcon family={family} className="size-3.5" />
+          {count > 1 ? (
+            <span className="absolute -right-1 -bottom-1 min-w-3.5 rounded-full bg-foreground px-0.5 text-center text-4xs leading-3.5 font-semibold text-background">
+              {count}
+            </span>
+          ) : null}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** Live swarm data shared by the sidebar readout and the Agent Swarm page. */
 export function useAgentSwarm() {
   const environmentId = usePrimaryEnvironmentId();
@@ -194,6 +216,7 @@ export function AgentSwarmView({
       <div className="flex items-center gap-2 border-b border-border px-3 py-2">
         <PulseDot active={(view.outputTokensPerSecond ?? 0) > 0} />
         <span className="text-sm font-semibold">Agent Swarm</span>
+        <ModelLogos view={view} />
         <span className="ml-auto text-2xs text-muted-foreground">live · every 2s</span>
       </div>
       <div className="grid grid-cols-3 gap-3 px-3 pt-3">
@@ -298,31 +321,23 @@ export function AgentSwarmView({
 }
 
 /**
- * A compact live readout for the sidebar's Agent Swarm row: maker marks, how many agents run and
- * how fast tokens burn. Renders nothing while the swarm is idle, so the row stays quiet.
+ * The sidebar's Agent Swarm row: the label, and under it how many agents run and how fast tokens
+ * burn. Model logos live on the Agent Swarm page so the row stays uncrowded.
  */
-export function AgentSwarmReadout({ view }: { readonly view: SwarmView }) {
-  if (view.running === 0) return null;
-  const families = familiesOf(view);
+export function AgentSwarmRowLabel({ view }: { readonly view: SwarmView }) {
+  if (view.running === 0) return <span className="min-w-0 truncate">Agent Swarm</span>;
   const flowing = (view.outputTokensPerSecond ?? 0) > 0;
+  const rate = view.outputTokensPerSecond;
   return (
-    <span
-      className="ml-auto flex shrink-0 items-center gap-1.5 text-2xs text-muted-foreground tabular-nums"
-      aria-label={`${view.running} ${view.running === 1 ? "agent" : "agents"} running, ${formatTokensPerSecond(view.outputTokensPerSecond)}`}
-    >
-      <PulseDot active={flowing} />
-      <span className="flex -space-x-1" aria-hidden="true">
-        {families.slice(0, MAX_READOUT_FAMILIES).map(({ family }) => (
-          <span
-            key={family}
-            className="flex size-4 items-center justify-center rounded-full border border-border bg-background"
-          >
-            <SwarmModelIcon family={family} className="size-2.5" />
-          </span>
-        ))}
+    <span className="flex min-w-0 flex-col">
+      <span className="truncate">Agent Swarm</span>
+      <span className="flex min-w-0 items-center gap-1 text-2xs font-normal text-muted-foreground tabular-nums">
+        <PulseDot active={flowing} className="size-1.5" />
+        <span className="truncate">
+          {view.running} {view.running === 1 ? "agent" : "agents"} running
+          {rate === null ? "" : ` · ${formatTokensPerSecond(rate)}`}
+        </span>
       </span>
-      <span className="font-medium text-foreground">{view.running}</span>
-      <span>{formatTokensPerSecond(view.outputTokensPerSecond)}</span>
     </span>
   );
 }
