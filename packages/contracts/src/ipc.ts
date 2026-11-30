@@ -1314,6 +1314,11 @@ export const HostAutomationsSchema = Schema.Struct({
   items: Schema.Array(HostAutomationSchema),
 });
 export type HostAutomations = typeof HostAutomationsSchema.Type;
+export const DeleteHostAutomationResultSchema = Schema.Union([
+  Schema.Struct({ ok: Schema.Literal(true) }),
+  Schema.Struct({ ok: Schema.Literal(false), error: Schema.String }),
+]);
+export type DeleteHostAutomationResult = typeof DeleteHostAutomationResultSchema.Type;
 
 export const MissionControlJevStatusSchema = Schema.Literals([
   "unsupported",
@@ -1379,6 +1384,8 @@ export interface DesktopBridge {
   getMissionControlJevStatus?: () => Promise<MissionControlJevStatus>;
   /** Every launchd job, cron line and Codex automation on this Mac (macOS only). */
   getHostAutomations?: () => Promise<HostAutomations>;
+  /** Moves one of your own launch agents to the Trash and unloads it (macOS only). */
+  deleteHostAutomation?: (item: HostAutomation) => Promise<DeleteHostAutomationResult>;
   setMissionControlJevKey?: (key: string | null) => Promise<MissionControlJevSetupResult>;
   getMissionControlAgentActivity: (refresh: boolean) => Promise<MissionControlAgentActivity>;
   getMissionControl: (request: MissionControlRequest) => Promise<MissionControlResponse>;

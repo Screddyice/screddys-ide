@@ -16,6 +16,7 @@ import {
 import { type ReactNode, useRef, useState } from "react";
 import type {
   EnvironmentId,
+  HostAutomation,
   ModelSelection,
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
   ProjectId,
@@ -58,6 +59,7 @@ import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useNowMinute } from "../../hooks/useNowMinute";
+import { useHandleNewThread } from "../../hooks/useHandleNewThread";
 import {
   useEnvironment,
   useEnvironmentHttpBaseUrl,
@@ -91,7 +93,7 @@ import { ManagedNotice } from "../ManagedPolicy";
 import { readEnvironmentScope } from "~/state/session";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { EnvironmentRow, useEnvironmentTransportLabel } from "./EnvironmentRow";
-import { HostAutomationsSection } from "./HostAutomationsSection";
+import { HostAutomationsSection, hostAutomationChatPrompt } from "./HostAutomationsSection";
 import { SettingsGroup } from "./SettingsGroup";
 import { settingsScopeEnvironmentLabel, settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import {
@@ -438,6 +440,12 @@ export function ScheduledTasksSettings(target: {
     if (editor === null) setEditor({ environmentId: linkedEnvironmentId, task: linkedTask });
   }
   const navigate = useNavigate({ from: "/settings/scheduled-tasks" });
+  // A job on this Mac opens in a new chat in your default project, with its details filled in.
+  const { defaultProjectRef, handleNewThread } = useHandleNewThread();
+  const editHostAutomationInChat = defaultProjectRef
+    ? (item: HostAutomation) =>
+        void handleNewThread(defaultProjectRef, { prompt: hostAutomationChatPrompt(item) })
+    : undefined;
   const closeEditor = () => {
     setEditor(null);
     if (target.taskId === undefined) return;
@@ -512,7 +520,9 @@ export function ScheduledTasksSettings(target: {
           </div>
         )}
       </SettingsSection>
-      <HostAutomationsSection />
+      <HostAutomationsSection
+        {...(editHostAutomationInChat ? { onEditInChat: editHostAutomationInChat } : {})}
+      />
       {editor ? (
         <ScheduledTaskEditorDialog
           key={`${editor.environmentId}:${editor.task?.id ?? "new"}`}
