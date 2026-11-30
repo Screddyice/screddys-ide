@@ -303,6 +303,12 @@ export function replyFromRun({ code, stdout, stderr }) {
   return { threadId, text: shorten(`The run stopped (${result.status})${reason}`) };
 }
 
+/** Calls `notify` once if `work` is still running after `delayMs`; quick answers get no notice. */
+export function withSlowNotice(work, delayMs, notify) {
+  const timer = setTimeout(notify, delayMs);
+  return work.finally(() => clearTimeout(timer));
+}
+
 /** Runs jobs one at a time per key, so two texts in one chat never race. */
 export function keyedQueue() {
   const tails = new Map();

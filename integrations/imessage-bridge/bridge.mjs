@@ -22,12 +22,14 @@ import {
   preferredReplyChatGuid,
   replyFromRun,
   routeText,
+  withSlowNotice,
   sentMessageLog,
   threadArgs,
 } from "./core.mjs";
 
 const MAX_BODY_BYTES = 1024 * 1024;
 const SEEN_LIMIT = 500;
+const SLOW_NOTICE_MS = 15_000;
 
 const log = (line) => console.log(`[imessage-bridge] ${line}`);
 
@@ -253,14 +255,17 @@ async function handle(context, incoming) {
   } catch (error) {
     return reply(error.message);
   }
-  if (action.kind === "new") {
-    await reply(
-      action.title
-        ? "On it. I'll text you back."
-        : "Started. I'll text you when the agent finishes.",
-    );
+  if (action.kind === "new" && !config.operator) {
+    await reply("Started. I'll text you when the agent finishes.");
   }
-  const result = replyFromRun(await runT3(config, args, action.message));
+  const run = runT3(config, args, action.message);
+  // The assistant answers quick questions in seconds; only work that takes a while gets a notice.
+  const finished = config.operator
+    ? await withSlowNotice(run, SLOW_NOTICE_MS, () => {
+        void reply("On it. I'll text you back.");
+      })
+    : await run;
+  const result = replyFromRun(finished);
   if (result.threadId) threads.set(incoming.chatGuid, result.threadId);
   return reply(result.text);
 }

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   directChatGuidCandidates,
@@ -11,6 +11,7 @@ import {
   preferredReplyChatGuid,
   replyFromRun,
   routeText,
+  withSlowNotice,
   sentMessageLog,
   threadArgs,
 } from "./core.mjs";
@@ -445,5 +446,31 @@ describe("routeText", () => {
         home,
       ),
     ).toThrow(/operator/);
+  });
+});
+
+describe("withSlowNotice", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("says nothing when the answer comes back quickly", async () => {
+    const notify = vi.fn();
+    const answer = withSlowNotice(Promise.resolve("hi"), 15_000, notify);
+    await expect(answer).resolves.toBe("hi");
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("sends the notice once when the work runs past the delay", async () => {
+    const notify = vi.fn();
+    let finish = (_value: string) => {};
+    const work = new Promise<string>((resolve) => (finish = resolve));
+    const answer = withSlowNotice(work, 15_000, notify);
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(notify).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(notify).toHaveBeenCalledTimes(1);
+    finish("done");
+    await expect(answer).resolves.toBe("done");
   });
 });
