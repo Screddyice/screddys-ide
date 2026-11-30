@@ -428,6 +428,61 @@ export const ClaudeAI: Icon = ({ className, ...props }) => (
   </svg>
 );
 
+export const GeminiIcon: Icon = ({ className, ...props }) => {
+  const gradientId = useId();
+  return (
+    <svg {...props} viewBox="0 0 24 24" className={className}>
+      <defs>
+        <linearGradient id={gradientId} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#4f8cf7" />
+          <stop offset="1" stopColor="#a678f2" />
+        </linearGradient>
+      </defs>
+      <path
+        fill={`url(#${gradientId})`}
+        d="M12 1.5c.7 5.6 4.9 9.8 10.5 10.5-5.6.7-9.8 4.9-10.5 10.5-.7-5.6-4.9-9.8-10.5-10.5C7.1 11.3 11.3 7.1 12 1.5Z"
+      />
+    </svg>
+  );
+};
+
+/** xAI's slashes, drawn as strokes so they follow the text color. */
+export const GrokIcon: Icon = ({ className, ...props }) => (
+  <svg {...props} viewBox="0 0 24 24" className={cn("text-foreground", className)}>
+    <path
+      d="M5 20.5 15.5 3.5M10.5 20.5 19 6.5"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.4"
+      strokeLinecap="round"
+    />
+  </svg>
+);
+
+/** A monogram in a rounded tile, for makers without a mark here (Devin, unknown models). */
+export const MonogramIcon = ({
+  letter,
+  className,
+  ...props
+}: SVGProps<SVGSVGElement> & { readonly letter: string }) => (
+  <svg {...props} viewBox="0 0 24 24" className={className}>
+    <rect x="1.5" y="1.5" width="21" height="21" rx="6" className="fill-current opacity-15" />
+    <text
+      x="12"
+      y="16.6"
+      textAnchor="middle"
+      className="fill-current"
+      style={{ font: "700 13px ui-sans-serif, system-ui" }}
+    >
+      {letter}
+    </text>
+  </svg>
+);
+
+export const DevinIcon: Icon = ({ className, ...props }) => (
+  <MonogramIcon {...props} letter="D" className={cn("text-info", className)} />
+);
+
 // Brand marks from Simple Icons (CC0).
 export const OpenRouterIcon: Icon = ({ className, ...props }) => (
   <svg {...props} viewBox="0 0 24 24" className={cn("fill-current", className)}>

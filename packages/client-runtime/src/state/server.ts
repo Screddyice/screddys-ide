@@ -1347,6 +1347,14 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:scheduled-tasks:live",
       tag: WS_METHODS.scheduledTasksSubscribe,
     }),
+    // Polled while the swarm HUD is mounted; each read only parses what live transcripts appended.
+    swarmSnapshot: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:swarm-snapshot",
+      tag: WS_METHODS.serverGetSwarmSnapshot,
+      staleTimeMs: 2_000,
+      refreshIntervalMs: 2_000,
+      idleTtlMs: 0,
+    }),
     // A cold transcript scan is measured in seconds, so keep the result around
     // long enough that switching windows or re-rendering does not rescan.
     usageSummary: createEnvironmentRpcQueryAtomFamily(runtime, {
