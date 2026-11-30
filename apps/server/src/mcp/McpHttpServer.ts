@@ -44,6 +44,7 @@ import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as ComputerUseDecision from "./toolkits/computerUseDecision.ts";
+import * as ContextProvider from "./toolkits/contextProvider.ts";
 import * as PhoneControl from "./toolkits/phoneControl.ts";
 import * as MissionControl from "./toolkits/missionControl.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
@@ -1269,6 +1270,7 @@ export const layerTools = Layer.mergeAll(
   layerDeviceToolkit,
   toolkitRegistration(ComputerUseDecision.toolkit, ComputerUseDecision.layer),
   toolkitRegistration(PhoneControl.toolkit, PhoneControl.layer),
+  toolkitRegistration(ContextProvider.toolkit, ContextProvider.layer),
   layerHtmlToolkit,
 );
 

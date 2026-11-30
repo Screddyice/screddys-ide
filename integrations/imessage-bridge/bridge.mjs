@@ -62,6 +62,7 @@ import {
   SWITCHABLE_FAILURES,
   redactLogText,
 } from "./core.mjs";
+import { notifyHandler } from "./notify.mjs";
 
 const MAX_BODY_BYTES = 1024 * 1024;
 const SEEN_LIMIT = 500;
@@ -915,9 +916,25 @@ function serve() {
   const enqueue = keyedQueue();
   const seen = new Set();
   const expectedPath = webhookPath(config);
+  const notifyPath = `${expectedPath}/notify`;
+  const notify = notifyHandler({
+    send: (text) => bridgeIo.sendText(config, password, undefined, text, outbound),
+    replyTo: config.replyTo,
+    log,
+  });
 
   const server = NodeHttp.createServer(async (request, response) => {
     const path = new URL(request.url ?? "/", "http://localhost").pathname;
+    if (request.method === "POST" && sameToken(path, notifyPath)) {
+      const result = await notify(
+        request.socket.remoteAddress,
+        await readBody(request).catch(() => ""),
+      );
+      response
+        .writeHead(result.status, { "content-type": "application/json" })
+        .end(JSON.stringify(result.body));
+      return;
+    }
     if (request.method !== "POST" || !sameToken(path, expectedPath)) {
       response.writeHead(404).end();
       return;
