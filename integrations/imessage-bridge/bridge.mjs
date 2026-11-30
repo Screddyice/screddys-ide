@@ -28,6 +28,7 @@ import {
   autopilotNote,
   autopilotText,
   assistantWakeReports,
+  settledAssistantRun,
   runIdFromRun,
   commandCheckRequest,
   isConfidentCommand,
@@ -418,7 +419,7 @@ function startAutopilot(context, enqueue) {
     ) {
       await textAssistantReports(assistantThread);
     }
-    lastAssistantRun = assistantThread?.latestRunId ?? lastAssistantRun;
+    if (assistantThread) lastAssistantRun = settledAssistantRun(assistantThread, lastAssistantRun);
     const next = autopilotChanges(list, seen, assistant ? [assistant] : []);
     seen = next.seen;
     for (const trigger of next.triggers) {
