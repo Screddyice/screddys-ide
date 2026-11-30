@@ -15,7 +15,8 @@ export const GrokSettings = makeProviderSettingsSchema(
     binaryPath: makeBinaryPathSetting("grok").pipe(
       Schema.annotateKey({
         title: "Binary path",
-        description: "Path to the Grok CLI binary.",
+        description:
+          "Path to the Grok CLI binary. Leave empty or 'grok' to use $T3CODE_HOME/tools/grok-pinned when pin.json is present.",
         providerSettingsForm: { placeholder: "grok", clearWhenEmpty: "omit" },
       }),
     ),

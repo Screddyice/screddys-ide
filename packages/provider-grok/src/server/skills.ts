@@ -1,6 +1,7 @@
 // The CLI catalog honors ignored/disabled skills and nested plugin skills that flat scans miss.
 import type { ServerProviderSkill } from "@t3tools/contracts";
 import type { GrokSettings } from "../settings.ts";
+import { resolveGrokBinaryPath } from "../pinnedBinary.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -89,7 +90,7 @@ export const discoverGrokSkills = Effect.fn("discoverGrokSkills")(function* (
   environment: NodeJS.ProcessEnv = process.env,
   cwd?: string,
 ) {
-  const command = grokSettings.binaryPath || "grok";
+  const command = resolveGrokBinaryPath(grokSettings.binaryPath);
   const probeEnvironment = grokProbeEnvironment(environment);
   const inspectResult = yield* Effect.gen(function* () {
     const spawnCommand = yield* resolveSpawnCommand(command, ["inspect", "--json"], {

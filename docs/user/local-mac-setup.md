@@ -1,0 +1,66 @@
+# Local Mac setup
+
+These files live on the machine that runs Screddy, not in git. This page is the shape a fresh install should reproduce. Use the example configs and scripts in this repository; never commit secrets, tokens, phone numbers, or personal paths.
+
+Screddy's data directory is `$T3CODE_HOME`, which defaults to `~/.screddys-ide`. The desktop launch agent sets `T3CODE_HOME` explicitly.
+
+## Grok CLI pin
+
+Grok's auto-update to the 2.x "unified" / agent-host channel dropped `cached_token` auth, which is what the IDE uses. Pin a 1.0.96 stable binary so a new machine (or a wiped data directory) can sign in the same way.
+
+```sh
+# From a copy of grok 1.0.96 you already have. This script does not download it.
+scripts/pin-grok-cli.sh --from /path/to/grok-1.0.96 --update-settings
+```
+
+That copies the binary to `$T3CODE_HOME/tools/grok-pinned/grok-1.0.96` and writes `pin.json`:
+
+```json
+{ "version": "1.0.96", "binary": "grok-1.0.96" }
+```
+
+When Settings → Providers → Grok → Binary path is empty or `grok`, and `T3CODE_HOME` is set, the app uses that pinned executable. An explicit Binary path always wins. The binary itself is not in this repository.
+
+## iMessage bridge
+
+Copy [`integrations/imessage-bridge/imessage-bridge.json.example`](../../integrations/imessage-bridge/imessage-bridge.json.example) to `$T3CODE_HOME/imessage-bridge.json`, fill in the placeholders, and `chmod 600` the file and the BlueBubbles password file.
+
+The bridge must run from a checkout of `main`, not from a feature worktree, so texts use merged code only. Render a launchd plist from the example (this does not load or restart a running agent):
+
+```sh
+integrations/imessage-bridge/install-launchd.sh \
+  --checkout /path/to/screddys-ide \
+  --write "$HOME/Library/LaunchAgents/com.screddy.imessage-bridge.plist"
+```
+
+The script refuses a checkout that is not `main` (or detached at `origin/main` with `--allow-detached`). After you review the plist, load it with `launchctl bootstrap`. The agent should keep `KeepAlive` and `RunAtLoad` on, listen only on `127.0.0.1`, and write logs under `$T3CODE_HOME`.
+
+A local app can also POST plain text to the bridge's loopback `/notify` route. The URL is the webhook URL plus `/notify`. See the iMessage section of the [root README](../../README.md#text-screddy-over-imessage).
+
+## Context provider
+
+To let the `shawn_context_now` MCP tool read an owner-run local service, put a `context-provider.json` in `$T3CODE_HOME`:
+
+```json
+{
+  "url": "http://127.0.0.1:<port>/v1/context",
+  "tokenFile": "<absolute path to a file that contains only the bearer token>"
+}
+```
+
+See [`integrations/context-provider.json.example`](../../integrations/context-provider.json.example). The URL must be loopback. The token file is not committed. If the file is missing, the tool stays unavailable.
+
+## Self-prompt JEV
+
+The server asks JEV to judge prompts it writes for itself (delegation, swarm parts, usage-limit resume, restart continuation) and to gate Smart Agents lesson lookups. Logs go to `$T3CODE_HOME/userdata/logs/self-prompt-decisions.jsonl` and, if set, beside `MODEL_ROUTING_LOG`.
+
+| Variable                       | Effect                                                                                                            |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| `SCREDDY_SELF_PROMPT_JEV=off`  | Skip judging; prompts pass through unchanged.                                                                     |
+| `MODEL_ROUTING_JEV=off`        | Disable the on-device JEV transport (the judge then cannot call it).                                              |
+| `MODEL_ROUTING_JEV_LOCAL`      | Path to `jev-decide-local` (default: `~/.local/bin/jev-decide-local`).                                            |
+| `MODEL_ROUTING_LOG`            | Optional JSONL path; the decision log is written in the same directory.                                           |
+| `SCREDDY_SMART_AGENTS_COMMAND` | Launcher for the Smart Agents MCP (`corpus_search`).                                                              |
+| `JEV_OPENROUTER_API_KEY`       | Optional fallback when the local binary is missing. Keep this in the environment or a secret store, never in git. |
+
+Unset, judging is on. Set `SCREDDY_SELF_PROMPT_JEV=off` in the desktop service environment if you want the server to start without JEV.

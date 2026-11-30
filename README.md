@@ -119,7 +119,9 @@ Those unsolicited texts use the same four-part status format, and only go out fo
 
 There is no step limit; a chat stops only when it needs you or is done. The ask-first and merging rules in `operator-brief.md` still apply. Autopilot shares your text chat's queue, so a text you send waits for any autopilot step already in progress. `t3 thread list --all-projects` ships with this change, so until your installed app includes it, point `t3Command` at a build of this repository's CLI.
 
-The bridge only listens on `127.0.0.1`, so BlueBubbles must run on the same Mac. To keep it running after you log out, start `bridge.mjs` from a launchd agent with `KeepAlive`.
+The bridge only listens on `127.0.0.1`, so BlueBubbles must run on the same Mac. To keep it running after you log out, start `bridge.mjs` from a launchd agent with `KeepAlive`. That agent must run the script from a checkout of `main`, not from a feature worktree. Use [`integrations/imessage-bridge/imessage-bridge.json.example`](integrations/imessage-bridge/imessage-bridge.json.example) and [`integrations/imessage-bridge/install-launchd.sh`](integrations/imessage-bridge/install-launchd.sh) to render the plist without loading it. A local app can POST plain text to the webhook URL plus `/notify`; the bridge records those texts so their echo is not treated as a command.
+
+For the Grok CLI pin, the context-provider file, self-prompt environment variables, and the full local Mac layout, see [Local Mac setup](docs/user/local-mac-setup.md).
 
 ## Talk to Screddy through Blurt
 

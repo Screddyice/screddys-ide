@@ -7,6 +7,7 @@ import {
   type ServerProviderSlashCommand,
 } from "@t3tools/contracts";
 import type { GrokSettings } from "../settings.ts";
+import { resolveGrokBinaryPath } from "../pinnedBinary.ts";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import { causeErrorTag } from "@t3tools/shared/observability";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -297,7 +298,7 @@ const runGrokCliCommand = Effect.fn("GrokProviderStatus.runGrokCliCommand")(func
   args: ReadonlyArray<string>,
   environment: NodeJS.ProcessEnv,
 ) {
-  const command = grokSettings.binaryPath || "grok";
+  const command = resolveGrokBinaryPath(grokSettings.binaryPath);
   const spawnCommand = yield* resolveSpawnCommand(command, args, { env: environment });
   return yield* spawnAndCollect(
     command,

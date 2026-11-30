@@ -6,6 +6,7 @@ import {
   type RuntimeMode,
 } from "@t3tools/contracts";
 import type { GrokSettings } from "../settings.ts";
+import { resolveGrokBinaryPath } from "../pinnedBinary.ts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -64,7 +65,7 @@ function buildGrokAcpSpawnInput(
   runtimeMode?: RuntimeMode,
 ): AcpSessionRuntime.AcpSpawnInput {
   return {
-    command: grokSettings?.binaryPath || "grok",
+    command: resolveGrokBinaryPath(grokSettings?.binaryPath),
     args: [...grokAcpSpawnArgs(runtimeMode)],
     cwd,
     env: {

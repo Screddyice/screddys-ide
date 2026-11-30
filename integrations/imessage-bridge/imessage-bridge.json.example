@@ -1,0 +1,19 @@
+{
+  "blueBubblesUrl": "http://127.0.0.1:1234",
+  "blueBubblesPasswordFile": "<absolute path to a chmod 600 file that contains only the BlueBubbles password>",
+  "webhookToken": "<output of: openssl rand -hex 24>",
+  "allowedSenders": ["<your iMessage phone number or email>"],
+  "botHandle": "<the iMessage address people text, or a list of your own addresses>",
+  "replyTo": "<the iMessage address that should receive replies>",
+  "defaultProject": "<absolute path to your default project>",
+  "projects": {
+    "<short-name>": "<absolute path to that project>"
+  },
+  "operator": true,
+  "jevCommand": "<absolute path to jev-mcp, for example ~/.local/bin/jev-mcp>",
+  "autopilot": true,
+  "proactive": false,
+  "t3Command": "<optional; defaults to ~/.screddys-ide/bin/t3>",
+  "listenPort": 4319,
+  "autoFallback": false
+}
