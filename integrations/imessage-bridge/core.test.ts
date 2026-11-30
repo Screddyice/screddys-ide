@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  directChatGuidCandidates,
   incomingFromWebhook,
   isAllowedSender,
+  isDirectChatWithHandle,
   keyedQueue,
   loadConfig,
   parseCommand,
+  preferredReplyChatGuid,
   replyFromRun,
+  sentMessageLog,
   threadArgs,
 } from "./core.mjs";
 
@@ -48,6 +52,16 @@ describe("loadConfig", () => {
     expect(() => loadConfig({ ...valid, defaultProject: "repo" }, home)).toThrow(/defaultProject/);
     expect(() => loadConfig({ ...valid, listenHost: "0.0.0.0" }, home)).toThrow(/listenHost/);
     expect(() => loadConfig({ ...valid, listenPort: "4319" }, home)).toThrow(/listenPort/);
+    expect(() => loadConfig({ ...valid, botHandle: "not-an-address" }, home)).toThrow(/botHandle/);
+    expect(loadConfig({ ...valid, botHandle: "Bot@Example.com" }, home).botHandle).toBe(
+      "bot@example.com",
+    );
+    expect(loadConfig(valid, home).botHandle).toBeUndefined();
+    expect(() => loadConfig({ ...valid, replyTo: "not-an-address" }, home)).toThrow(/replyTo/);
+    expect(loadConfig({ ...valid, replyTo: "+1 (555) 555-0142" }, home).replyTo).toBe(
+      "+15555550142",
+    );
+    expect(loadConfig(valid, home).replyTo).toBeUndefined();
   });
 });
 
@@ -88,6 +102,136 @@ describe("incomingFromWebhook", () => {
     expect(incomingFromWebhook({ type: "new-message", data })?.chatGuid).toBe(
       "iMessage;-;+15555550123",
     );
+  });
+
+  it("with botHandle, keeps same-account texts in that 1:1 chat and ignores other chats", () => {
+    const bot = { botHandle: "bot@example.com" };
+    const selfChat = {
+      guid: "any;-;bot@example.com",
+      chatIdentifier: "bot@example.com",
+      lastAddressedHandle: "+15555550123",
+    };
+    const selfMessage = {
+      type: "new-message",
+      data: {
+        guid: "m-self",
+        text: "help",
+        isFromMe: true,
+        handle: null,
+        chats: [selfChat],
+      },
+    };
+    expect(incomingFromWebhook(selfMessage, bot)).toEqual({
+      guid: "m-self",
+      text: "help",
+      sender: "+15555550123",
+      chatGuid: "any;-;bot@example.com",
+    });
+    expect(
+      incomingFromWebhook(
+        {
+          ...selfMessage,
+          data: {
+            ...selfMessage.data,
+            chats: [{ guid: "any;-;+15555550123", chatIdentifier: "+15555550123" }],
+          },
+        },
+        bot,
+      ),
+    ).toBe(undefined);
+    expect(
+      incomingFromWebhook(
+        {
+          ...selfMessage,
+          data: {
+            ...selfMessage.data,
+            chats: [
+              {
+                guid: "any;+;chat123",
+                chatIdentifier: "chat123",
+                lastAddressedHandle: "bot@example.com",
+                participants: ["+15555550123", "+16085550199", "bot@example.com"],
+              },
+            ],
+          },
+        },
+        bot,
+      ),
+    ).toBe(undefined);
+  });
+});
+
+describe("isDirectChatWithHandle", () => {
+  it("matches a 1:1 chat with the handle and rejects groups", () => {
+    expect(
+      isDirectChatWithHandle(
+        { guid: "any;-;bot@example.com", chatIdentifier: "bot@example.com" },
+        "Bot@Example.com",
+      ),
+    ).toBe(true);
+    expect(
+      isDirectChatWithHandle(
+        { guid: "iMessage;-;+15555550123", chatIdentifier: "+1 (555) 555-0123" },
+        "+15555550123",
+      ),
+    ).toBe(true);
+    expect(
+      isDirectChatWithHandle(
+        {
+          guid: "any;+;chat123",
+          chatIdentifier: "chat123",
+          participants: ["+15555550123", "bot@example.com"],
+        },
+        "bot@example.com",
+      ),
+    ).toBe(false);
+  });
+});
+
+describe("directChatGuidCandidates", () => {
+  it("lists BlueBubbles GUID forms for a phone number or email", () => {
+    expect(directChatGuidCandidates("+1 (555) 555-0142")).toEqual([
+      "any;-;+15555550142",
+      "iMessage;-;+15555550142",
+      "SMS;-;+15555550142",
+    ]);
+    // ";+;" is a group chat; a reply must never be sent there.
+    expect(directChatGuidCandidates("+15555550142").some((guid) => guid.includes(";+;"))).toBe(
+      false,
+    );
+    expect(directChatGuidCandidates("Bot@Example.com")).toEqual([
+      "any;-;bot@example.com",
+      "iMessage;-;bot@example.com",
+    ]);
+  });
+});
+
+describe("preferredReplyChatGuid", () => {
+  it("uses the replyTo 1:1 chat when set, otherwise the inbound chat", () => {
+    expect(preferredReplyChatGuid({ replyTo: "+15555550142" }, "any;-;bot@example.com")).toBe(
+      "any;-;+15555550142",
+    );
+    expect(preferredReplyChatGuid({}, "any;-;bot@example.com")).toBe("any;-;bot@example.com");
+  });
+});
+
+describe("sentMessageLog", () => {
+  it("remembers a sent text and expires it", () => {
+    let t = 1000;
+    const log = sentMessageLog({ ttlMs: 50, now: () => t });
+    log.remember("any;-;bot@icloud.com", "help text", "g-1");
+    expect(log.has("any;-;bot@icloud.com", "help text", "g-1")).toBe(true);
+    expect(log.has("any;-;bot@icloud.com", "help text")).toBe(true);
+    expect(log.has("any;-;bot@icloud.com", "other")).toBe(false);
+    t = 1060;
+    expect(log.has("any;-;bot@icloud.com", "help text", "g-1")).toBe(false);
+  });
+
+  it("forgets a text whose send failed, so the same text from the user still gets through", () => {
+    const log = sentMessageLog({ ttlMs: 50, now: () => 1000 });
+    log.remember("any;-;bot@icloud.com", "help text");
+    log.forget("any;-;bot@icloud.com", "help text");
+    expect(log.has("any;-;bot@icloud.com", "help text")).toBe(false);
   });
 });
 

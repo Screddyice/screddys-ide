@@ -13,12 +13,15 @@ import * as NodeURL from "node:url";
 
 import {
   HELP_TEXT,
+  directChatGuidCandidates,
   incomingFromWebhook,
   isAllowedSender,
   keyedQueue,
   loadConfig,
   parseCommand,
+  preferredReplyChatGuid,
   replyFromRun,
+  sentMessageLog,
   threadArgs,
 } from "./core.mjs";
 
@@ -91,22 +94,97 @@ function runT3(config, args, stdin) {
   });
 }
 
-async function sendText(config, password, chatGuid, message) {
+async function blueBubblesJson(config, password, method, path, body) {
+  const url = new URL(path, config.blueBubblesUrl);
+  url.searchParams.set("password", password);
+  const response = await fetch(
+    url,
+    body === undefined
+      ? { method, headers: { accept: "application/json" } }
+      : {
+          method,
+          headers: { accept: "application/json", "content-type": "application/json" },
+          body: JSON.stringify(body),
+        },
+  );
+  let payload;
+  try {
+    payload = await response.json();
+  } catch {
+    payload = undefined;
+  }
+  return { ok: response.ok, status: response.status, payload };
+}
+
+function chatGuidFrom(payload) {
+  const data = payload?.data;
+  if (typeof data?.guid === "string" && data.guid) return data.guid;
+  if (typeof payload?.guid === "string" && payload.guid) return payload.guid;
+  return undefined;
+}
+
+/**
+ * Finds the 1:1 BlueBubbles chat for config.replyTo, or keeps the inbound chat.
+ * Looks up existing GUIDs first. If none exist, asks BlueBubbles to open a chat
+ * with that address (this does not send a message). Last resort: the usual any;-; GUID.
+ */
+async function resolveReplyChatGuid(config, password, incomingChatGuid) {
+  if (!config.replyTo) return incomingChatGuid;
+  const candidates = directChatGuidCandidates(config.replyTo);
+  for (const guid of candidates) {
+    const { ok, payload } = await blueBubblesJson(
+      config,
+      password,
+      "GET",
+      `/api/v1/chat/${encodeURIComponent(guid)}`,
+    );
+    const found = ok ? chatGuidFrom(payload) : undefined;
+    if (found) return found;
+  }
+  const created = await blueBubblesJson(config, password, "POST", "/api/v1/chat/new", {
+    addresses: [config.replyTo],
+  });
+  const guid = created.ok ? chatGuidFrom(created.payload) : undefined;
+  if (guid) return guid;
+  log("no existing chat for replyTo; sending with a constructed chat GUID");
+  return preferredReplyChatGuid(config, incomingChatGuid);
+}
+
+async function sendText(config, password, incomingChatGuid, message, outbound) {
+  const chatGuid = await resolveReplyChatGuid(config, password, incomingChatGuid);
+  // Record the text before the request so a webhook cannot race the reply.
+  outbound?.remember(chatGuid, message);
   const url = new URL("/api/v1/message/text", config.blueBubblesUrl);
   url.searchParams.set("password", password);
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      chatGuid,
-      tempGuid: NodeCrypto.randomUUID(),
-      message,
-      method: "apple-script",
-    }),
-  });
+  let response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        chatGuid,
+        tempGuid: NodeCrypto.randomUUID(),
+        message,
+        method: "apple-script",
+      }),
+    });
+  } catch (error) {
+    // Nothing was sent, so the same words from the user must not look like an echo.
+    outbound?.forget(chatGuid, message);
+    throw error;
+  }
   if (!response.ok) {
+    outbound?.forget(chatGuid, message);
     // The URL holds the password, so only the status is logged.
     log(`BlueBubbles refused a reply: HTTP ${response.status}`);
+    return;
+  }
+  try {
+    const payload = await response.json();
+    const guid = payload?.data?.guid ?? payload?.guid;
+    if (typeof guid === "string" && guid) outbound?.remember(chatGuid, message, guid);
+  } catch {
+    // The reply already went out; a missing guid only weakens loop detection.
   }
 }
 
@@ -134,8 +212,8 @@ async function threadStatus(config, threadId) {
 }
 
 async function handle(context, incoming) {
-  const { config, password, threads } = context;
-  const reply = (text) => sendText(config, password, incoming.chatGuid, text);
+  const { config, password, threads, outbound } = context;
+  const reply = (text) => sendText(config, password, incoming.chatGuid, text, outbound);
   const command = parseCommand(incoming.text);
   const current = threads.get(incoming.chatGuid);
 
@@ -194,7 +272,8 @@ const sameToken = (a, b) => {
 
 function serve() {
   const { config, password, statePath } = readConfig();
-  const context = { config, password, threads: threadStore(statePath) };
+  const outbound = sentMessageLog();
+  const context = { config, password, threads: threadStore(statePath), outbound };
   const enqueue = keyedQueue();
   const seen = new Set();
   const expectedPath = webhookPath(config);
@@ -215,10 +294,14 @@ function serve() {
     // Answer BlueBubbles at once; agent runs take minutes.
     response.writeHead(204).end();
 
-    const incoming = incomingFromWebhook(body);
+    const incoming = incomingFromWebhook(body, config);
     if (!incoming || seen.has(incoming.guid)) return;
     seen.add(incoming.guid);
     if (seen.size > SEEN_LIMIT) seen.delete(seen.values().next().value);
+    if (outbound.has(incoming.chatGuid, incoming.text, incoming.guid)) {
+      log("ignored a message the bridge just sent");
+      return;
+    }
     if (!isAllowedSender(incoming.sender, config.allowedSenders)) {
       log("ignored a message from a sender not in allowedSenders");
       return;
