@@ -58,13 +58,25 @@ export function loadConfig(raw, home) {
   if (!Number.isInteger(listenPort) || listenPort < 1 || listenPort > 65535) {
     fail("listenPort", "must be a port number");
   }
-  let botHandle;
-  if (raw.botHandle !== undefined) {
-    if (typeof raw.botHandle !== "string" || !normalizeHandle(raw.botHandle)) {
-      fail("botHandle", "must be the phone number or email people text to reach Screddy");
-    }
-    botHandle = normalizeHandle(raw.botHandle);
+  // Every address that reaches you, for when your iPhone sends from your number or an email.
+  const rawHandles =
+    raw.botHandle === undefined
+      ? []
+      : Array.isArray(raw.botHandle)
+        ? raw.botHandle
+        : [raw.botHandle];
+  if (
+    raw.botHandle !== undefined &&
+    (rawHandles.length === 0 ||
+      !rawHandles.every((handle) => typeof handle === "string" && normalizeHandle(handle)))
+  ) {
+    fail(
+      "botHandle",
+      "must be the phone number or email people text to reach Screddy, or a list of them",
+    );
   }
+  const botHandles = rawHandles.map(normalizeHandle);
+  const botHandle = botHandles[0];
   let replyTo;
   if (raw.replyTo !== undefined) {
     if (typeof raw.replyTo !== "string" || !normalizeHandle(raw.replyTo)) {
@@ -87,6 +99,7 @@ export function loadConfig(raw, home) {
     listenHost,
     listenPort,
     botHandle,
+    botHandles,
     replyTo,
     operator: raw.operator === true,
     jevCommand: raw.jevCommand === undefined ? undefined : absolute(raw.jevCommand, "jevCommand"),
@@ -164,6 +177,11 @@ export function preferredReplyChatGuid(config, incomingChatGuid) {
   return incomingChatGuid;
 }
 
+/** Where a chat's thread is saved: the chat replies go to, so every address shares one thread. */
+export function threadKey(config, incomingChatGuid) {
+  return preferredReplyChatGuid(config, incomingChatGuid);
+}
+
 /** Who typed the message. In a same-account self-chat, handle is often empty and isFromMe is true. */
 export function senderFromMessage(data) {
   if (data?.isFromMe) {
@@ -183,10 +201,12 @@ export function incomingFromWebhook(body, config = {}) {
   if (body?.type !== "new-message") return undefined;
   const data = body.data;
   if (!data) return undefined;
-  const botHandle = config.botHandle;
+  const botHandles = config.botHandles ?? (config.botHandle ? [config.botHandle] : []);
   const chat = data.chats?.[0];
-  if (data.isFromMe && !botHandle) return undefined;
-  if (botHandle && !isDirectChatWithHandle(chat, botHandle)) return undefined;
+  if (data.isFromMe && botHandles.length === 0) return undefined;
+  if (botHandles.length > 0 && !botHandles.some((handle) => isDirectChatWithHandle(chat, handle))) {
+    return undefined;
+  }
   const text = typeof data.text === "string" ? data.text.trim() : "";
   const sender = senderFromMessage(data);
   if (!text || typeof sender !== "string" || typeof data.guid !== "string") return undefined;
@@ -238,6 +258,7 @@ export function parseCommand(text) {
 }
 
 export const OPERATOR_TITLE = "Texting assistant";
+export const WORKING_NOTICE = "Okay, I'll look into it. Give me a min.";
 
 /**
  * Which thread a text goes to. With `operator` on, your first plain text starts one assistant
@@ -306,18 +327,19 @@ export function replyFromRun({ code, stdout, stderr }) {
 
 const COMMAND_CONFIDENCE = 0.8;
 
-/** The JEV request asking whether a text tells the assistant to go do something. */
+/** The JEV request asking whether a text sends the assistant off to look into or do something. */
 export function commandCheckRequest(text) {
   return {
     state: { text },
     questions: {
       is_command: {
         type: "noul",
-        instructions: "A text message to a coding assistant. Is it an instruction to go do work?",
+        instructions:
+          "A text message to a coding assistant that can look things up and act on my computer. Does answering it mean the assistant has to go look into, check, find or do something?",
         criteria: {
-          true: "It tells the assistant to do something: run, fix, build, merge, prompt a thread, continue, approve or change something.",
+          true: "It asks the assistant to do, check, find, look into, show or change something, including polite questions like 'can you help me see...' or 'what's waiting on me?'.",
           false:
-            "It is a greeting, thanks, small talk, or a question asking for information or status.",
+            "It is a greeting, thanks, small talk, a reaction, or a short reply like yes, no or ok that needs no work.",
         },
       },
     },

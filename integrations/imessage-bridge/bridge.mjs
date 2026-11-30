@@ -22,6 +22,8 @@ import {
   preferredReplyChatGuid,
   replyFromRun,
   routeText,
+  threadKey,
+  WORKING_NOTICE,
   commandCheckRequest,
   isConfidentCommand,
   sentMessageLog,
@@ -283,11 +285,12 @@ async function handle(context, incoming) {
   const { config, password, threads, outbound, brief } = context;
   const reply = (text) => sendText(config, password, incoming.chatGuid, text, outbound);
   const command = parseCommand(incoming.text);
-  const current = threads.get(incoming.chatGuid);
+  const key = threadKey(config, incoming.chatGuid);
+  const current = threads.get(key);
 
   if (command.kind === "help") return reply(HELP_TEXT);
   if (command.kind === "forget") {
-    threads.clear(incoming.chatGuid);
+    threads.clear(key);
     return reply(
       config.operator
         ? "OK. Your next text starts a fresh assistant chat."
@@ -315,15 +318,15 @@ async function handle(context, incoming) {
   }
   let finished = false;
   if (config.operator) {
-    // "On it" only for texts that tell the assistant to do something; questions just get answered.
+    // The working notice only for texts that send the assistant off to work; chit-chat just gets answered.
     void checkCommand(config, command.message).then((isCommand) => {
-      if (isCommand && !finished) void reply("On it. I'll text you back.");
+      if (isCommand && !finished) void reply(WORKING_NOTICE);
     });
   }
   const ran = await runT3(config, args, action.message);
   finished = true;
   const result = replyFromRun(ran);
-  if (result.threadId) threads.set(incoming.chatGuid, result.threadId);
+  if (result.threadId) threads.set(key, result.threadId);
   return reply(result.text);
 }
 

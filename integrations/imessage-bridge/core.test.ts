@@ -11,6 +11,7 @@ import {
   preferredReplyChatGuid,
   replyFromRun,
   routeText,
+  threadKey,
   commandCheckRequest,
   isConfidentCommand,
   sentMessageLog,
@@ -467,5 +468,76 @@ describe("command check", () => {
     expect(isConfidentCommand(answer(0.02))).toBe(false);
     expect(isConfidentCommand("not json")).toBe(false);
     expect(isConfidentCommand(JSON.stringify({ error: "rate limited" }))).toBe(false);
+  });
+});
+
+describe("texting yourself from more than one address", () => {
+  const config = loadConfig(
+    {
+      blueBubblesUrl: "http://127.0.0.1:1234",
+      blueBubblesPasswordFile: "/fixture/pw",
+      webhookToken: "a".repeat(32),
+      allowedSenders: ["+15555550123", "me@icloud.com"],
+      t3Command: "/t3",
+      defaultProject: "/fixture/projects/app",
+      botHandle: ["+1 (555) 555-0123", "Me@iCloud.com"],
+      replyTo: "+15555550123",
+    },
+    home,
+  );
+  const message = (chat: string, guid: string) => ({
+    type: "new-message",
+    data: {
+      guid,
+      text: "what's running?",
+      isFromMe: false,
+      handle: { address: chat },
+      chats: [{ guid: `any;-;${chat}`, chatIdentifier: chat }],
+    },
+  });
+
+  it("listens to the chat with each of your addresses", () => {
+    expect(config.botHandles).toEqual(["+15555550123", "me@icloud.com"]);
+    expect(incomingFromWebhook(message("+15555550123", "a"), config)?.chatGuid).toBe(
+      "any;-;+15555550123",
+    );
+    expect(incomingFromWebhook(message("me@icloud.com", "b"), config)?.chatGuid).toBe(
+      "any;-;me@icloud.com",
+    );
+    expect(incomingFromWebhook(message("someone@else.com", "c"), config)).toBeUndefined();
+  });
+
+  it("keeps one thread for all of them, filed under the chat replies go to", () => {
+    expect(threadKey(config, "any;-;me@icloud.com")).toBe("any;-;+15555550123");
+    expect(threadKey(config, "any;-;+15555550123")).toBe("any;-;+15555550123");
+    const noReplyTo = loadConfig(
+      {
+        blueBubblesUrl: "http://127.0.0.1:1234",
+        blueBubblesPasswordFile: "/fixture/pw",
+        webhookToken: "a".repeat(32),
+        allowedSenders: ["+15555550123"],
+        t3Command: "/t3",
+        defaultProject: "/fixture/projects/app",
+      },
+      home,
+    );
+    expect(threadKey(noReplyTo, "iMessage;-;+15555550123")).toBe("iMessage;-;+15555550123");
+  });
+
+  it("refuses a list with an entry that isn't an address", () => {
+    expect(() =>
+      loadConfig(
+        {
+          blueBubblesUrl: "http://127.0.0.1:1234",
+          blueBubblesPasswordFile: "/p",
+          webhookToken: "a".repeat(32),
+          allowedSenders: ["+15555550123"],
+          t3Command: "/t3",
+          defaultProject: "/repo",
+          botHandle: ["+15555550123", "nope"],
+        },
+        home,
+      ),
+    ).toThrow(/botHandle/);
   });
 });
