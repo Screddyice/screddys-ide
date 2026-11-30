@@ -48,6 +48,8 @@ import { MissionControlPriorities } from "./MissionControlPriorities.tsx";
 import { MissionControlTokenBar } from "./MissionControlTokenBar.tsx";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { sortScopedProjectsForSidebar } from "./Sidebar.logic";
+import { MissionControlJarvis } from "./voice/MissionControlJarvis";
+import { findTextingAssistant } from "./voice/jarvisVoice.logic";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { Button } from "./ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
@@ -73,7 +75,12 @@ const OUTSIDE_AGENTS_REFRESH_MS = 60_000;
 const panelLabels = {
   priorities: "Top priorities",
   activity: "Agent activity",
+  jarvis: "Jarvis",
 } as const;
+
+function isPanel(value: unknown): value is keyof typeof panelLabels {
+  return typeof value === "string" && Object.hasOwn(panelLabels, value);
+}
 
 const views = [
   { id: "recent", title: "Recent threads", empty: "No recent threads.", icon: HistoryIcon },
@@ -169,6 +176,8 @@ export function MissionControlPage() {
   const running = recent.filter(({ status }) => missionControlThreadView(status) === "running");
   const attention = recent.filter(({ status }) => missionControlThreadView(status) === "attention");
   const threadViews = { recent: recent.slice(0, recentThreadLimit), running, attention };
+  const assistantThread = findTextingAssistant(recent.map(({ thread }) => thread));
+  const assistantRow = recent.find(({ thread }) => thread === assistantThread);
   const shown = threadViews[view];
   const shownOutside = view === "running" ? outsideRunning : [];
   const activeView = views.find(({ id }) => id === view) ?? views[0];
@@ -231,7 +240,7 @@ export function MissionControlPage() {
               <Select
                 value={panel}
                 onValueChange={(value) => {
-                  if (value !== panel && (value === "priorities" || value === "activity")) {
+                  if (value !== panel && isPanel(value)) {
                     setPanel(value);
                     scrollRef.current?.scrollTo({ top: 0 });
                   }
@@ -251,6 +260,16 @@ export function MissionControlPage() {
             </nav>
             {panel === "priorities" ? (
               <MissionControlPriorities />
+            ) : panel === "jarvis" ? (
+              <MissionControlJarvis
+                assistant={assistantThread}
+                assistantStatus={assistantRow?.status ?? null}
+                running={[
+                  ...running.map(({ thread }) => thread.title),
+                  ...outsideRunning.map((agent) => agent.title),
+                ]}
+                attention={attention.map(({ thread }) => thread.title)}
+              />
             ) : (
               <MissionControlAgentActivity
                 threads={threads}
