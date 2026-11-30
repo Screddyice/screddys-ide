@@ -22,6 +22,11 @@ export type SwarmModelFamily = typeof SwarmModelFamily.Type;
 export const SwarmAgent = Schema.Struct({
   key: TrimmedNonEmptyString,
   kind: Schema.Literals(["session", "subagent"]),
+  /**
+   * `finishing` ended its turn inside the rate window. Its last reply, often the largest, is
+   * written just before the stop, so it still counts toward the burn rate but not as running.
+   */
+  state: Schema.Literals(["running", "finishing"]),
   provider: UsageProviderKind,
   sessionId: TrimmedNonEmptyString,
   /** The session a subagent works for. */

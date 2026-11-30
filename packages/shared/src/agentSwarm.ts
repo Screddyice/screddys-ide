@@ -80,6 +80,8 @@ export interface SwarmViewAgent {
   /** `thread` runs in this IDE; `session` and `subagent` run outside it. */
   readonly origin: "thread" | "session";
   readonly isSubagent: boolean;
+  /** Its turn just ended; it still adds its last reply's tokens to the rate but is not running. */
+  readonly finishing: boolean;
   readonly startedAt: string | null;
   readonly outputTokensPerSecond: number | null;
   readonly burnTokensPerSecond: number | null;
@@ -152,6 +154,7 @@ export function buildSwarmView(
       model,
       origin: "thread",
       isSubagent: thread.isSubagent,
+      finishing: false,
       startedAt: thread.startedAt ?? session?.startedAt ?? null,
       outputTokensPerSecond: session?.outputTokensPerSecond ?? null,
       burnTokensPerSecond: session?.burnTokensPerSecond ?? null,
@@ -169,6 +172,7 @@ export function buildSwarmView(
       model: agent.model,
       origin: "session",
       isSubagent: agent.kind === "subagent",
+      finishing: agent.state === "finishing",
       startedAt: agent.startedAt,
       outputTokensPerSecond: agent.outputTokensPerSecond,
       burnTokensPerSecond: agent.burnTokensPerSecond,
@@ -176,9 +180,10 @@ export function buildSwarmView(
       thread: null,
     });
   }
-  // Fastest burners first, then the newest.
+  // Running before just-finished, fastest burners first, then the newest.
   agents.sort(
     (a, b) =>
+      Number(a.finishing) - Number(b.finishing) ||
       (b.outputTokensPerSecond ?? -1) - (a.outputTokensPerSecond ?? -1) ||
       (b.startedAt ?? "").localeCompare(a.startedAt ?? ""),
   );
@@ -187,7 +192,9 @@ export function buildSwarmView(
     string,
     { family: SwarmModelFamily; model: string | null; count: number }
   >();
-  for (const agent of agents) {
+  // Finished agents still add their last reply to the rates, but they are not running.
+  const running = agents.filter((agent) => !agent.finishing);
+  for (const agent of running) {
     const id = `${agent.family}\0${agent.model ?? ""}`;
     const group = groups.get(id);
     if (group) group.count++;
@@ -196,15 +203,15 @@ export function buildSwarmView(
 
   return {
     agents,
-    running: agents.length,
-    subagents: agents.filter((agent) => agent.isSubagent).length,
+    running: running.length,
+    subagents: running.filter((agent) => agent.isSubagent).length,
     groups: [...groups.values()].sort(
       (a, b) => b.count - a.count || (a.model ?? "").localeCompare(b.model ?? ""),
     ),
     outputTokensPerSecond: sumOrNull(agents.map((agent) => agent.outputTokensPerSecond)),
     burnTokensPerSecond: sumOrNull(agents.map((agent) => agent.burnTokensPerSecond)),
-    sessionTokens: sumOrNull(agents.map((agent) => agent.sessionTokens)),
-    measuredAgents: agents.filter((agent) => agent.outputTokensPerSecond !== null).length,
+    sessionTokens: sumOrNull(running.map((agent) => agent.sessionTokens)),
+    measuredAgents: running.filter((agent) => agent.outputTokensPerSecond !== null).length,
     windowMs: snapshot?.windowMs ?? null,
     unavailableSources: snapshot?.sources.filter((source) => source.status === "unavailable") ?? [],
     serverReported: snapshot !== null,

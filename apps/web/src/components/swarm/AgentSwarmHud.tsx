@@ -98,7 +98,7 @@ function Figure({ label, value, detail }: { label: string; value: string; detail
 }
 
 function AgentRow({ agent }: { readonly agent: SwarmViewAgent }) {
-  const flowing = (agent.outputTokensPerSecond ?? 0) > 0;
+  const flowing = !agent.finishing && (agent.outputTokensPerSecond ?? 0) > 0;
   const content = (
     <>
       <span className="relative flex size-7 shrink-0 items-center justify-center rounded-lg border border-border bg-background">
@@ -115,6 +115,11 @@ function AgentRow({ agent }: { readonly agent: SwarmViewAgent }) {
           {agent.isSubagent ? (
             <span className="shrink-0 rounded bg-muted px-1 text-3xs text-muted-foreground">
               sub
+            </span>
+          ) : null}
+          {agent.finishing ? (
+            <span className="shrink-0 rounded bg-muted px-1 text-3xs text-muted-foreground">
+              just finished
             </span>
           ) : null}
         </span>

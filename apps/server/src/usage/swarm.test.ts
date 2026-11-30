@@ -26,7 +26,7 @@ const event = (
 });
 
 describe("workingSwarmSessions", () => {
-  it("keeps sessions mid-turn and drops ones that stopped or ended", () => {
+  it("keeps sessions mid-turn, marks fresh stops finishing, drops old stops", () => {
     const sessions = workingSwarmSessions(
       [
         event({ sessionId: "working", event: "sessionStart", at: NOW - 120_000, cwd: "/p/a" }),
@@ -36,11 +36,16 @@ describe("workingSwarmSessions", () => {
         event({ sessionId: "ended", event: "promptSubmit", at: NOW - 50_000 }),
         event({ sessionId: "ended", event: "sessionEnd", at: NOW - 10_000 }),
         event({ sessionId: "opened", event: "sessionStart", at: NOW - 5_000 }),
+        event({ sessionId: "old", event: "promptSubmit", at: NOW - 90_000 }),
+        event({ sessionId: "old", event: "stop", at: NOW - 45_000 }),
       ],
       NOW,
     );
-    expect(sessions.map((session) => session.sessionId)).toEqual(["working"]);
-    expect(sessions[0]).toMatchObject({
+    const states = Object.fromEntries(
+      sessions.map((session) => [session.sessionId, session.state]),
+    );
+    expect(states).toEqual({ working: "running", stopped: "finishing", ended: "finishing" });
+    expect(sessions.find((session) => session.sessionId === "working")).toMatchObject({
       provider: "claude",
       startedAtMs: NOW - 120_000,
       lastEventMs: NOW - 30_000,

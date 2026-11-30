@@ -1253,7 +1253,8 @@ export const make = Effect.gen(function* () {
         candidate.transcriptPath ??
         (provider === "codex" ? yield* findCodexRollout(candidate.sessionId, nowMs) : null);
       const info = transcriptPath === null ? null : yield* statSwarmFile(transcriptPath);
-      if (!isSwarmSessionLive(candidate, info?.mtimeMs ?? null, nowMs)) continue;
+      const finishing = candidate.state === "finishing";
+      if (!finishing && !isSwarmSessionLive(candidate, info?.mtimeMs ?? null, nowMs)) continue;
       const format = provider === "cursor" ? undefined : transcriptFormats.get(provider);
       let rates: SwarmTokenRates | null = null;
       if (format !== undefined && transcriptPath !== null && info !== null) {
@@ -1261,6 +1262,8 @@ export const make = Effect.gen(function* () {
         const samples = yield* readSwarmSamples(transcriptPath, format, info);
         if (samples !== null) rates = swarmTokenRates(samples, nowMs, candidate.startedAtMs);
       }
+      // A finished session matters only for the tokens its last reply adds to the window.
+      if (finishing && !(rates !== null && rates.burnTokensPerSecond > 0)) continue;
       if (
         format !== undefined &&
         rates === null &&
@@ -1272,6 +1275,7 @@ export const make = Effect.gen(function* () {
       agents.push({
         key,
         kind: "session",
+        state: candidate.state,
         provider,
         sessionId: candidate.sessionId,
         parentSessionId: null,
@@ -1282,7 +1286,9 @@ export const make = Effect.gen(function* () {
         ...tokenFields(rates),
       });
 
-      if (provider !== "claude" || transcriptPath === null || format === undefined) continue;
+      if (finishing || provider !== "claude" || transcriptPath === null || format === undefined) {
+        continue;
+      }
       const subagentDir = claudeSubagentDirectory(transcriptPath, path.sep);
       if (subagentDir === null) continue;
       const names = yield* fileSystem
@@ -1305,6 +1311,7 @@ export const make = Effect.gen(function* () {
         agents.push({
           key: `${key}:${agentId}`,
           kind: "subagent",
+          state: "running",
           provider,
           sessionId: agentId,
           parentSessionId: candidate.sessionId,

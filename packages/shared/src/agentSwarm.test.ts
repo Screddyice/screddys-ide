@@ -12,6 +12,7 @@ import {
 const agent = (overrides: Partial<SwarmAgent> & Pick<SwarmAgent, "sessionId">): SwarmAgent => ({
   key: `claude:${overrides.sessionId}`,
   kind: "session",
+  state: "running",
   provider: "claude",
   parentSessionId: null,
   model: "claude-opus-5-5",
@@ -158,5 +159,25 @@ describe("burn presentation", () => {
     expect(formatTokensPerSecond(4.25)).toBe("4.3 tok/s");
     expect(formatTokensPerSecond(312.4)).toBe("312 tok/s");
     expect(formatTokensPerSecond(1_250)).toBe("1.3k tok/s");
+  });
+
+  it("counts a just-finished agent's last reply in the rate but not as running", () => {
+    const view = buildSwarmView(
+      snapshot([
+        agent({ sessionId: "live", outputTokensPerSecond: 10, burnTokensPerSecond: 12 }),
+        agent({
+          sessionId: "done",
+          state: "finishing",
+          outputTokensPerSecond: 30,
+          burnTokensPerSecond: 40,
+        }),
+      ]),
+      [],
+    );
+    expect(view.running).toBe(1);
+    expect(view.outputTokensPerSecond).toBe(40);
+    expect(view.burnTokensPerSecond).toBe(52);
+    expect(view.agents.map((entry) => entry.finishing)).toEqual([false, true]);
+    expect(view.groups.reduce((sum, group) => sum + group.count, 0)).toBe(1);
   });
 });

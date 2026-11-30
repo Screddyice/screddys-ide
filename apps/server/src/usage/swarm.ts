@@ -22,6 +22,7 @@ export interface SwarmCandidate {
   readonly cwd: string | null;
   readonly model: string | null;
   readonly transcriptPath: string | null;
+  readonly state: "running" | "finishing";
 }
 
 const nonEmpty = (value: string | undefined) => (value?.trim() ? value.trim() : null);
@@ -36,7 +37,10 @@ function swarmProvider(event: Pick<AgentSyncEvent, "provider" | "transcriptPath"
   return event.provider;
 }
 
-/** Agent Sync sessions whose latest turn started and has not stopped, newest first. */
+/**
+ * Agent Sync sessions whose latest turn started and has not stopped, plus sessions whose turn
+ * ended inside the rate window (`finishing`), newest first.
+ */
 export function workingSwarmSessions(
   events: readonly AgentSyncEvent[],
   nowMs: number,
@@ -52,7 +56,16 @@ export function workingSwarmSessions(
   for (const list of bySession.values()) {
     list.sort((a, b) => a.at - b.at);
     const last = list.at(-1)!;
-    if (last.event !== "promptSubmit" || nowMs - last.at > WORKING_PREFILTER_MS) continue;
+    const age = nowMs - last.at;
+    const state =
+      last.event === "promptSubmit"
+        ? age <= WORKING_PREFILTER_MS
+          ? "running"
+          : null
+        : age <= SWARM_WINDOW_MS && list.some((event) => event.event === "promptSubmit")
+          ? "finishing"
+          : null;
+    if (state === null) continue;
     let cwd: string | null = null;
     let model: string | null = null;
     let transcriptPath: string | null = null;
@@ -69,6 +82,7 @@ export function workingSwarmSessions(
       cwd,
       model,
       transcriptPath,
+      state,
     });
   }
   return working.sort((a, b) => b.lastEventMs - a.lastEventMs);
