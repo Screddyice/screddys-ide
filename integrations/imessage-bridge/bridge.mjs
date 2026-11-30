@@ -46,14 +46,34 @@ import {
   flushProactiveQueue,
   proactiveEventId,
   eventNeedsYou,
-  ACTIVE_RUN_STATUSES,
+  isOperatorThread,
+  modelCatalog,
+  modelDisplayName,
+  modelsListText,
+  modelMatchText,
+  matchModel,
+  catalogEntry,
+  fallbackModel,
+  switchPlan,
+  switchedText,
+  handoffMessage,
+  friendlyFailureText,
+  isSwitchConfirmation,
+  SWITCHABLE_FAILURES,
 } from "./core.mjs";
 
 const MAX_BODY_BYTES = 1024 * 1024;
 const SEEN_LIMIT = 500;
 const AUTOPILOT_INTERVAL_MS = 20_000;
+const OFFER_TTL_MS = 30 * 60 * 1000;
 
 const log = (line) => console.log(`[imessage-bridge] ${line}`);
+
+/** The bridge's only ways out: the t3 CLI and BlueBubbles. Tests swap these for fakes. */
+export const bridgeIo = {
+  runT3: (...args) => spawnT3(...args),
+  sendText: (...args) => sendBlueBubblesText(...args),
+};
 
 function readConfig() {
   const home = NodeOS.homedir();
@@ -87,11 +107,18 @@ function webhookPath(config) {
   return `/bluebubbles/${config.webhookToken}`;
 }
 
-/** Thread map, conversation memory and proactive queue, kept across restarts. */
-function bridgeState(path) {
+/**
+ * Thread map, conversation memory, model choice, operator-thread registry and proactive queue,
+ * kept across restarts. `operatorThreads` lists every thread the bridge made for your texting
+ * chat, so status texts, wrap-ups and digests can leave them out.
+ */
+export function bridgeState(path) {
   let data = {
     chats: {},
     conversations: {},
+    models: {},
+    offers: {},
+    operatorThreads: [],
     proactive: { sent: [], queue: [], seen: null },
   };
   try {
@@ -99,6 +126,9 @@ function bridgeState(path) {
     data = {
       chats: raw.chats ?? {},
       conversations: raw.conversations ?? {},
+      models: raw.models ?? {},
+      offers: raw.offers ?? {},
+      operatorThreads: Array.isArray(raw.operatorThreads) ? raw.operatorThreads : [],
       proactive: {
         sent: Array.isArray(raw.proactive?.sent) ? raw.proactive.sent : [],
         queue: Array.isArray(raw.proactive?.queue) ? raw.proactive.queue : [],
@@ -119,14 +149,46 @@ function bridgeState(path) {
       data.chats[chatGuid] = threadId;
       save();
     },
+    /** Drops the thread binding but keeps the conversation, so the next thread can pick it up. */
+    unbind: (chatGuid) => {
+      delete data.chats[chatGuid];
+      save();
+    },
     clear: (chatGuid) => {
       delete data.chats[chatGuid];
       delete data.conversations[chatGuid];
+      delete data.offers[chatGuid];
       save();
     },
     conversation: (chatGuid) => loadConversation(data.conversations[chatGuid]),
     setConversation: (chatGuid, memory) => {
       data.conversations[chatGuid] = memory;
+      save();
+    },
+    model: (chatGuid) => data.models[chatGuid],
+    setModel: (chatGuid, selection) => {
+      data.models[chatGuid] = selection;
+      save();
+    },
+    offer: (chatGuid) => {
+      const offer = data.offers[chatGuid];
+      return offer && Date.now() - offer.at <= OFFER_TTL_MS ? offer : undefined;
+    },
+    setOffer: (chatGuid, offer) => {
+      if (offer) data.offers[chatGuid] = { ...offer, at: Date.now() };
+      else delete data.offers[chatGuid];
+      save();
+    },
+    /** Every operator thread, including ones bound before the registry existed. */
+    operatorIds: () => [
+      ...new Set([
+        ...data.operatorThreads.map((entry) => entry.threadId),
+        ...Object.values(data.chats).filter((id) => typeof id === "string"),
+      ]),
+    ],
+    addOperator: (threadId, selection) => {
+      if (!threadId || data.operatorThreads.some((entry) => entry.threadId === threadId)) return;
+      data.operatorThreads.push({ threadId, ...selection, createdAt: new Date().toISOString() });
       save();
     },
     proactive: () => data.proactive,
@@ -137,8 +199,8 @@ function bridgeState(path) {
   };
 }
 
-async function collectIdeState(config, assistantThreadId) {
-  const listed = await runT3(config, [
+async function listAllThreads(config) {
+  const listed = await bridgeIo.runT3(config, [
     "thread",
     "list",
     "--all-projects",
@@ -148,20 +210,57 @@ async function collectIdeState(config, assistantThreadId) {
     "--log-level",
     "error",
   ]);
-  let threads = [];
   try {
     const data = JSON.parse(listed.stdout.trim().split("\n").at(-1) ?? "");
-    if (Array.isArray(data)) threads = data;
+    return Array.isArray(data) ? data : [];
   } catch {
-    threads = [];
+    return [];
   }
+}
+
+/** The models Screddy can start a thread on, read live from the server; undefined if it can't say. */
+async function readCatalog(config) {
+  const ran = await bridgeIo.runT3(config, [
+    "thread",
+    "models",
+    "--json",
+    "--base-dir",
+    config.baseDir,
+    "--log-level",
+    "error",
+  ]);
+  try {
+    const data = JSON.parse(ran.stdout.trim().split("\n").at(-1) ?? "");
+    return Array.isArray(data) ? modelCatalog(data) : undefined;
+  } catch {
+    log(
+      `could not read the model list: ${ran.stderr.trim().split("\n").at(-1) || `exit ${ran.code}`}`,
+    );
+    return undefined;
+  }
+}
+
+/** The provider and model the chat is on: the saved choice, else what its thread runs. */
+async function currentSelection(context, key) {
+  const saved = context.threads.model?.(key);
+  const threadId = context.threads.get(key);
+  if (!threadId) return saved;
+  const thread = (await listAllThreads(context.config)).find((item) => item.threadId === threadId);
+  if (thread?.providerInstanceId && thread.model) {
+    return { provider: thread.providerInstanceId, model: thread.model };
+  }
+  return saved;
+}
+
+async function collectIdeState(config, operatorThreadIds) {
+  const threads = await listAllThreads(config);
   const pending = [];
   const finished = [];
   const now = Date.now();
   const windowMs = 12 * 60 * 60 * 1000;
   for (const thread of threads) {
     const title = (thread.title ?? "").trim() || "Untitled thread";
-    if (thread.threadId === assistantThreadId || title === OPERATOR_TITLE) continue;
+    if (isOperatorThread({ threadId: thread.threadId, title }, operatorThreadIds)) continue;
     if (isInternalWork(title, thread.goal ?? "")) continue;
     if (thread.status === "waiting") {
       pending.push({
@@ -188,7 +287,7 @@ async function collectIdeState(config, assistantThreadId) {
     }
   }
   return ideStateFromThreads(threads, {
-    assistantThreadIds: assistantThreadId ? [assistantThreadId] : [],
+    assistantThreadIds: operatorThreadIds,
     pending,
     finished,
   });
@@ -209,7 +308,7 @@ function threadTimestamp(thread) {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-function runT3(config, args, stdin) {
+function spawnT3(config, args, stdin) {
   return new Promise((resolve) => {
     const [command, ...prefix] = config.t3Command;
     const child = NodeChildProcess.spawn(command, [...prefix, ...args], {
@@ -281,7 +380,7 @@ async function resolveReplyChatGuid(config, password, incomingChatGuid) {
   return preferredReplyChatGuid(config, incomingChatGuid);
 }
 
-async function sendText(config, password, incomingChatGuid, message, outbound) {
+async function sendBlueBubblesText(config, password, incomingChatGuid, message, outbound) {
   const chatGuid = await resolveReplyChatGuid(config, password, incomingChatGuid);
   // Record the text before the request so a webhook cannot race the reply.
   outbound?.remember(chatGuid, message);
@@ -323,7 +422,7 @@ async function replyParts(context, incomingChatGuid, memoryKey, text, options) {
   const { config, password, outbound, threads } = context;
   const parts = outgoingParts(text, options);
   for (const part of parts) {
-    await sendText(config, password, incomingChatGuid, part, outbound);
+    await bridgeIo.sendText(config, password, incomingChatGuid, part, outbound);
     if (memoryKey && threads.setConversation) {
       threads.setConversation(
         memoryKey,
@@ -339,12 +438,150 @@ function rememberUser(threads, key, memory, text) {
   threads.setConversation(key, recordTurn(memory, "user", text, Date.now()));
 }
 
-async function handle(context, incoming) {
-  const { config, password, threads, brief } = context;
+/**
+ * Moves the texting chat to `entry`. Same provider: switches the thread in place when the
+ * server allows it. Otherwise starts a new "Texting assistant" thread on that model, opening
+ * with the brief and a summary of the conversation, and binds the chat to it. With `userText`
+ * the new thread answers it and that answer is returned; without it, the switch returns at once.
+ */
+async function switchModel(context, key, entry, { userText } = {}) {
+  const { config, threads, brief, bridgeRuns } = context;
+  const selection = { provider: entry.provider, model: entry.model };
+  const currentThread = threads.get(key);
+  const current = await currentSelection(context, key);
+  const plan = currentThread ? switchPlan(current, selection) : "newThread";
+  if (plan === "same") {
+    threads.setModel(key, selection);
+    return { ok: true, text: `You're already on ${modelDisplayName(entry)}.` };
+  }
+  if (plan === "configure") {
+    const ran = await bridgeIo.runT3(config, [
+      "thread",
+      "configure",
+      currentThread,
+      "--provider",
+      entry.provider,
+      "--model",
+      entry.model,
+      "--json",
+      "--base-dir",
+      config.baseDir,
+      "--log-level",
+      "error",
+    ]);
+    if (ran.code === 0) {
+      threads.setModel(key, selection);
+      if (!userText) return { ok: true, text: switchedText(entry, false) };
+      const sent = await bridgeIo.runT3(
+        config,
+        threadArgs(config, { kind: "send", threadId: currentThread }),
+        userText,
+      );
+      bridgeRuns.add(runIdFromRun(sent.stdout));
+      return { ok: true, result: replyFromRun(sent), entry };
+    }
+    log(
+      `switching in place failed, starting a new thread: ${ran.stderr.trim().split("\n").at(-1) || `exit ${ran.code}`}`,
+    );
+  }
+  const memory = threads.conversation(key);
+  const ideState = await collectIdeState(config, threads.operatorIds());
+  const catalog = (await readCatalog(config)) ?? [];
+  const from = current ? catalogEntry(catalog, current) : undefined;
+  const message = handoffMessage({
+    brief,
+    summary: memory.summary,
+    turns: memory.turns,
+    ideState,
+    userText,
+    from: from ? modelDisplayName(from) : current?.provider,
+    to: modelDisplayName(entry),
+  });
+  const action = { kind: "new", title: OPERATOR_TITLE, model: selection, wait: Boolean(userText) };
+  const ran = await bridgeIo.runT3(config, threadArgs(config, action), message);
+  bridgeRuns.add(runIdFromRun(ran.stdout));
+  let threadId;
+  try {
+    threadId = JSON.parse(ran.stdout.trim().split("\n").at(-1) ?? "")?.threadId;
+  } catch {
+    threadId = undefined;
+  }
+  if (typeof threadId !== "string") {
+    const result = replyFromRun(ran);
+    log(
+      `could not start a thread on ${entry.provider}/${entry.model}: ${result.detail ?? "no thread id"}`,
+    );
+    return { ok: false, result };
+  }
+  threads.set(key, threadId);
+  threads.setModel(key, selection);
+  threads.addOperator(threadId, selection);
+  const carried = Boolean(memory.summary || memory.turns.length);
+  return userText
+    ? { ok: true, result: replyFromRun(ran), entry, carried }
+    : { ok: true, text: switchedText(entry, carried) };
+}
+
+/**
+ * Answers a failed run in plain words. Offers the best other provider, which "yes" or "switch"
+ * accepts, or with `autoFallback` on switches right away and says so.
+ */
+async function answerFailure(context, key, result, userText, reply) {
+  const { config, threads } = context;
+  log(`a run failed (${result.failure}): ${result.detail ?? ""}`);
+  if (result.failure === "unknownThread") {
+    threads.unbind(key);
+    return reply(friendlyFailureText("unknownThread"));
+  }
+  const current = await currentSelection(context, key);
+  const catalog = (await readCatalog(config)) ?? [];
+  const failedName = current
+    ? (catalogEntry(catalog, current)?.providerName ??
+      catalog.find((e) => e.provider === current.provider)?.providerName)
+    : undefined;
+  const alternative =
+    config.operator && SWITCHABLE_FAILURES.has(result.failure)
+      ? fallbackModel(catalog, current?.provider)
+      : undefined;
+  if (alternative && config.autoFallback && userText) {
+    const switched = await switchModel(context, key, alternative, { userText });
+    if (switched.ok && switched.result && !switched.result.failure) {
+      const why = friendlyFailureText(result.failure, { provider: failedName }).replace(
+        /\s*Try again in a bit\.$/u,
+        "",
+      );
+      await reply(`${why} So I switched to ${modelDisplayName(alternative)}.`);
+      return reply(switched.result.text);
+    }
+  }
+  if (alternative) {
+    threads.setOffer(key, { provider: alternative.provider, model: alternative.model });
+  }
+  return reply(
+    friendlyFailureText(result.failure, {
+      provider: failedName,
+      alternative: alternative ? modelDisplayName(alternative) : undefined,
+    }),
+  );
+}
+
+export async function handle(context, incoming) {
+  const { config, threads, brief } = context;
   const command = parseCommand(incoming.text);
   const key = threadKey(config, incoming.chatGuid);
   const reply = (text, options) => replyParts(context, incoming.chatGuid, key, text, options);
   const memory = threads.conversation ? threads.conversation(key) : { summary: "", turns: [] };
+
+  const offer = threads.offer?.(key);
+  if (offer) threads.setOffer(key, undefined);
+  if (offer && command.kind === "send" && isSwitchConfirmation(incoming.text)) {
+    rememberUser(threads, key, memory, incoming.text);
+    const catalog = (await readCatalog(config)) ?? [];
+    const entry = catalogEntry(catalog, offer);
+    if (!entry) return reply("That model isn't available anymore. Text models to see what is.");
+    const switched = await switchModel(context, key, entry);
+    return reply(switched.ok ? switched.text : "I couldn't switch just now. Try again in a bit.");
+  }
 
   if (command.kind === "help") {
     rememberUser(threads, key, memory, incoming.text);
@@ -358,23 +595,43 @@ async function handle(context, incoming) {
         : "OK. Start the next thread with new: <task>.",
     );
   }
+  if (command.kind === "models" || command.kind === "use") {
+    rememberUser(threads, key, memory, incoming.text);
+    if (!config.operator) return reply("Switching models works with the texting assistant on.");
+    const catalog = await readCatalog(config);
+    if (!catalog) {
+      return reply(
+        "I couldn't read the model list from Screddy just now. Make sure it's open and up to date.",
+      );
+    }
+    const current = await currentSelection(context, key);
+    if (command.kind === "models") return reply(modelsListText(catalog, current));
+    const match = matchModel(catalog, command.query, current);
+    if (match.kind !== "match") return reply(modelMatchText(match, catalog));
+    const switched = await switchModel(context, key, match.entry);
+    return reply(switched.ok ? switched.text : "I couldn't switch just now. Try again in a bit.");
+  }
 
   const current = threads.get(key);
-  const ideState = await collectIdeState(config, current);
+  const operatorIds = threads.operatorIds?.() ?? (current ? [current] : []);
+  const ideState = await collectIdeState(config, operatorIds);
 
   if (command.kind === "status") {
     rememberUser(threads, key, memory, incoming.text);
     return reply(naturalStatusTexts(ideState).join("\n\n"));
   }
 
-  const action = routeText(
+  const routed = routeText(
     config,
     command,
     current,
     brief,
     config.operator ? { summary: memory.summary, turns: memory.turns, ideState } : undefined,
   );
-  if (!action) return reply("No current thread. Text new: <task> to start one, or help.");
+  if (!routed) return reply("No current thread. Text new: <task> to start one, or help.");
+  const isOperatorStart = routed.kind === "new" && routed.title === OPERATOR_TITLE;
+  const action =
+    isOperatorStart && threads.model?.(key) ? { ...routed, model: threads.model(key) } : routed;
 
   if (threads.setConversation && command.kind === "send") {
     threads.setConversation(key, recordTurn(memory, "user", incoming.text, Date.now()));
@@ -389,10 +646,16 @@ async function handle(context, incoming) {
   if (action.kind === "new" && !config.operator) {
     await reply("Started. I'll text you when the agent finishes.");
   }
-  const ran = await runT3(config, args, action.message);
+  const ran = await bridgeIo.runT3(config, args, action.message);
   context.bridgeRuns.add(runIdFromRun(ran.stdout));
   const result = replyFromRun(ran);
-  if (result.threadId) threads.set(key, result.threadId);
+  if (result.threadId) {
+    threads.set(key, result.threadId);
+    if (isOperatorStart) threads.addOperator?.(result.threadId, action.model ?? {});
+  }
+  if (result.failure && command.kind === "send") {
+    return answerFailure(context, key, result, incoming.text, reply);
+  }
   return reply(result.text);
 }
 
@@ -434,22 +697,22 @@ function startAutopilot(context, enqueue) {
     if (decision.action === "drop") return;
     if (decision.action === "queue") {
       persistProactive({
-        queue: [
-          ...(state.queue ?? []),
-          { event: packed, text, queuedAt: Date.now() },
-        ],
+        queue: [...(state.queue ?? []), { event: packed, text, queuedAt: Date.now() }],
       });
       return;
     }
     if (!isMeaningfulProactiveEvent(packed)) return;
-    const snapshot = ideState ?? (await collectIdeState(config, threads.get(chatGuid)));
+    const snapshot = ideState ?? (await collectIdeState(config, threads.operatorIds()));
     const parts = naturalStatusTexts(applyProactiveEvent(snapshot, packed, text));
     if (parts.length === 0) return;
     for (const part of parts) {
-      await sendText(config, password, chatGuid, part, outbound);
+      await bridgeIo.sendText(config, password, chatGuid, part, outbound);
       if (threads.setConversation) {
         const key = threadKey(config, chatGuid);
-        threads.setConversation(key, recordTurn(threads.conversation(key), "assistant", part, Date.now()));
+        threads.setConversation(
+          key,
+          recordTurn(threads.conversation(key), "assistant", part, Date.now()),
+        );
       }
     }
     persistProactive({
@@ -470,7 +733,7 @@ function startAutopilot(context, enqueue) {
 
   // Reports the assistant wrote on its own, such as a swarm's, when its parts finished.
   const textAssistantReports = async (thread) => {
-    const shown = await runT3(config, [
+    const shown = await bridgeIo.runT3(config, [
       "thread",
       "show",
       thread.threadId,
@@ -498,7 +761,8 @@ function startAutopilot(context, enqueue) {
       await deliver(
         {
           threadId: thread.threadId,
-          title: thread.title,
+          // The report is the assistant talking, not work; its own chat never shows up as a title.
+          title: "",
           latestRunId: report.runId,
           kind: "completed",
           needsYou: /\b(need you|waiting|approv|sign-in|sign in|question)\b/i.test(report.text),
@@ -509,7 +773,7 @@ function startAutopilot(context, enqueue) {
   };
 
   const tick = async () => {
-    const listed = await runT3(config, [
+    const listed = await bridgeIo.runT3(config, [
       "thread",
       "list",
       "--all-projects",
@@ -540,11 +804,19 @@ function startAutopilot(context, enqueue) {
       await textAssistantReports(assistantThread);
     }
     if (assistantThread) lastAssistantRun = settledAssistantRun(assistantThread, lastAssistantRun);
-    const next = autopilotChanges(list, seen, assistant ? [assistant] : []);
+    const operatorIds = threads.operatorIds();
+    // Every operator chat is private texting, never work to wrap up.
+    const next = autopilotChanges(
+      list.filter((thread) => !isOperatorThread(thread, operatorIds)),
+      seen,
+      operatorIds,
+    );
     seen = next.seen;
     persistProactive({ seen });
-    const memory = threads.conversation ? threads.conversation(chatGuid) : { summary: "", turns: [] };
-    const ideState = await collectIdeState(config, assistant);
+    const memory = threads.conversation
+      ? threads.conversation(chatGuid)
+      : { summary: "", turns: [] };
+    const ideState = await collectIdeState(config, operatorIds);
     for (const trigger of next.triggers) {
       const action = routeText(
         config,
@@ -553,10 +825,24 @@ function startAutopilot(context, enqueue) {
         brief,
         { summary: memory.summary, turns: memory.turns, ideState },
       );
-      const ran = await runT3(config, threadArgs(config, action), action.message);
+      const isStart = action.kind === "new";
+      const model = isStart ? threads.model(chatGuid) : undefined;
+      const ran = await bridgeIo.runT3(
+        config,
+        threadArgs(config, model ? { ...action, model } : action),
+        action.message,
+      );
       bridgeRuns.add(runIdFromRun(ran.stdout));
       const result = replyFromRun(ran);
-      if (result.threadId) threads.set(chatGuid, result.threadId);
+      if (result.threadId) {
+        threads.set(chatGuid, result.threadId);
+        if (isStart) threads.addOperator(result.threadId, model ?? {});
+      }
+      if (result.failure) {
+        // Your next text gets the plain-words error and the switch offer; autopilot stays quiet.
+        log(`autopilot's assistant run failed (${result.failure}): ${result.detail ?? ""}`);
+        continue;
+      }
       const text = autopilotText(result.text);
       if (text) {
         await deliver(

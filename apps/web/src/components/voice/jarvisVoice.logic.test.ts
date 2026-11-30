@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { findTextingAssistant, jarvisAvailability } from "./jarvisVoice.logic";
+import {
+  findTextingAssistant,
+  isTextingAssistantThread,
+  jarvisAvailability,
+} from "./jarvisVoice.logic";
 
 describe("findTextingAssistant", () => {
   const chat = (id: string, title: string, archived = false) => ({
@@ -22,6 +26,17 @@ describe("findTextingAssistant", () => {
 
   it("finds nothing when there's no assistant chat", () => {
     expect(findTextingAssistant([chat("a", "texting assistant notes")])).toBeUndefined();
+  });
+});
+
+describe("isTextingAssistantThread", () => {
+  it.each([
+    ["Texting assistant", true],
+    [" texting Assistant ", true],
+    ["texting assistant notes", false],
+    ["Fix the build", false],
+  ])("%s → %s", (title, expected) => {
+    expect(isTextingAssistantThread({ title })).toBe(expected);
   });
 });
 

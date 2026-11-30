@@ -50,6 +50,21 @@ import {
   proactiveEventId,
   batchProactiveEvents,
   runningSyncAgents,
+  classifyFailure,
+  friendlyFailureText,
+  isSwitchConfirmation,
+  isOperatorThread,
+  modelCatalog,
+  modelDisplayName,
+  matchModel,
+  modelsListText,
+  modelMatchText,
+  fallbackModel,
+  switchPlan,
+  handoffMessage,
+  switchedText,
+  formatIdeState,
+  HELP_TEXT,
 } from "./core.mjs";
 
 const home = "/fixture";
@@ -293,6 +308,15 @@ describe("parseCommand", () => {
     ["new nebos:", { kind: "help" }],
     ["looks good, ship it", { kind: "send", message: "looks good, ship it" }],
     ["newsletter idea: x", { kind: "send", message: "newsletter idea: x" }],
+    ["models", { kind: "models" }],
+    ["What models can I use?", { kind: "models" }],
+    ["Use Claude", { kind: "use", query: "Claude" }],
+    ["use grok.", { kind: "use", query: "grok" }],
+    ["switch to claude sonnet", { kind: "use", query: "claude sonnet" }],
+    [
+      "use the staging database for the migration test",
+      { kind: "send", message: "use the staging database for the migration test" },
+    ],
   ])("%s", (text, expected) => {
     expect(parseCommand(text)).toEqual(expected);
   });
@@ -332,6 +356,32 @@ describe("threadArgs", () => {
     ]);
   });
 
+  it("starts on a chosen provider and model, and can skip waiting for the first run", () => {
+    const args = threadArgs(config, {
+      kind: "new",
+      title: "Texting assistant",
+      model: { provider: "claudeAgent", model: "claude-sonnet-4-5" },
+      wait: false,
+    });
+    expect(args).toEqual([
+      "thread",
+      "start",
+      "/fixture/projects/app",
+      "--title",
+      "Texting assistant",
+      "--provider",
+      "claudeAgent",
+      "--model",
+      "claude-sonnet-4-5",
+      "-",
+      "--json",
+      "--base-dir",
+      "/fixture/.screddys-ide",
+      "--log-level",
+      "error",
+    ]);
+  });
+
   it("rejects a project name that is not configured and actions that run no thread", () => {
     expect(() => threadArgs(config, { kind: "new", project: "other", message: "hi" })).toThrow(
       /other/,
@@ -363,13 +413,31 @@ describe("replyFromRun", () => {
     });
     expect(
       replyFromRun(run(1, { ...done, status: "failed", reply: null, error: "Out of credits" })),
-    ).toEqual({ threadId: "t-1", text: "The run stopped (failed): Out of credits" });
+    ).toEqual({
+      threadId: "t-1",
+      failure: "rateLimit",
+      detail: "Out of credits",
+      text: "The assistant hit its usage limit for now. Try again in a bit.",
+    });
     expect(
       replyFromRun(run(1, null, "No running T3 Code server uses /x. Start T3 Code.\n")),
     ).toEqual({
       threadId: undefined,
-      text: "Screddy couldn't run that: No running T3 Code server uses /x. Start T3 Code.",
+      failure: "unavailable",
+      detail: "No running T3 Code server uses /x. Start T3 Code.",
+      text: "Screddy isn't reachable right now. Make sure it's open, then try again.",
     });
+  });
+
+  it("never texts a raw error, id or stack trace", () => {
+    const raw =
+      "Error: session/load failed for 0b6f3c2e-1d2a-4f5b-9c8d-7e6f5a4b3c2d at Object.<anonymous> (/Users/x/app.js:12:3)";
+    const { text, failure } = replyFromRun(
+      run(1, { threadId: "t-1", runId: "r", status: "failed", reply: null, error: raw }),
+    );
+    expect(failure).toBe("other");
+    expect(text).toBe("That didn't work on Screddy's side. Try again in a bit.");
+    expect(hasInternalIds(text)).toBe(false);
   });
 
   it("shortens long replies", () => {
@@ -429,7 +497,9 @@ describe("routeText", () => {
   const brief = "You are my texting assistant.";
 
   it("starts the assistant chat with its brief from your first plain text", () => {
-    expect(routeText(assistant, parseCommand("can you check the login page?"), undefined, brief)).toEqual({
+    expect(
+      routeText(assistant, parseCommand("can you check the login page?"), undefined, brief),
+    ).toEqual({
       kind: "new",
       project: undefined,
       title: "Texting assistant",
@@ -620,6 +690,28 @@ describe("autopilot", () => {
     const next = autopilotChanges(threads, seen, ["op"]);
     expect(next.triggers).toEqual([]);
     expect(next.seen["t-1"]).toBe("run-1");
+  });
+
+  it("never wakes the assistant for internal checks or other texting-assistant chats", () => {
+    const titles = [
+      "Grok session check (auto test)",
+      "SCR-30 install check",
+      "Texting assistant",
+      "Claude texting assistant check",
+      "Canary: grok provider",
+    ];
+    const threads = titles.map((title, index) =>
+      thread({ threadId: `i-${index}`, title, latestRunId: "run-2" }),
+    );
+    const seen = Object.fromEntries(threads.map((item) => [item.threadId, "run-1"]));
+    const next = autopilotChanges(
+      [...threads, thread({ latestRunId: "run-2" })],
+      { ...seen, "t-1": "run-1" },
+      [],
+    );
+    expect(next.triggers.map((trigger) => trigger.threadId)).toEqual(["t-1"]);
+    // Still recorded, so a later real run is measured from here.
+    expect(next.seen["i-0"]).toBe("run-2");
   });
 
   it("tells the assistant which chat finished and how to answer", () => {
@@ -825,7 +917,9 @@ describe("stripMarkdown and splitPlainTexts", () => {
     expect(
       stripMarkdown("See [Texting assistant](t3-thread://v2/abc?mcp:foo) and **the login page**."),
     ).toBe("See Texting assistant and the login page.");
-    expect(stripMarkdown("Read https://example.com/pr/1 please").replace(/ +/g, " ")).toBe("Read please");
+    expect(stripMarkdown("Read https://example.com/pr/1 please").replace(/ +/g, " ")).toBe(
+      "Read please",
+    );
   });
 
   it("splits a status answer into separate texts on --- or a blank line", () => {
@@ -1038,10 +1132,16 @@ describe("proactive texts", () => {
       action: "send",
       reason: "now",
     });
-    const flushed = flushProactiveQueue([{ event: done, text: "The login page just finished." }], morning);
+    const flushed = flushProactiveQueue(
+      [{ event: done, text: "The login page just finished." }],
+      morning,
+    );
     expect(flushed.send).toHaveLength(1);
     expect(flushed.queue).toEqual([]);
-    const held = flushProactiveQueue([{ event: done, text: "The login page just finished." }], late);
+    const held = flushProactiveQueue(
+      [{ event: done, text: "The login page just finished." }],
+      late,
+    );
     expect(held.send).toEqual([]);
     expect(held.queue).toHaveLength(1);
   });
@@ -1064,7 +1164,9 @@ describe("proactive texts", () => {
       { threadId: "t-2", kind: "waiting", needsYou: true },
       { threadId: "t-3", kind: "failed" },
     ]);
-    expect(batches.map((batch) => [batch.urgency, batch.events.map((event) => event.threadId)])).toEqual([
+    expect(
+      batches.map((batch) => [batch.urgency, batch.events.map((event) => event.threadId)]),
+    ).toEqual([
       ["urgent", ["t-2"]],
       ["normal", ["t-1", "t-3"]],
     ]);
@@ -1086,14 +1188,15 @@ describe("runningSyncAgents", () => {
   });
 });
 
-
 describe("plain-language status texts", () => {
   it("rejects leftover internal IDs, links, paths and entry counts", () => {
     expect(hasInternalIds("I just completed the SCR-30 install check.")).toBe(true);
     expect(hasInternalIds("See t3-thread://v2/abc?mcp:foo for the chat.")).toBe(true);
     expect(hasInternalIds("The delegated count came back as 7 entries.")).toBe(true);
     expect(hasInternalIds("Wrote /Users/screddy/projects/SRC/screddys-ide/README.md")).toBe(true);
-    expect(hasInternalIds("One agent is running. The login page is rebuilding the app.")).toBe(false);
+    expect(hasInternalIds("One agent is running. The login page is rebuilding the app.")).toBe(
+      false,
+    );
     expect(
       sanitizePlainText(
         "I just completed the SCR-30 install check. The delegated count came back as 7 entries and nothing was changed. See [chat](t3-thread://v2/abc) in /Users/screddy/projects/app.",
@@ -1168,12 +1271,15 @@ describe("plain-language status texts", () => {
   it("sends the help menu only for the exact help command, never from a status-like question", () => {
     expect(parseCommand("help")).toEqual({ kind: "help" });
     expect(parseCommand("?")).toEqual({ kind: "help" });
-    expect(parseCommand("Can you help me see what's running on my IDE")).toEqual({ kind: "status" });
+    expect(parseCommand("Can you help me see what's running on my IDE")).toEqual({
+      kind: "status",
+    });
     expect(parseCommand("please help me fix the login page").kind).toBe("send");
     expect(looksLikeHelpMenu("Text me to drive Screddy:\nnew: <task> — start a thread")).toBe(true);
     expect(outgoingParts("Text me to drive Screddy:\nnew: <task> — start a thread")).toEqual([]);
     expect(
-      outgoingParts("Text me to drive Screddy:\nnew: <task> — start a thread", { allowHelp: true }).length,
+      outgoingParts("Text me to drive Screddy:\nnew: <task> — start a thread", { allowHelp: true })
+        .length,
     ).toBeGreaterThan(0);
   });
 });
@@ -1181,10 +1287,43 @@ describe("plain-language status texts", () => {
 describe("meaningful proactive events", () => {
   const morning = new Date("2026-12-01T15:15:00Z");
 
+  it.each([
+    "Grok session check (auto test)",
+    "SCR-30 install check",
+    "Session check",
+    "Auto-test: provider login",
+    "Canary deploy for the bridge",
+    "Probe MCP tools",
+    "Smoke test after release",
+    "Health check",
+    "Texting assistant",
+    "texting assistant",
+    "Grok texting assistant check",
+    "SCR-41",
+  ])("treats %s as internal work", (title) => {
+    expect(isInternalWork(title)).toBe(true);
+    expect(isMeaningfulProactiveEvent({ kind: "completed", title, text: "All done." })).toBe(false);
+  });
+
+  it.each([
+    "SCR-41 Add model switching to the iMessage bridge",
+    "Fix the billing page",
+    "Texting assistant onboarding copy",
+  ])("keeps %s as real work", (title) => {
+    expect(isInternalWork(title, "Shipped the PR.")).toBe(false);
+  });
+
+  it("only treats check words in a title as internal, not in a real task's goal", () => {
+    expect(isInternalWork("Billing page", "Add a health check to the deploy")).toBe(false);
+  });
+
   it("treats install checks, probes and entry counts as internal, not user-facing work", () => {
-    expect(isInternalWork("SCR-30 install check: delegate", "The delegated count came back as 7 entries")).toBe(
-      true,
-    );
+    expect(
+      isInternalWork(
+        "SCR-30 install check: delegate",
+        "The delegated count came back as 7 entries",
+      ),
+    ).toBe(true);
     expect(isInternalWork("rebuild the login page", "The login page is live")).toBe(false);
     expect(
       isMeaningfulProactiveEvent({
@@ -1228,7 +1367,9 @@ describe("meaningful proactive events", () => {
       title: "Login page",
       text: "The login page is live.",
     };
-    expect(proactiveDecision({ enabled: true, event: login, text: login.text, now: morning })).toEqual({
+    expect(
+      proactiveDecision({ enabled: true, event: login, text: login.text, now: morning }),
+    ).toEqual({
       action: "send",
       reason: "now",
     });
@@ -1253,7 +1394,290 @@ describe("operator brief voice", () => {
     expect(brief).toMatch(/no markdown/i);
     expect(brief).toContain("[context]");
     expect(brief).toContain("what about the second one?");
-    expect(brief).toContain('Don\'t send filler like "Okay, I\'ll look into it"');
+    expect(brief).toContain("Don't send filler like \"Okay, I'll look into it\"");
     expect(brief).toContain("`corpus_search`");
+  });
+});
+
+describe("switching models", () => {
+  const providers = [
+    {
+      providerInstanceId: "grok",
+      driverKind: "grok",
+      displayName: "Grok",
+      models: [{ id: "grok-4" }, { id: "grok-code-fast", label: "Grok Code Fast" }],
+      constraints: [],
+    },
+    {
+      providerInstanceId: "claudeAgent",
+      driverKind: "claudeAgent",
+      displayName: "Claude",
+      models: [
+        { id: "claude-sonnet-4-5", label: "Claude Sonnet 4.5" },
+        { id: "claude-opus-4-1", label: "Claude Opus 4.1" },
+      ],
+      constraints: [],
+    },
+    {
+      providerInstanceId: "codex",
+      driverKind: "codex",
+      displayName: null,
+      models: [{ id: "gpt-5-codex", label: "GPT-5 Codex" }],
+      constraints: [],
+    },
+    {
+      providerInstanceId: "cursor",
+      driverKind: "cursor",
+      displayName: "Cursor",
+      models: [{ id: "sonnet-4.5", label: "Sonnet 4.5" }],
+      constraints: ["Cursor is not signed in."],
+    },
+  ];
+  const catalog = modelCatalog(providers);
+  const pick = (query: string, current?: { provider: string; model: string }) => {
+    const result = matchModel(catalog, query, current);
+    return result.kind === "match" ? `${result.entry.provider}/${result.entry.model}` : result.kind;
+  };
+
+  it("reads every provider and model the server lists, with friendly names", () => {
+    expect(catalog.map((entry) => `${entry.provider}/${entry.model}`)).toEqual([
+      "grok/grok-4",
+      "grok/grok-code-fast",
+      "claudeAgent/claude-sonnet-4-5",
+      "claudeAgent/claude-opus-4-1",
+      "codex/gpt-5-codex",
+      "cursor/sonnet-4.5",
+    ]);
+    expect(modelDisplayName(catalog[2])).toBe("Claude Sonnet 4.5");
+    expect(modelDisplayName(catalog[0])).toBe("Grok 4");
+    expect(catalog[4].providerName).toBe("Codex");
+    expect(modelDisplayName(catalog[5])).toBe("Cursor Sonnet 4.5");
+  });
+
+  it("matches providers, models and display names without caring about case or typos", () => {
+    expect(pick("claude")).toBe("claudeAgent/claude-sonnet-4-5");
+    expect(pick("CLAUDE", { provider: "claudeAgent", model: "claude-opus-4-1" })).toBe(
+      "claudeAgent/claude-opus-4-1",
+    );
+    expect(pick("grok")).toBe("grok/grok-4");
+    expect(pick("opus")).toBe("claudeAgent/claude-opus-4-1");
+    expect(pick("claude opus")).toBe("claudeAgent/claude-opus-4-1");
+    expect(pick("claude-sonnet-4-5")).toBe("claudeAgent/claude-sonnet-4-5");
+    expect(pick("Grok Code Fast")).toBe("grok/grok-code-fast");
+    expect(pick("codex")).toBe("codex/gpt-5-codex");
+    expect(pick("gpt 5")).toBe("codex/gpt-5-codex");
+    expect(pick("llama")).toBe("none");
+  });
+
+  it("skips providers that can't run right now, and says what's close or available", () => {
+    // Only Cursor has a bare "sonnet-4.5", but Cursor isn't signed in.
+    expect(pick("sonnet")).toBe("claudeAgent/claude-sonnet-4-5");
+    const typo = matchModel(catalog, "claud");
+    expect(typo.kind).toBe("match");
+    const near = matchModel(catalog, "clade opsu");
+    expect(modelMatchText(near, catalog)).toBe(
+      "I couldn't find that model. Did you mean Claude Opus 4.1?",
+    );
+    expect(modelMatchText(matchModel(catalog, "llama"), catalog)).toBe(
+      "I couldn't find that model. You can use Grok, Claude, Codex or Cursor. Text models for the full list.",
+    );
+  });
+
+  it("asks which one when a name fits several providers", () => {
+    const shared = modelCatalog([providers[1], { ...providers[3], constraints: [] }]);
+    const result = matchModel(shared, "sonnet");
+    expect(result.kind).toBe("ambiguous");
+    expect(modelMatchText(result, shared)).toBe(
+      "Did you mean Claude Sonnet 4.5 or Cursor Sonnet 4.5?",
+    );
+  });
+
+  it("lists models in plain text with the current one marked", () => {
+    const text = modelsListText(catalog, { provider: "grok", model: "grok-4" });
+    expect(text).toContain("You're on Grok 4.");
+    expect(text).toContain("Grok: grok-4 (current), Grok Code Fast");
+    expect(text).toContain("Cursor (not ready right now): Sonnet 4.5");
+    expect(text).toContain("use claude");
+    expect(hasInternalIds(text)).toBe(false);
+  });
+
+  it("switches in place on the same provider and starts a new thread across providers", () => {
+    const grok = { provider: "grok", model: "grok-4" };
+    expect(switchPlan(grok, { provider: "grok", model: "grok-4" })).toBe("same");
+    expect(switchPlan(grok, { provider: "grok", model: "grok-code-fast" })).toBe("configure");
+    expect(switchPlan(grok, { provider: "claudeAgent", model: "claude-sonnet-4-5" })).toBe(
+      "newThread",
+    );
+    expect(switchPlan(undefined, grok)).toBe("newThread");
+    expect(switchedText(catalog[2], true)).toBe(
+      "Switched to Claude Sonnet 4.5. I carried over what we were talking about.",
+    );
+  });
+
+  it("opens the new thread with the brief and a summary of the recent conversation", () => {
+    const turns = Array.from({ length: 20 }, (_, index) => ({
+      role: index % 2 === 0 ? ("user" as const) : ("assistant" as const),
+      text: `turn ${index}`,
+    }));
+    const message = handoffMessage({
+      brief: "You are Shawn's assistant.",
+      summary: "Earlier we fixed the login page.",
+      turns,
+      from: "Grok grok-4",
+      to: "Claude Sonnet 4.5",
+    });
+    expect(message.startsWith("You are Shawn's assistant.")).toBe(true);
+    expect(message).toContain("from Grok grok-4 to you (Claude Sonnet 4.5)");
+    expect(message).toContain("Earlier we fixed the login page.");
+    expect(message).toContain("turn 19");
+    expect(message).not.toContain("turn 7\n");
+    expect(message).toContain("Reply with only NONE");
+    const answering = handoffMessage({ turns, userText: "what's next?", to: "Claude" });
+    expect(answering.endsWith("My text: what's next?")).toBe(true);
+  });
+
+  it("offers the first usable other provider after a failure", () => {
+    expect(fallbackModel(catalog, "grok")?.provider).toBe("claudeAgent");
+    expect(fallbackModel(catalog, "claudeAgent")?.provider).toBe("grok");
+    expect(fallbackModel(modelCatalog([providers[0]]), "grok")).toBeUndefined();
+  });
+
+  it("lists the new commands in help", () => {
+    expect(HELP_TEXT).toContain("models");
+    expect(HELP_TEXT).toContain("use <model or provider>");
+  });
+});
+
+describe("plain-English errors", () => {
+  it.each([
+    ["Authentication required", "auth"],
+    ["session/load returned 'Authentication required'", "auth"],
+    ["Your session has expired. Please log in again.", "auth"],
+    ["HTTP 401 Unauthorized", "auth"],
+    ["Rate limit exceeded, retry after 30s", "rateLimit"],
+    ["429 Too Many Requests", "rateLimit"],
+    ["The request timed out after 600000ms", "timeout"],
+    ["Thread thread-123 not found", "unknownThread"],
+    ["'abc' is not a thread id.", "unknownThread"],
+    ["Provider grok is not installed", "unavailable"],
+    ["connect ECONNREFUSED 127.0.0.1:3773", "unavailable"],
+    ["Something odd happened", "other"],
+  ])("%s is %s", (detail, kind) => {
+    expect(classifyFailure(detail)).toBe(kind);
+  });
+
+  it("names the provider and offers the best other one", () => {
+    expect(
+      friendlyFailureText("auth", { provider: "Grok", alternative: "Claude Sonnet 4.5" }),
+    ).toBe("Grok needs you to sign in again in Screddy. Want me to switch to Claude Sonnet 4.5?");
+    expect(friendlyFailureText("rateLimit", { provider: "Grok", alternative: "Claude" })).toBe(
+      "Grok hit its usage limit for now. Want me to switch to Claude?",
+    );
+    expect(friendlyFailureText("timeout", { provider: "Grok" })).toBe(
+      "Grok took too long to answer. Try again in a bit.",
+    );
+    expect(friendlyFailureText("unavailable", { provider: "Grok", alternative: "Claude" })).toBe(
+      "Grok isn't available in Screddy right now. Want me to switch to Claude?",
+    );
+    expect(friendlyFailureText("unknownThread")).toBe(
+      "I lost track of our chat in Screddy, so your next text starts a fresh one.",
+    );
+  });
+
+  it.each(["yes", "Yes!", "switch", "yes please", "ok switch", "sure", "go ahead"])(
+    "%s accepts the switch offer",
+    (text) => {
+      expect(isSwitchConfirmation(text)).toBe(true);
+    },
+  );
+
+  it.each(["no", "use grok", "yes but first check the login page", "what?"])(
+    "%s does not accept the switch offer",
+    (text) => {
+      expect(isSwitchConfirmation(text)).toBe(false);
+    },
+  );
+
+  it("reads the autoFallback flag, off by default", () => {
+    expect(config.autoFallback).toBe(false);
+    const raw = {
+      blueBubblesUrl: "http://127.0.0.1:1234",
+      blueBubblesPasswordFile: "/fixture/pw",
+      webhookToken: "a".repeat(32),
+      allowedSenders: ["+15555550123"],
+      defaultProject: "/fixture/projects/app",
+    };
+    expect(loadConfig({ ...raw, autoFallback: true }, home).autoFallback).toBe(true);
+    expect(() => loadConfig({ ...raw, autoFallback: "yes" }, home)).toThrow(/autoFallback/);
+  });
+});
+
+describe("the operator chat stays out of work reports", () => {
+  // A thread the bridge made after a model switch, before its title synced: only the registry knows it.
+  const operatorIds = ["op-grok", "op-claude"];
+  const threads = [
+    {
+      threadId: "op-grok",
+      title: "Texting assistant",
+      status: "running",
+      goal: "Chat with Shawn about the login page",
+    },
+    {
+      threadId: "op-claude",
+      title: "Untitled thread",
+      status: "waiting",
+      goal: "Shawn's private texts",
+    },
+    { threadId: "old-op", title: "Texting assistant", status: "waiting" },
+    {
+      threadId: "w-1",
+      title: "Billing page",
+      status: "running",
+      goal: "shipping the billing page",
+    },
+  ];
+
+  it("recognises operator threads by registry or by title", () => {
+    expect(isOperatorThread(threads[0], [])).toBe(true);
+    expect(isOperatorThread(threads[1], operatorIds)).toBe(true);
+    expect(isOperatorThread(threads[1], [])).toBe(false);
+    expect(isOperatorThread(threads[2], [])).toBe(true);
+    expect(isOperatorThread(threads[3], operatorIds)).toBe(false);
+  });
+
+  it("leaves every operator thread out of status digests and the agent count", () => {
+    const state = ideStateFromThreads(threads, {
+      assistantThreadIds: operatorIds,
+      pending: [{ title: "Texting assistant", need: "it's waiting for you" }],
+      finished: [{ title: "Texting assistant", outcome: "Talked about the login page" }],
+    });
+    expect(state.work.map((thread) => thread.threadId)).toEqual(["w-1"]);
+    expect(state.agentCount).toBe(1);
+    const texts = naturalStatusTexts(state).join("\n");
+    expect(texts).toContain("Billing page");
+    expect(texts).not.toMatch(/texting assistant|login page|private texts/i);
+    const pack = formatIdeState(state);
+    expect(pack).not.toMatch(/- Texting assistant|private texts|Untitled thread/);
+  });
+
+  it("drops proactive wrap-ups about the operator chat", () => {
+    for (const title of ["Texting assistant", "Grok texting assistant check"]) {
+      expect(
+        isMeaningfulProactiveEvent({ kind: "completed", title, text: "Shawn asked about lunch." }),
+      ).toBe(false);
+    }
+  });
+
+  it("never wakes the assistant for any operator thread", () => {
+    const list = threads.map((thread) => ({
+      ...thread,
+      status: "completed",
+      latestRunId: "run-2",
+      settled: false,
+      snoozed: false,
+    }));
+    const seen = Object.fromEntries(list.map((thread) => [thread.threadId, "run-1"]));
+    const next = autopilotChanges(list, seen, operatorIds);
+    expect(next.triggers.map((trigger) => trigger.threadId)).toEqual(["w-1"]);
   });
 });

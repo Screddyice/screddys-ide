@@ -10,6 +10,8 @@ export const HELP_TEXT = [
   "new: <task> — start a thread in your default project",
   "new <project>: <task> — start one in a named project",
   "status — what's running, in a few short texts",
+  "models — the models you can switch to",
+  "use <model or provider> — switch models, such as use claude or use grok",
   "forget — stop sending texts to the current thread",
   "Anything else goes to the current thread.",
 ].join("\n");
@@ -93,6 +95,9 @@ export function loadConfig(raw, home) {
   if (raw.autopilot === true && raw.operator !== true) {
     fail("autopilot", "needs operator on, because the assistant chat decides each next step");
   }
+  if (raw.autoFallback !== undefined && typeof raw.autoFallback !== "boolean") {
+    fail("autoFallback", "must be true or false");
+  }
   if (raw.proactive !== undefined && typeof raw.proactive !== "boolean") {
     fail("proactive", "must be true or false");
   }
@@ -115,6 +120,7 @@ export function loadConfig(raw, home) {
     operator: raw.operator === true,
     autopilot: raw.autopilot === true,
     proactive,
+    autoFallback: raw.autoFallback === true,
     jevCommand: raw.jevCommand === undefined ? undefined : absolute(raw.jevCommand, "jevCommand"),
   };
 }
@@ -214,7 +220,11 @@ export function senderFromMessage(data) {
 export function isReactionMessage(data, type) {
   if (typeof type === "string" && /reaction|tapback/i.test(type)) return true;
   const associated = data?.associated_message_type ?? data?.associatedMessageType;
-  if (typeof associated === "number" && Math.abs(associated) >= 2000 && Math.abs(associated) < 3000) {
+  if (
+    typeof associated === "number" &&
+    Math.abs(associated) >= 2000 &&
+    Math.abs(associated) < 3000
+  ) {
     return true;
   }
   if (typeof associated === "string" && /^(200[0-9]|2[0-9]{3})$/.test(associated)) return true;
@@ -289,11 +299,22 @@ export function recentTextLog({ windowMs = 30_000, now = Date.now } = {}) {
   };
 }
 
+const MODELS_COMMAND =
+  /^(?:models|list models|what models(?: can i use| are there)?|which models(?: can i use)?)$/u;
+const USE_COMMAND = /^(?:use|switch to)\s+(.+)$/iu;
+// "use the staging db for this" is a task, not a model name.
+const USE_MAX_WORDS = 4;
+
 export function parseCommand(text) {
   const lower = text.trim().toLowerCase();
   if (lower === "help" || lower === "?") return { kind: "help" };
   if (lower === "status" || isStatusQuestion(text)) return { kind: "status" };
   if (lower === "forget") return { kind: "forget" };
+  if (MODELS_COMMAND.test(lower.replace(/[?.!]+$/u, ""))) return { kind: "models" };
+  const use = USE_COMMAND.exec(text.trim().replace(/[?.!]+$/u, ""));
+  if (use && use[1].trim().split(/\s+/u).length <= USE_MAX_WORDS) {
+    return { kind: "use", query: use[1].trim() };
+  }
   const start = /^new(?:\s+([\w.-]+))?\s*:\s*([\s\S]*)$/i.exec(text.trim());
   if (start) {
     const message = start[2].trim();
@@ -330,15 +351,14 @@ export function routeText(config, command, current, brief, context) {
     project: undefined,
     title: OPERATOR_TITLE,
     message:
-      context === undefined
-        ? `${brief.trim()}\n\n---\n\nMy text: ${command.message}`
-        : packed,
+      context === undefined ? `${brief.trim()}\n\n---\n\nMy text: ${command.message}` : packed,
   };
 }
 
 export function threadArgs(config, action) {
   // Without --log-level the CLI can print migration logs to stdout ahead of its JSON.
-  const tail = ["-", "--wait", "--json", "--base-dir", config.baseDir, "--log-level", "error"];
+  const wait = action.wait === false ? [] : ["--wait"];
+  const tail = ["-", ...wait, "--json", "--base-dir", config.baseDir, "--log-level", "error"];
   if (action.kind === "send") return ["thread", "send", action.threadId, ...tail];
   if (action.kind !== "new") throw new Error(`"${action.kind}" does not run a thread.`);
   let project = config.defaultProject;
@@ -348,7 +368,10 @@ export function threadArgs(config, action) {
       throw new Error(`No project named "${action.project}" in the bridge config.`);
   }
   const title = action.title ? ["--title", action.title] : [];
-  return ["thread", "start", project, ...title, ...tail];
+  const model = action.model
+    ? ["--provider", action.model.provider, "--model", action.model.model]
+    : [];
+  return ["thread", "start", project, ...title, ...model, ...tail];
 }
 
 const shorten = (text) =>
@@ -357,6 +380,7 @@ const shorten = (text) =>
 /**
  * Turns a finished `t3 thread … --wait --json` into the text to send back.
  * Exit 2 means the agent is waiting for an answer; exit 1 with no JSON means the CLI itself failed.
+ * A failure carries `failure` (its kind) and `detail` for the log; `text` never holds raw errors.
  */
 export function replyFromRun({ code, stdout, stderr }) {
   // The result is the last line; anything a log printed before it is skipped.
@@ -370,7 +394,8 @@ export function replyFromRun({ code, stdout, stderr }) {
   const threadId = typeof result?.threadId === "string" ? result.threadId : undefined;
   if (result === undefined) {
     const detail = stderr.trim().split("\n").at(-1) || `t3 exited with code ${code}`;
-    return { threadId, text: `Screddy couldn't run that: ${detail}` };
+    const failure = classifyFailure(detail);
+    return { threadId, failure, detail, text: friendlyFailureText(failure) };
   }
   if (code === 2 || result.status === "waiting") {
     return { threadId, text: "The agent is waiting for your answer. Open Screddy to respond." };
@@ -378,8 +403,91 @@ export function replyFromRun({ code, stdout, stderr }) {
   if (result.status === "completed") {
     return { threadId, text: shorten(result.reply?.trim() || "Done, with no reply text.") };
   }
-  const reason = result.error ? `: ${result.error}` : ".";
-  return { threadId, text: shorten(`The run stopped (${result.status})${reason}`) };
+  const detail = typeof result.error === "string" ? result.error : "";
+  const failure = classifyFailure(detail);
+  if (failure !== "other") {
+    return { threadId, failure, detail, text: friendlyFailureText(failure) };
+  }
+  return {
+    threadId,
+    failure,
+    detail,
+    text:
+      result.status === "interrupted"
+        ? "That run was stopped before it finished."
+        : "That didn't work on Screddy's side. Try again in a bit.",
+  };
+}
+
+const FAILURE_PATTERNS = [
+  {
+    kind: "auth",
+    pattern:
+      /authenticat|not (?:signed|logged) in|sign[ -]?in|log ?in required|unauthori[sz]ed|\b401\b|session (?:has )?expired|token (?:has )?expired|credentials? (?:expired|missing|invalid)/iu,
+  },
+  {
+    kind: "rateLimit",
+    pattern:
+      /rate[ -]?limit|too many requests|\b429\b|quota|usage limit|out of credits|overloaded/iu,
+  },
+  { kind: "timeout", pattern: /timed? ?out|timeout|deadline exceeded|ETIMEDOUT/iu },
+  {
+    kind: "unknownThread",
+    pattern:
+      /(?:thread|chat)\b.*\b(?:not found|does not exist|doesn't exist|unknown)|is not a thread id|unknown thread|no such thread/iu,
+  },
+  {
+    kind: "unavailable",
+    pattern:
+      /unavailable|not available|not installed|not enabled|is disabled|ECONNREFUSED|ENOENT|No running T3 Code server|could not reach|unreachable|provider .*(?:missing|failed to start)/iu,
+  },
+];
+
+/** What kind of failure an error line is: auth, rateLimit, timeout, unknownThread, unavailable or other. */
+export function classifyFailure(detail) {
+  const text = String(detail ?? "");
+  return FAILURE_PATTERNS.find(({ pattern }) => pattern.test(text))?.kind ?? "other";
+}
+
+/**
+ * The plain text for a failure. With `provider` it names who failed; with `alternative`
+ * it offers to switch, which a "yes" or "switch" accepts.
+ */
+export function friendlyFailureText(kind, { provider, alternative } = {}) {
+  const who = provider || "The assistant";
+  const offer = alternative ? ` Want me to switch to ${alternative}?` : "";
+  switch (kind) {
+    case "auth":
+      return `${who} needs you to sign in again in Screddy.${offer}`;
+    case "rateLimit":
+      return `${who} hit its usage limit for now.${offer || " Try again in a bit."}`;
+    case "timeout":
+      return `${who} took too long to answer.${offer || " Try again in a bit."}`;
+    case "unavailable":
+      return provider
+        ? `${provider} isn't available in Screddy right now.${offer}`
+        : "Screddy isn't reachable right now. Make sure it's open, then try again.";
+    case "unknownThread":
+      return "I lost track of our chat in Screddy, so your next text starts a fresh one.";
+    default:
+      return `That didn't work on Screddy's side.${offer || " Try again in a bit."}`;
+  }
+}
+
+/** Failures another provider could get past, so a switch is worth offering. */
+export const SWITCHABLE_FAILURES = new Set([
+  "auth",
+  "rateLimit",
+  "timeout",
+  "unavailable",
+  "other",
+]);
+
+/** True for a short yes to "Want me to switch to …?". */
+export function isSwitchConfirmation(text) {
+  return /^(?:y|yes|yeah|yep|yup|sure|ok|okay|please|do it|go ahead|switch)(?:[ ,]+(?:please|switch|do it|go ahead|switch it|thanks))*[.!]*$/iu.test(
+    String(text ?? "").trim(),
+  );
 }
 
 /** The run id a finished `t3 thread … --json` printed on its last line. */
@@ -471,7 +579,7 @@ export function autopilotChanges(threads, seen, skip) {
       continue;
     }
     if (!AUTOPILOT_STATUSES.has(thread.status)) continue;
-    if (seen && seen[thread.threadId] !== thread.latestRunId) {
+    if (seen && seen[thread.threadId] !== thread.latestRunId && !isInternalWork(thread.title)) {
       triggers.push({
         threadId: thread.threadId,
         title: thread.title,
@@ -530,7 +638,6 @@ export function keyedQueue() {
     return run;
   };
 }
-
 
 /** Running or waiting chats, matching the statuses the Agent Swarm sidebar treats as active. */
 export const ACTIVE_RUN_STATUSES = new Set([
@@ -693,20 +800,54 @@ export function looksLikeHelpMenu(text) {
 }
 
 /**
- * Internal probes, tool checks and install checks are not user-facing work.
- * A real task that happens to mention a ticket key is still meaningful.
+ * Titles of internal work: probes, canaries, auto tests, session, install, smoke and health
+ * checks, and any texting-assistant chat. Matched against the title only, so a task that merely
+ * mentions one of these words in its goal is still real work.
+ */
+export const INTERNAL_TITLE_PATTERNS = [
+  /\btool check\b/iu,
+  /\binstall check\b/iu,
+  /\bsession check\b/iu,
+  /\bauto[ -]?tests?\b/iu,
+  /\bcanar(?:y|ies)\b/iu,
+  /\bprobes?\b/iu,
+  /\bsmoke[ -]?(?:tests?|checks?)\b/iu,
+  /\bhealth[ -]?checks?\b/iu,
+  /\bmemsync probe\b/iu,
+  /\bcorpus tool\b/iu,
+  /\bjev tool\b/iu,
+  /\bdelegated count\b/iu,
+  /^\s*texting assistant\s*$/iu,
+  /texting assistant check\s*$/iu,
+  /^\s*SCR-\d+\s*$/iu,
+];
+
+/** Phrases in a title or its text that only internal checks produce. */
+const INTERNAL_TEXT_PATTERNS = [
+  /\b(?:tool check|install check|memsync probe|corpus tool|jev tool|delegated count|smoke (?:test|check))\b/iu,
+];
+
+/** True for the iMessage operator chat: a registered operator thread, or one titled "Texting assistant". */
+export function isOperatorThread(thread, operatorThreadIds = []) {
+  if (!thread) return false;
+  if (operatorThreadIds.includes(thread.threadId)) return true;
+  return (
+    String(thread.title ?? "")
+      .trim()
+      .toLowerCase() === OPERATOR_TITLE.toLowerCase()
+  );
+}
+
+/**
+ * Internal probes, tool checks, install checks and texting-assistant chats are not
+ * user-facing work. A real task that happens to mention a ticket key is still meaningful.
  */
 export function isInternalWork(title = "", text = "") {
-  const s = `${title}\n${text}`;
-  if (
-    /\b(tool check|install check|memsync probe|corpus tool|jev tool|delegated count|smoke (?:test|check))\b/i.test(
-      s,
-    )
-  ) {
-    return true;
-  }
+  const name = String(title ?? "");
+  if (INTERNAL_TITLE_PATTERNS.some((pattern) => pattern.test(name))) return true;
+  const s = `${name}\n${text ?? ""}`;
+  if (INTERNAL_TEXT_PATTERNS.some((pattern) => pattern.test(s))) return true;
   if (/\bnothing was changed\b/i.test(s) && /\bno pull request\b/i.test(s)) return true;
-  if (/^\s*SCR-\d+\s*$/i.test(String(title ?? "").trim())) return true;
   return false;
 }
 
@@ -751,7 +892,7 @@ export function ideStateFromThreads(
   for (const thread of threads ?? []) {
     if (!ACTIVE_RUN_STATUSES.has(thread.status)) continue;
     const title = (thread.title ?? "").trim() || "Untitled thread";
-    const isAssistant = assistantIds.has(thread.threadId) || title === OPERATOR_TITLE;
+    const isAssistant = isOperatorThread({ threadId: thread.threadId, title }, [...assistantIds]);
     const internal = isInternalWork(title, thread.goal ?? "");
     running.push({
       threadId: thread.threadId,
@@ -761,8 +902,7 @@ export function ideStateFromThreads(
       status: thread.status,
       isAssistant,
       internal,
-      isSubagent:
-        Boolean(thread.parentThreadId) || thread.relationshipToParent === "subagent",
+      isSubagent: Boolean(thread.parentThreadId) || thread.relationshipToParent === "subagent",
     });
   }
   const work = running.filter((thread) => !thread.isAssistant && !thread.internal);
@@ -770,7 +910,8 @@ export function ideStateFromThreads(
   const waiting = [];
   const needScore = (need) => {
     if (/approv/i.test(need) || /sign[ -]?in/i.test(need)) return 3;
-    if (/answer|question|decision/i.test(need) && !/^it's waiting for an answer$/i.test(need)) return 2;
+    if (/answer|question|decision/i.test(need) && !/^it's waiting for an answer$/i.test(need))
+      return 2;
     return 1;
   };
   const addNeed = (title, need) => {
@@ -841,7 +982,10 @@ const needAction = (item) => {
     return `answer a question on ${named}`;
   }
   if (need) {
-    const cleaned = need.replace(/^(it needs|it's waiting for|its waiting for|waiting for)\s+/iu, "");
+    const cleaned = need.replace(
+      /^(it needs|it's waiting for|its waiting for|waiting for)\s+/iu,
+      "",
+    );
     return `${cleaned} for ${named}`;
   }
   return `step in on ${named}`;
@@ -859,7 +1003,8 @@ const describeFinished = (item) => {
 export function formatIdeState(state) {
   if (!state) return "No live IDE state was available.";
   const lines = [];
-  const work = (state.work ?? (state.threads ?? []).filter((thread) => !thread.isAssistant && !thread.internal));
+  const work =
+    state.work ?? (state.threads ?? []).filter((thread) => !thread.isAssistant && !thread.internal);
   const working = work.filter((thread) => thread.status !== "waiting");
   const assistant = (state.threads ?? []).find((thread) => thread.isAssistant);
   if (working.length === 0) {
@@ -868,7 +1013,8 @@ export function formatIdeState(state) {
     lines.push("Running threads:");
     for (const thread of working) {
       const project = thread.project ? ` in ${thread.project}` : "";
-      const goal = thread.goal && thread.goal !== thread.title ? `: ${sanitizePlainText(thread.goal)}` : "";
+      const goal =
+        thread.goal && thread.goal !== thread.title ? `: ${sanitizePlainText(thread.goal)}` : "";
       lines.push(`- ${humanizeTitle(thread.title)}${project} (${thread.status})${goal}`);
     }
   }
@@ -892,7 +1038,8 @@ export function formatIdeState(state) {
   if (!state.waiting?.length) lines.push("Waiting on Shawn: nothing.");
   else {
     lines.push("Waiting on Shawn:");
-    for (const item of state.waiting) lines.push(`- ${humanizeTitle(item.title)}: ${sanitizePlainText(item.need)}`);
+    for (const item of state.waiting)
+      lines.push(`- ${humanizeTitle(item.title)}: ${sanitizePlainText(item.need)}`);
   }
   return lines.join("\n");
 }
@@ -929,7 +1076,9 @@ export function naturalStatusTexts(state) {
       : remaining.length === 1
         ? `${sanitizePlainText(remaining[0].leftover || `${humanizeTitle(remaining[0].title)} is still left`)}.`
         : `${capCount(remaining.length)} things are left. ${remaining
-            .map((item) => sanitizePlainText(item.leftover || `${humanizeTitle(item.title)} is still left`))
+            .map((item) =>
+              sanitizePlainText(item.leftover || `${humanizeTitle(item.title)} is still left`),
+            )
             .map((part) => (part.endsWith(".") ? part : `${part}.`))
             .join(" ")}`;
 
@@ -943,7 +1092,9 @@ export function naturalStatusTexts(state) {
             .map((item) => `I need you to ${needAction(item)}.`)
             .join(" ")}`;
 
-  return [workingText, finishedText, leftText, needText].map((part) => sanitizePlainText(part)).filter(Boolean);
+  return [workingText, finishedText, leftText, needText]
+    .map((part) => sanitizePlainText(part))
+    .filter(Boolean);
 }
 
 /** Fold a just-happened event into a snapshot so a proactive burst uses the same four texts. */
@@ -1190,4 +1341,235 @@ export function runningSyncAgents(
     }
   }
   return count;
+}
+
+const titleCase = (value) =>
+  String(value ?? "")
+    .replace(/([a-z])([A-Z])/gu, "$1 $2")
+    .replace(/[-_]+/gu, " ")
+    .replace(/\b\w/gu, (c) => c.toUpperCase())
+    .trim();
+
+/**
+ * Flattens `t3 thread models --json` (the server's provider capabilities) into one entry per
+ * model, in the server's order, which lists each provider's preferred models first.
+ */
+export function modelCatalog(providers) {
+  const entries = [];
+  for (const provider of Array.isArray(providers) ? providers : []) {
+    const id = provider?.providerInstanceId;
+    if (typeof id !== "string" || !id) continue;
+    const providerName = provider.displayName?.trim() || titleCase(provider.driverKind ?? id);
+    const usable = !Array.isArray(provider.constraints) || provider.constraints.length === 0;
+    for (const model of Array.isArray(provider.models) ? provider.models : []) {
+      if (typeof model?.id !== "string" || !model.id) continue;
+      entries.push({
+        provider: id,
+        driverKind: provider.driverKind ?? id,
+        providerName,
+        model: model.id,
+        label: model.label?.trim() || model.id,
+        usable,
+      });
+    }
+  }
+  return entries;
+}
+
+/** "Claude Sonnet 4.5", not "Claude claude-sonnet-4-5". */
+export function modelDisplayName(entry) {
+  if (!entry) return "that model";
+  // A bare id like "grok-4" reads as "Grok 4".
+  const label =
+    entry.label && entry.label !== entry.model
+      ? entry.label
+      : titleCase(entry.model.replace(/-/gu, " "));
+  if (label.toLowerCase().startsWith(entry.providerName.toLowerCase())) return label;
+  return `${entry.providerName} ${label}`;
+}
+
+const words = (value) =>
+  String(value ?? "")
+    .toLowerCase()
+    .replace(/([a-z])([0-9])/gu, "$1 $2")
+    .split(/[^a-z0-9.]+/u)
+    .map((word) => word.replace(/^\.+|\.+$/gu, ""))
+    .filter(Boolean);
+
+const squash = (value) =>
+  String(value ?? "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/gu, "");
+
+/** Edit distance that counts a swapped pair of letters as one typo. */
+function editDistance(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) =>
+    Array.from({ length: b.length + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0)),
+  );
+  for (let i = 1; i <= a.length; i += 1) {
+    for (let j = 1; j <= b.length; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+      }
+    }
+  }
+  return d[a.length][b.length];
+}
+
+const closeWord = (word, candidate) =>
+  candidate.startsWith(word) ||
+  (word.length >= 4 && editDistance(word, candidate) <= (word.length >= 7 ? 2 : 1));
+
+const providerWords = (entry) => [entry.provider, entry.driverKind, entry.providerName];
+
+/**
+ * What "use <query>" means: `match` (a bare provider name picks `current` on that provider, else
+ * its preferred model), `ambiguous` across providers, or `none` with the nearest suggestions.
+ */
+export function matchModel(catalog, query, current) {
+  const usable = catalog.filter((entry) => entry.usable);
+  const pool = usable.length > 0 ? usable : catalog;
+  const q = squash(query);
+  if (!q) return { kind: "none", suggestions: [] };
+  const byProvider = (entries) => {
+    const providers = [...new Set(entries.map((entry) => entry.provider))];
+    if (providers.length !== 1) return undefined;
+    const own = entries.filter((entry) => entry.provider === providers[0]);
+    return (
+      own.find(
+        (entry) => current && entry.provider === current.provider && entry.model === current.model,
+      ) ?? own[0]
+    );
+  };
+
+  const exactModel = pool.filter(
+    (entry) =>
+      squash(entry.model) === q ||
+      squash(entry.label) === q ||
+      squash(modelDisplayName(entry)) === q,
+  );
+  if (exactModel.length > 0) return { kind: "match", entry: exactModel[0] };
+
+  const exactProvider = pool.filter((entry) =>
+    providerWords(entry).some((name) => squash(name) === q),
+  );
+  const providerPick = byProvider(exactProvider);
+  if (providerPick) return { kind: "match", entry: providerPick };
+
+  const queryWords = words(query);
+  const haystack = (entry) => words([...providerWords(entry), entry.model, entry.label].join(" "));
+  const hits = pool.filter((entry) => {
+    const hay = haystack(entry);
+    return queryWords.every((word) => hay.some((candidate) => candidate.startsWith(word)));
+  });
+  if (hits.length > 0) {
+    const single = byProvider(hits);
+    if (single) return { kind: "match", entry: single };
+    return { kind: "ambiguous", options: uniqueByProvider(hits).slice(0, 3) };
+  }
+
+  const near = pool.filter((entry) => {
+    const hay = haystack(entry);
+    return queryWords.every((word) => hay.some((candidate) => closeWord(word, candidate)));
+  });
+  return { kind: "none", suggestions: uniqueByProvider(near).slice(0, 3) };
+}
+
+const uniqueByProvider = (entries) => {
+  const seen = new Set();
+  return entries.filter((entry) => {
+    if (seen.has(entry.provider)) return false;
+    seen.add(entry.provider);
+    return true;
+  });
+};
+
+/** The text for "models": what's available, one provider per line, current one marked. */
+export function modelsListText(catalog, current) {
+  if (catalog.length === 0) return "I couldn't find any models in Screddy right now.";
+  const lines = [];
+  const providers = [...new Set(catalog.map((entry) => entry.provider))];
+  for (const provider of providers) {
+    const entries = catalog.filter((entry) => entry.provider === provider);
+    const names = entries.slice(0, 4).map((entry) => {
+      const mark =
+        current && current.provider === provider && current.model === entry.model
+          ? " (current)"
+          : "";
+      return `${entry.label}${mark}`;
+    });
+    const more = entries.length > 4 ? `, and ${entries.length - 4} more` : "";
+    const off = entries[0].usable ? "" : " (not ready right now)";
+    lines.push(`${entries[0].providerName}${off}: ${names.join(", ")}${more}`);
+  }
+  const on = current ? catalogEntry(catalog, current) : undefined;
+  return [
+    current ? `You're on ${on ? modelDisplayName(on) : current.model}.` : "",
+    lines.join("\n"),
+    "Text use and a name to switch, like use claude.",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/** The catalog entry for a `{ provider, model }` binding, if the server still lists it. */
+export function catalogEntry(catalog, selection) {
+  return catalog.find(
+    (entry) => entry.provider === selection?.provider && entry.model === selection?.model,
+  );
+}
+
+/** The text for a "use" that matched nothing or too much. */
+export function modelMatchText(result, catalog) {
+  if (result.kind === "ambiguous") {
+    return `Did you mean ${orList(result.options.map(modelDisplayName))}?`;
+  }
+  if (result.suggestions?.length) {
+    return `I couldn't find that model. Did you mean ${orList(result.suggestions.map(modelDisplayName))}?`;
+  }
+  const providers = [...new Set(catalog.map((entry) => entry.providerName))];
+  return providers.length
+    ? `I couldn't find that model. You can use ${orList(providers)}. Text models for the full list.`
+    : "I couldn't find that model, and Screddy didn't list any right now.";
+}
+
+const orList = (items) =>
+  items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} or ${items.at(-1)}`;
+
+/** The best other provider to offer after `provider` failed: the first usable one in catalog order. */
+export function fallbackModel(catalog, provider) {
+  return catalog.find((entry) => entry.usable && entry.provider !== provider);
+}
+
+/** A switch is a new thread unless only the model changes on the same provider. */
+export function switchPlan(current, target) {
+  if (current && current.provider === target.provider && current.model === target.model)
+    return "same";
+  if (current && current.provider === target.provider) return "configure";
+  return "newThread";
+}
+
+/**
+ * The opening message of the thread a model switch starts: the brief, what we were talking
+ * about, and either the text to answer or a note to wait for the next one.
+ */
+export function handoffMessage({ brief = "", summary, turns = [], ideState, userText, from, to }) {
+  const recent = turns.slice(-HANDOFF_TURNS);
+  const note = `[switch] Shawn moved this texting chat ${from ? `from ${from} ` : ""}to you (${to}). Pick up where the conversation below left off.`;
+  const context = formatContext({ summary, turns: recent, ideState });
+  const ask = userText
+    ? `My text: ${userText}`
+    : "Nothing to answer yet. Reply with only NONE and wait for my next text.";
+  return [brief.trim(), brief.trim() ? "---" : "", note, context, ask].filter(Boolean).join("\n\n");
+}
+
+export const HANDOFF_TURNS = 12;
+
+/** The binding text after a switch. */
+export function switchedText(entry, carried) {
+  return carried
+    ? `Switched to ${modelDisplayName(entry)}. I carried over what we were talking about.`
+    : `Switched to ${modelDisplayName(entry)}.`;
 }
