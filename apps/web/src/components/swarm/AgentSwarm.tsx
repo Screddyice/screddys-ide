@@ -325,23 +325,18 @@ export function AgentSwarmView({
  * burn. Model logos live on the Agent Swarm page so the row stays uncrowded.
  */
 export function AgentSwarmRowLabel({ view }: { readonly view: SwarmView }) {
+  if (view.running === 0) return <span className="min-w-0 truncate">Agent Swarm</span>;
   const flowing = (view.outputTokensPerSecond ?? 0) > 0;
   const rate = view.outputTokensPerSecond;
   return (
     <span className="flex min-w-0 flex-col">
       <span className="truncate">Agent Swarm</span>
       <span className="flex min-w-0 items-center gap-1 text-2xs font-normal text-muted-foreground tabular-nums">
-        {view.running > 0 ? (
-          <>
-            <PulseDot active={flowing} className="size-1.5" />
-            <span className="truncate">
-              {view.running} {view.running === 1 ? "agent" : "agents"} running
-              {rate === null ? "" : ` · ${formatTokensPerSecond(rate)}`}
-            </span>
-          </>
-        ) : (
-          <span className="truncate">Idle</span>
-        )}
+        <PulseDot active={flowing} className="size-1.5" />
+        <span className="truncate">
+          {view.running} {view.running === 1 ? "agent" : "agents"} running
+          {rate === null ? "" : ` · ${formatTokensPerSecond(rate)}`}
+        </span>
       </span>
     </span>
   );

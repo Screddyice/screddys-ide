@@ -38,7 +38,7 @@ it.each(["/", "/usage"])("lists Usage right under Automations (at %s)", async (p
     .getByRole("link")
     .elements()
     .map((link) => link.textContent);
-  expect(names).toEqual(["Mission Control", "Automations", "Usage", "Agent SwarmIdle"]);
+  expect(names).toEqual(["Mission Control", "Automations", "Usage", "Agent Swarm"]);
   await expect
     .element(screen.getByRole("link", { name: /^Agent Swarm/ }))
     .toHaveAttribute("href", "/swarm");
