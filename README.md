@@ -58,6 +58,33 @@ Name tools to set up only some (`node integrations/agent-sync/install.mjs claude
 
 Each event adds one line to `~/.screddys-ide/userdata/agent-sync/` (or below `T3CODE_HOME`): the tool, session id, folder, model and transcript path, never your prompts or replies. Screddy uses it two ways. Usage counts Claude Code and Codex transcripts in any folder a hook reported, so a profile you never added under Usage accounts is still counted, once. And **Usage › Right now** lists **Agent sessions**: each Claude Code, Codex or Cursor session reported in the last hour (or still working, up to six hours), with its folder, model, turns and when it last reported. Cursor's token counts still come from your Cursor account, since Cursor's hooks do not report tokens. Lines older than 93 days are deleted.
 
+## Text Screddy over iMessage
+
+The iMessage bridge lets you start and steer threads by texting. It runs on the Mac that runs Screddy, next to a [BlueBubbles](https://bluebubbles.app) server, and drives Screddy through its own `t3 thread` command. Both have to be running, so texts get answers only while the Mac is awake.
+
+1. Install BlueBubbles Server and sign its Messages into an Apple ID made for Screddy, so you text Screddy like any contact. Note the server password in BlueBubbles' settings.
+2. Save the password alone in a file and run `chmod 600` on it.
+3. Create `~/.screddys-ide/imessage-bridge.json`:
+
+   ```json
+   {
+     "blueBubblesUrl": "http://127.0.0.1:1234",
+     "blueBubblesPasswordFile": "<absolute path to the password file>",
+     "webhookToken": "<output of: openssl rand -hex 24>",
+     "allowedSenders": ["+15555550123"],
+     "defaultProject": "<absolute path to your default project>",
+     "projects": { "nebos": "<absolute path to that project>" }
+   }
+   ```
+
+   `allowedSenders` lists the phone numbers or emails that may text Screddy; texts from anyone else are dropped. `t3Command` defaults to the launcher the app writes at `~/.screddys-ide/bin/t3`, and `listenPort` defaults to 4319.
+
+4. Start the bridge with `node integrations/imessage-bridge/bridge.mjs`. In BlueBubbles, open **API & Webhooks**, add a webhook for **New Messages**, and paste the URL from `node integrations/imessage-bridge/bridge.mjs webhook-url`. Keep that URL private: its token is what proves a webhook came from BlueBubbles.
+
+Text `new: <task>` to start a thread in your default project, or `new nebos: <task>` for a named one. Every other text goes to that chat's current thread, and the agent's reply comes back when the run ends. `status` shows the thread's state, `forget` detaches the chat, and `help` lists the commands. When an agent stops to ask you something, the bridge says so; answer it in Screddy.
+
+The bridge only listens on `127.0.0.1`, so BlueBubbles must run on the same Mac. To keep it running after you log out, start `bridge.mjs` from a launchd agent with `KeepAlive`.
+
 ## Build and run on Apple Silicon
 
 Use Node 26.12.1, pnpm 12.14.0, Xcode Command Line Tools, and Rust with the `aarch64-apple-darwin` target. From the repository root:
