@@ -72,12 +72,14 @@ The iMessage bridge lets you start and steer threads by texting. It runs on the 
      "blueBubblesPasswordFile": "<absolute path to the password file>",
      "webhookToken": "<output of: openssl rand -hex 24>",
      "allowedSenders": ["+15555550123"],
+     "botHandle": "<the iMessage address people text>",
+     "replyTo": "<the iMessage address that should receive replies>",
      "defaultProject": "<absolute path to your default project>",
      "projects": { "nebos": "<absolute path to that project>" }
    }
    ```
 
-   `allowedSenders` lists the phone numbers or emails that may text Screddy; texts from anyone else are dropped. `t3Command` defaults to the launcher the app writes at `~/.screddys-ide/bin/t3`, and `listenPort` defaults to 4319.
+   `allowedSenders` lists the phone numbers or emails that may text Screddy; texts from anyone else are dropped. `botHandle` is the address they text, used when that address is on the same Apple ID as the sender so the bridge can reply in that chat without looping on its own messages. `replyTo`, if set, is the address the bridge texts back to, even when that is a different 1:1 chat than the one it listened on. `t3Command` defaults to the launcher the app writes at `~/.screddys-ide/bin/t3`, and `listenPort` defaults to 4319.
 
 4. Start the bridge with `node integrations/imessage-bridge/bridge.mjs`. In BlueBubbles, open **API & Webhooks**, add a webhook for **New Messages**, and paste the URL from `node integrations/imessage-bridge/bridge.mjs webhook-url`. Keep that URL private: its token is what proves a webhook came from BlueBubbles.
 

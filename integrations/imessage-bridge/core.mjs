@@ -58,6 +58,20 @@ export function loadConfig(raw, home) {
   if (!Number.isInteger(listenPort) || listenPort < 1 || listenPort > 65535) {
     fail("listenPort", "must be a port number");
   }
+  let botHandle;
+  if (raw.botHandle !== undefined) {
+    if (typeof raw.botHandle !== "string" || !normalizeHandle(raw.botHandle)) {
+      fail("botHandle", "must be the phone number or email people text to reach Screddy");
+    }
+    botHandle = normalizeHandle(raw.botHandle);
+  }
+  let replyTo;
+  if (raw.replyTo !== undefined) {
+    if (typeof raw.replyTo !== "string" || !normalizeHandle(raw.replyTo)) {
+      fail("replyTo", "must be the phone number or email that should receive replies");
+    }
+    replyTo = normalizeHandle(raw.replyTo);
+  }
   return {
     blueBubblesUrl: raw.blueBubblesUrl.replace(/\/+$/, ""),
     blueBubblesPasswordFile: absolute(raw.blueBubblesPasswordFile, "blueBubblesPasswordFile"),
@@ -69,6 +83,8 @@ export function loadConfig(raw, home) {
     projects,
     listenHost,
     listenPort,
+    botHandle,
+    replyTo,
   };
 }
 
@@ -86,18 +102,121 @@ export function isAllowedSender(sender, allowedSenders) {
   return handle !== "" && allowedSenders.includes(handle);
 }
 
-/** Returns the incoming text from a BlueBubbles webhook, or undefined for anything to ignore. */
-export function incomingFromWebhook(body) {
+/**
+ * True when `chat` is the 1:1 iMessage thread with `handle`.
+ * Group chats that merely include the handle are not a match.
+ * BlueBubbles uses guids such as "any;-;name@icloud.com" or "iMessage;-;+15555550123".
+ */
+export function isDirectChatWithHandle(chat, handle) {
+  const wanted = normalizeHandle(handle);
+  if (!wanted || !chat || typeof chat !== "object") return false;
+  if (
+    normalizeHandle(typeof chat.chatIdentifier === "string" ? chat.chatIdentifier : "") === wanted
+  ) {
+    return true;
+  }
+  if (typeof chat.guid === "string") {
+    const parts = chat.guid.split(";");
+    // parts[1] === "-" is a direct chat; "+" is a group.
+    if (
+      parts.length >= 3 &&
+      parts[1] === "-" &&
+      normalizeHandle(parts.slice(2).join(";")) === wanted
+    ) {
+      return true;
+    }
+  }
+  const participants = Array.isArray(chat.participants) ? chat.participants : [];
+  const addresses = participants
+    .map((participant) =>
+      normalizeHandle(typeof participant === "string" ? participant : (participant?.address ?? "")),
+    )
+    .filter(Boolean);
+  return addresses.length === 1 && addresses[0] === wanted;
+}
+
+/**
+ * Chat GUID forms BlueBubbles may use for a 1:1 thread with `handle`.
+ * This server stores direct chats as "any;-;<handle>" and also resolves
+ * iMessage/SMS prefixes to that same row.
+ */
+export function directChatGuidCandidates(handle) {
+  const normalized = normalizeHandle(handle);
+  if (!normalized) return [];
+  const guids = [`any;-;${normalized}`];
+  if (normalized.startsWith("+")) {
+    // Only ";-;" forms: ";+;" names a group chat, which must never receive a reply.
+    guids.push(`iMessage;-;${normalized}`, `SMS;-;${normalized}`);
+  } else {
+    guids.push(`iMessage;-;${normalized}`);
+  }
+  return guids;
+}
+
+/** The chat to send a reply in, before a live BlueBubbles lookup. */
+export function preferredReplyChatGuid(config, incomingChatGuid) {
+  if (config.replyTo) return directChatGuidCandidates(config.replyTo)[0];
+  return incomingChatGuid;
+}
+
+/** Who typed the message. In a same-account self-chat, handle is often empty and isFromMe is true. */
+export function senderFromMessage(data) {
+  if (data?.isFromMe) {
+    const addressed = data.chats?.[0]?.lastAddressedHandle;
+    if (typeof addressed === "string" && normalizeHandle(addressed)) return addressed;
+  }
+  const address = data?.handle?.address;
+  return typeof address === "string" ? address : undefined;
+}
+
+/**
+ * The incoming text from a BlueBubbles webhook, or undefined to ignore it.
+ * Without `botHandle`, isFromMe is dropped; with it, only the 1:1 chat with that address
+ * counts, isFromMe included. The caller must drop the bridge's own replies or they loop.
+ */
+export function incomingFromWebhook(body, config = {}) {
   if (body?.type !== "new-message") return undefined;
   const data = body.data;
-  if (!data || data.isFromMe) return undefined;
+  if (!data) return undefined;
+  const botHandle = config.botHandle;
+  const chat = data.chats?.[0];
+  if (data.isFromMe && !botHandle) return undefined;
+  if (botHandle && !isDirectChatWithHandle(chat, botHandle)) return undefined;
   const text = typeof data.text === "string" ? data.text.trim() : "";
-  const sender = data.handle?.address;
+  const sender = senderFromMessage(data);
   if (!text || typeof sender !== "string" || typeof data.guid !== "string") return undefined;
   // BlueBubbles adds `chats` to most message events; a direct chat's guid is
   // derived from the sender when it does not.
-  const chatGuid = data.chats?.[0]?.guid ?? `iMessage;-;${sender}`;
+  const chatGuid = chat?.guid ?? `iMessage;-;${sender}`;
   return { guid: data.guid, text, sender, chatGuid };
+}
+
+/**
+ * Remembers texts the bridge just sent so their webhooks can be ignored.
+ * In a same-account chat, those webhooks look like any other isFromMe message.
+ */
+export function sentMessageLog({ ttlMs = 10 * 60 * 1000, now = Date.now } = {}) {
+  const sent = new Map();
+  const keyFor = (chatGuid, text) => `${chatGuid}\n${text}`;
+  const prune = (t) => {
+    for (const [key, exp] of sent) if (exp <= t) sent.delete(key);
+  };
+  return {
+    remember(chatGuid, text, guid) {
+      const exp = now() + ttlMs;
+      sent.set(keyFor(chatGuid, text), exp);
+      if (typeof guid === "string" && guid) sent.set(`guid:${guid}`, exp);
+    },
+    /** Drops a text whose send failed, so the user sending the same words is not mistaken for an echo. */
+    forget(chatGuid, text) {
+      sent.delete(keyFor(chatGuid, text));
+    },
+    has(chatGuid, text, guid) {
+      prune(now());
+      if (typeof guid === "string" && guid && sent.has(`guid:${guid}`)) return true;
+      return sent.has(keyFor(chatGuid, text));
+    },
+  };
 }
 
 export function parseCommand(text) {
