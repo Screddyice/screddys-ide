@@ -252,7 +252,7 @@ export function SidebarWorkspaceLinks({
       </SidebarMenuItem>
       <SidebarMenuItem>
         <SidebarMenuButton
-          className="h-auto min-h-8"
+          className="h-10"
           isActive={pathname === "/swarm"}
           render={
             <Link
