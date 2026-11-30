@@ -577,6 +577,22 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+/* The agent swarm burn meter's sheen: a transform-only sweep the compositor draws. */
+@keyframes swarm-sheen {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@utility swarm-sheen {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: swarm-sheen 1.6s linear infinite;
+  }
+}
+
 @utility visible-animate-spin {
   animation: var(--animate-spin);
   animation-play-state: var(--visible-animation-state, paused);
