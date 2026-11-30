@@ -6,7 +6,7 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { browsingFallbackResultHandler } from "./browsingFallbackCallback.ts";
-import { PLAIN_HANDOFF_TEXT } from "./browsingFallback.ts";
+import { PLAIN_HANDOFF_TEXT, runBrowsingFallback } from "./browsingFallback.ts";
 import {
   BROWSING_FALLBACK_FILE,
   callHypercrawl,
@@ -15,6 +15,7 @@ import {
   isLoopbackUrl,
   parseBrowsingFallbackConfig,
   postNotify,
+  createLiveDeps,
   readBrowsingFallbackConfig,
 } from "./browsingFallbackLive.ts";
 
@@ -231,5 +232,61 @@ describe("result callback access", () => {
         .status,
     ).toBe(403);
     expect(browsingFallbackResultHandler("::ffff:127.0.0.1", "not json").status).toBe(400);
+  });
+});
+
+describe("missing Grok Bot webhook token file", () => {
+  async function runWithTokenFile(tokenFile: string) {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "browse-fallback-cfg-"));
+    let notifyCount = 0;
+    const { port, close } = await listen((_req, res) => {
+      notifyCount += 1;
+      res.writeHead(200).end("ok");
+    });
+    NodeFS.writeFileSync(
+      NodePath.join(dir, BROWSING_FALLBACK_FILE),
+      JSON.stringify({
+        grokBotWebhook: { url: "https://routines.example/hook", tokenFile },
+        notifyUrl: `http://127.0.0.1:${port}/notify`,
+      }),
+    );
+    const chromeError = { _tag: "PreviewAutomationTimeoutError", message: "timed out" };
+    try {
+      const result = await runBrowsingFallback(
+        {
+          operation: "navigate",
+          threadKey: "missing-token",
+          url: "https://example.com",
+          goal: "open it",
+        },
+        createLiveDeps(dir, async () => ({ ok: false, error: chromeError })),
+      );
+      return { result, notifyCount };
+    } finally {
+      close();
+    }
+  }
+
+  it("keeps the Chrome error and does not notify when the token file is missing", async () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "browse-fallback-absent-"));
+    const missing = NodePath.join(dir, "grok-bot-webhook.token");
+    const { result, notifyCount } = await runWithTokenFile(missing);
+    expect(result.ok).toBe(false);
+    expect(result.via).toBe("chrome");
+    expect(result.steps).toEqual(["chrome", "hypercrawl"]);
+    expect(result.grokBotConfigured).toBe(false);
+    expect(result.error).toEqual({
+      _tag: "PreviewAutomationTimeoutError",
+      message: "timed out",
+    });
+    expect(notifyCount).toBe(0);
+  });
+
+  it("treats an empty token file the same way", async () => {
+    const { result, notifyCount } = await runWithTokenFile(tempToken("   \n"));
+    expect(result.ok).toBe(false);
+    expect(result.via).toBe("chrome");
+    expect(result.grokBotConfigured).toBe(false);
+    expect(notifyCount).toBe(0);
   });
 });
