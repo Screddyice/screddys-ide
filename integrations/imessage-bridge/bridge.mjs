@@ -24,6 +24,9 @@ import {
   routeText,
   threadKey,
   WORKING_NOTICE,
+  autopilotChanges,
+  autopilotNote,
+  autopilotText,
   commandCheckRequest,
   isConfidentCommand,
   sentMessageLog,
@@ -33,6 +36,7 @@ import {
 const MAX_BODY_BYTES = 1024 * 1024;
 const SEEN_LIMIT = 500;
 const COMMAND_CHECK_TIMEOUT_MS = 10_000;
+const AUTOPILOT_INTERVAL_MS = 20_000;
 
 const log = (line) => console.log(`[imessage-bridge] ${line}`);
 
@@ -330,6 +334,74 @@ async function handle(context, incoming) {
   return reply(result.text);
 }
 
+/**
+ * Autopilot: every chat whose run just ended is handed to the assistant chat, which sends the
+ * next prompt itself or answers with a question or a "done" report that is texted to you.
+ */
+function startAutopilot(context, enqueue) {
+  const { config, password, threads, outbound, brief } = context;
+  const handle = config.replyTo ?? config.botHandle;
+  if (!handle) {
+    log("autopilot is off: set replyTo or botHandle so it knows where to text you");
+    return;
+  }
+  const chatGuid = directChatGuidCandidates(handle)[0];
+  let seen = null;
+  let busy = false;
+  let lastError = "";
+
+  const tick = async () => {
+    const listed = await runT3(config, [
+      "thread",
+      "list",
+      "--all-projects",
+      "--json",
+      "--base-dir",
+      config.baseDir,
+      "--log-level",
+      "error",
+    ]);
+    let list;
+    try {
+      list = JSON.parse(listed.stdout.trim().split("\n").at(-1) ?? "");
+    } catch {
+      const error = listed.stderr.trim().split("\n").at(-1) || `exit ${listed.code}`;
+      // Say it once, not every 20 seconds.
+      if (error !== lastError) log(`autopilot could not list chats: ${error}`);
+      lastError = error;
+      return;
+    }
+    lastError = "";
+    const assistant = threads.get(chatGuid);
+    const next = autopilotChanges(list, seen, assistant ? [assistant] : []);
+    seen = next.seen;
+    for (const trigger of next.triggers) {
+      const action = routeText(
+        config,
+        { kind: "send", message: autopilotNote(trigger) },
+        threads.get(chatGuid),
+        brief,
+      );
+      const result = replyFromRun(await runT3(config, threadArgs(config, action), action.message));
+      if (result.threadId) threads.set(chatGuid, result.threadId);
+      const text = autopilotText(result.text);
+      if (text) await sendText(config, password, chatGuid, text, outbound);
+    }
+  };
+
+  setInterval(() => {
+    if (busy) return;
+    busy = true;
+    // Shares your chat's queue, so autopilot and your own texts never reach the assistant at once.
+    enqueue(chatGuid, tick)
+      .catch((error) => log(`autopilot failed: ${error.message}`))
+      .finally(() => {
+        busy = false;
+      });
+  }, AUTOPILOT_INTERVAL_MS);
+  log("autopilot is on");
+}
+
 function readBody(request) {
   return new Promise((resolve, reject) => {
     let size = 0;
@@ -392,6 +464,8 @@ function serve() {
       log(`a message failed: ${error.message}`),
     );
   });
+
+  if (config.autopilot) startAutopilot(context, enqueue);
 
   server.listen(config.listenPort, config.listenHost, () =>
     log(`listening on http://${config.listenHost}:${config.listenPort}`),

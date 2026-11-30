@@ -87,6 +87,12 @@ export function loadConfig(raw, home) {
   if (raw.operator !== undefined && typeof raw.operator !== "boolean") {
     fail("operator", "must be true or false");
   }
+  if (raw.autopilot !== undefined && typeof raw.autopilot !== "boolean") {
+    fail("autopilot", "must be true or false");
+  }
+  if (raw.autopilot === true && raw.operator !== true) {
+    fail("autopilot", "needs operator on, because the assistant chat decides each next step");
+  }
   return {
     blueBubblesUrl: raw.blueBubblesUrl.replace(/\/+$/, ""),
     blueBubblesPasswordFile: absolute(raw.blueBubblesPasswordFile, "blueBubblesPasswordFile"),
@@ -102,6 +108,7 @@ export function loadConfig(raw, home) {
     botHandles,
     replyTo,
     operator: raw.operator === true,
+    autopilot: raw.autopilot === true,
     jevCommand: raw.jevCommand === undefined ? undefined : absolute(raw.jevCommand, "jevCommand"),
   };
 }
@@ -354,6 +361,57 @@ export function isConfidentCommand(resultText) {
   } catch {
     return false;
   }
+}
+
+const AUTOPILOT_STATUSES = new Set(["completed", "waiting", "failed"]);
+
+/**
+ * Chats whose latest run ended (finished, failed or waiting on you) since the last look.
+ * With no earlier look (`seen` null) it only records where every chat is, so a restart doesn't
+ * act on old runs. Running, settled and snoozed chats and those in `skip` are left alone.
+ */
+export function autopilotChanges(threads, seen, skip) {
+  const next = { ...seen };
+  const triggers = [];
+  for (const thread of threads) {
+    if (!thread.latestRunId || thread.settled || thread.snoozed || skip.includes(thread.threadId)) {
+      continue;
+    }
+    if (!AUTOPILOT_STATUSES.has(thread.status)) continue;
+    if (seen && seen[thread.threadId] !== thread.latestRunId) {
+      triggers.push({ threadId: thread.threadId, title: thread.title, status: thread.status });
+    }
+    next[thread.threadId] = thread.latestRunId;
+  }
+  return { triggers, seen: next };
+}
+
+/** What the assistant chat is told when another chat stops. */
+export function autopilotNote({ threadId, title, status }) {
+  const why =
+    status === "waiting"
+      ? "is waiting for an answer or an approval"
+      : status === "failed"
+        ? "failed its last run"
+        : "finished a step";
+  return [
+    `[autopilot] The chat "${title}" (${threadId}) ${why}. Read its latest messages with t3_thread_read, then do exactly one:`,
+    "- If it has a clear next step, send that next prompt to it yourself with t3_thread_send (approve a safe pending prompt instead, if that is what it waits on), then reply with only NONE.",
+    `- If it needs a decision, information or an approval that only I can give, reply "ASK ${title}: <one short question>".`,
+    '- If the whole task is done, reply "DONE: Hey, I just completed <what>. <PR links> are merged in and <what> is live." (say "live" only if you checked).',
+    "Follow the ask-first and merging rules from your instructions.",
+  ].join("\n");
+}
+
+/** The text to send you for the assistant's autopilot reply; null when it handled it alone. */
+export function autopilotText(reply) {
+  const text = reply.trim();
+  if (/^none\.?$/i.test(text)) return null;
+  const ask = /^ASK\s+([\s\S]+)$/.exec(text);
+  if (ask) return ask[1].trim();
+  const done = /^DONE:\s*([\s\S]+)$/.exec(text);
+  if (done) return done[1].trim();
+  return text;
 }
 
 /** Runs jobs one at a time per key, so two texts in one chat never race. */
