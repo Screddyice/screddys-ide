@@ -3,6 +3,7 @@ import {
   ArrowRightIcon,
   CalendarClockIcon,
   ChartNoAxesColumnIcon,
+  NetworkIcon,
   LayoutDashboardIcon,
   SettingsIcon,
 } from "lucide-react";
@@ -28,6 +29,7 @@ import {
   useEnvironmentStageLabel,
 } from "../SidebarStageBackdrop";
 import { Badge } from "../ui/badge";
+import { AgentSwarmReadout, useAgentSwarm } from "../swarm/AgentSwarm";
 import { AppearanceToggleButton } from "../chat/AppearanceToggleButton";
 import { Button } from "../ui/button";
 import {
@@ -191,6 +193,7 @@ export function SidebarWorkspaceLinks({
 }) {
   const pathname = useLocation({ select: (location) => location.pathname });
   const { isMobile, setOpenMobile } = useSidebar();
+  const swarm = useAgentSwarm();
 
   return (
     <SidebarMenu className="mt-1.5">
@@ -245,6 +248,24 @@ export function SidebarWorkspaceLinks({
         >
           <ChartNoAxesColumnIcon aria-hidden="true" />
           <span>Usage</span>
+        </SidebarMenuButton>
+      </SidebarMenuItem>
+      <SidebarMenuItem>
+        <SidebarMenuButton
+          isActive={pathname === "/swarm"}
+          render={
+            <Link
+              to="/swarm"
+              activeOptions={{ exact: true, includeSearch: false }}
+              onClick={() => {
+                if (isMobile) setOpenMobile(false);
+              }}
+            />
+          }
+        >
+          <NetworkIcon aria-hidden="true" />
+          <span className="min-w-0 truncate">Agent Swarm</span>
+          <AgentSwarmReadout view={swarm.view} />
         </SidebarMenuButton>
       </SidebarMenuItem>
     </SidebarMenu>
