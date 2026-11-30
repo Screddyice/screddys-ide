@@ -353,7 +353,7 @@ export function createLiveDeps<T>(
     ...(config?.hypercrawl
       ? { hypercrawl: (request) => callHypercrawl(request, config.hypercrawl!) }
       : {}),
-    ...(config?.grokBotWebhook
+    ...(config?.grokBotWebhook && readToken(config.grokBotWebhook.tokenFile)
       ? {
           grokbot: (request) =>
             handoffToGrokBot(
