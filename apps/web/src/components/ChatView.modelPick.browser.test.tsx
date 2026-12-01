@@ -58,10 +58,9 @@ it("saves an existing thread's model pick and keeps the picker usable in a narro
   });
   await expect.element(page.getByText("Answer 0 for thread-model-pick.")).toBeVisible();
 
-  const followUp =
-    "Continue toward this goal: Thread thread-model-pick. Take the next concrete step based on your last reply, and say when the goal is done.";
+  const followUp = "Confirm the Sidebar.tsx change so the layout no longer jumps.";
   const ghost = page.getByText(
-    /Continue toward this goal: Thread thread-model-pick\. Take the next concrete step based on your last reply, and say when the goal is done\.\s*⇥ Tab/,
+    /Confirm the Sidebar\.tsx change so the layout no longer jumps\.\s*⇥ Tab/,
   );
   const editorLocator = page.getByTestId("composer-editor");
   await vi.waitFor(() =>
