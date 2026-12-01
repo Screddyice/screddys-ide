@@ -177,6 +177,7 @@ import * as RunExecutionService from "./RunExecutionService.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
 import { isAutomaticCompletionRun, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
+import { collaborationHandoffPresentation } from "@t3tools/shared/modelCollaboration";
 import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
 import {
   endOrphanedNativeSubagent,
@@ -798,6 +799,25 @@ function delegatedCompletionWakeDetail(
   return taskIds
     .map((taskId) => {
       const task = tasks.find((candidate) => candidate.id === taskId);
+      if (task?.checkRole !== undefined) {
+        const presentation = collaborationHandoffPresentation({
+          kind: "check-result",
+          preview: task.result ?? `The check ${task.status}.`,
+          sender: {
+            modelSlug: task.modelSelection?.model ?? task.model,
+            threadTitle: task.title,
+            checkRole: task.checkRole,
+          },
+        });
+        const body = task.result ?? `The check ${task.status}.`;
+        const detail = `${presentation.label}:\n${body}`;
+        const bytes = Buffer.byteLength(detail);
+        if (bytes <= remainingBytes) {
+          remainingBytes -= bytes;
+          return detail;
+        }
+        return `${presentation.label}. Use task_status with taskId ${taskId} to read the result.`;
+      }
       const label = `Delegated task ${taskId}${task?.title == null ? "" : ` (${task.title})`}${task === undefined ? " reached a terminal state" : ` [${task.status}]`}`;
       if (task?.result != null) {
         const detail = `${label}:\n${task.result}`;
@@ -8391,6 +8411,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           now,
           createdBy: command.createdBy,
           creationSource: command.creationSource,
+          ...(command.checkRole === undefined ? {} : { checkRole: command.checkRole }),
         }),
         runtimeMode: command.runtimeMode,
         interactionMode: command.interactionMode,
@@ -8411,6 +8432,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         prompt: command.task,
         title: command.title ?? null,
         model: command.modelSelection.model,
+        modelSelection: command.modelSelection,
+        ...(command.checkRole === undefined ? {} : { checkRole: command.checkRole }),
         ...(command.completionWake === undefined ? {} : { completionWake: command.completionWake }),
         status: "running",
         result: null,
@@ -13317,6 +13340,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
       if (completionPlan.offer && completionPlan.parentRun !== undefined) {
         yield* offerDelegatedCompletionDelivery(parentThreadId, completionPlan.parentRun.id);
+      }
+      if (
+        childControls.thread.lineage.checkRole !== undefined &&
+        childControls.thread.archivedAt === null
+      ) {
+        yield* dispatchWithReceipt({
+          type: "thread.archive",
+          commandId: CommandId.make(`command:system:archive-check:${childThreadId}`),
+          threadId: childThreadId,
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Failed to archive hidden model check", {
+              threadId: childThreadId,
+              cause,
+            }),
+          ),
+        );
       }
     },
   );

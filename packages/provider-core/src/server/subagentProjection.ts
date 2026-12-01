@@ -60,6 +60,7 @@ export function makeSubagentChildThread(input: {
   readonly now: DateTime.Utc;
   readonly createdBy: OrchestrationV2Actor;
   readonly creationSource: OrchestrationV2CreationSource;
+  readonly checkRole?: OrchestrationV2AppThread["lineage"]["checkRole"];
 }): OrchestrationV2AppThread {
   return {
     ...input.parentThread,
@@ -78,6 +79,7 @@ export function makeSubagentChildThread(input: {
       parentThreadId: input.parentThread.id,
       relationshipToParent: "subagent",
       rootThreadId: input.parentThread.lineage.rootThreadId,
+      ...(input.checkRole === undefined ? {} : { checkRole: input.checkRole }),
     },
     forkedFrom: {
       type: "node",
