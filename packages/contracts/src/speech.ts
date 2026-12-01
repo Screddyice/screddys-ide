@@ -77,6 +77,21 @@ export class CloudSpeechError extends Schema.TaggedError<CloudSpeechError>()(
   }
 }
 
+/** Whether this desktop app can dictate through the Blurt Mac app, and which model Blurt will use. */
+export const BlurtDictationStatus = Schema.Union([
+  Schema.Struct({
+    available: Schema.Literal(true),
+    /** Blurt's configured dictation model, for display only. */
+    model: Schema.NullOr(Schema.String.check(Schema.isMaxLength(120))),
+  }),
+  Schema.Struct({
+    available: Schema.Literal(false),
+    reason: Schema.Literals(["unsupported-platform", "not-installed", "outdated"]),
+    message: Schema.String,
+  }),
+]);
+export type BlurtDictationStatus = typeof BlurtDictationStatus.Type;
+
 export const SpeechModelId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(160));
 export type SpeechModelId = typeof SpeechModelId.Type;
 

@@ -6,6 +6,8 @@ import {
 } from "@t3tools/client-runtime/connection";
 import type * as Effect from "effect/Effect";
 import {
+  type BlurtDictationStatus,
+  type DesktopBridge,
   EnvironmentId,
   type EnvironmentSpeechModel,
   type EnvironmentSpeechStatus,
@@ -75,6 +77,24 @@ vi.mock("../../connection/runtime", async () => {
     ),
   };
 });
+
+function useBlurtBridge(status: BlurtDictationStatus) {
+  const originalBridge = window.desktopBridge;
+  const stack = new DisposableStack();
+  stack.use(vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel"));
+  window.desktopBridge = {
+    ...originalBridge,
+    openBlurtVoice: vi.fn().mockResolvedValue({ ok: true }),
+    turnBlurtVoice: vi.fn().mockResolvedValue({ text: "" }),
+    closeBlurtVoice: vi.fn().mockResolvedValue(undefined),
+    getBlurtDictationStatus: vi.fn().mockResolvedValue(status),
+  } as DesktopBridge;
+  stack.defer(() => {
+    if (originalBridge) window.desktopBridge = originalBridge;
+    else Reflect.deleteProperty(window, "desktopBridge");
+  });
+  return stack;
+}
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -164,6 +184,7 @@ it.each([{ cpu: null, accelerated: 2.1 }, { cpu: 5, accelerated: null }, { accel
     });
     await vi.mocked(useVoiceTranscriptionDestination).withImplementation(
       () => ({
+        blurt: false,
         environmentId: prepared.environmentId,
         label: prepared.label,
         grantId: "test",
@@ -277,7 +298,13 @@ it("tests the selected model after download and preserves its transcript across 
   const transcript = "Keep this transcript.";
   using _scope = vi.mocked(useEnvironmentScope).mockReturnValue(true);
   await vi.mocked(useVoiceTranscriptionDestination).withImplementation(
-    () => ({ environmentId: target.environmentId, label: target.label, grantId: "test", prepared }),
+    () => ({
+      blurt: false,
+      environmentId: target.environmentId,
+      label: target.label,
+      grantId: "test",
+      prepared,
+    }),
     async () => {
       await vi.mocked(useEnvironmentSpeechInput).withImplementation(
         (input) => ({
@@ -414,6 +441,7 @@ it("loads the models of a relay-connected destination", async () => {
   using notify = vi.spyOn(toastManager, "add").mockReturnValue("test");
   // Restored even when an assertion fails, unlike `withImplementation`.
   using _destination = vi.mocked(useVoiceTranscriptionDestination).mockImplementation(() => ({
+    blurt: false,
     environmentId: target.environmentId,
     label: target.label,
     grantId: "test",
@@ -482,7 +510,13 @@ it("recovers from a failed download progress poll without notifying, but reports
   });
   using notify = vi.spyOn(toastManager, "add").mockReturnValue("test");
   await vi.mocked(useVoiceTranscriptionDestination).withImplementation(
-    () => ({ environmentId: target.environmentId, label: target.label, grantId: "test", prepared }),
+    () => ({
+      blurt: false,
+      environmentId: target.environmentId,
+      label: target.label,
+      grantId: "test",
+      prepared,
+    }),
     async () => {
       const panel = (key: string) => (
         <SettingsScopeProvider search={{}} onChange={() => {}}>
@@ -590,4 +624,56 @@ it("keeps punctuation in a saved dictionary term and its alias", async () => {
   expect(getClientSettings().speechCustomWords).toEqual([
     { term: "O'Reilly", aliases: ['"Oh Really"'] },
   ]);
+});
+
+it("lists Blurt on this Mac and keeps it chosen with the model Blurt dictates with", async () => {
+  __setClientSettingsForTests(getClientSettings());
+  using cleanup = new DisposableStack();
+  cleanup.defer(() => chooseAudioDestination(null));
+  chooseAudioDestination(null);
+  using _bridge = useBlurtBridge({
+    available: true,
+    model: "Whisper large-v3-turbo-q5_0 on this Mac",
+  });
+  const panel = (key: string) => (
+    <SettingsScopeProvider search={{}} onChange={() => {}}>
+      <VoiceSettingsPanel key={key} />
+    </SettingsScopeProvider>
+  );
+  await using screen = await render(panel("first"));
+  await screen.getByRole("combobox", { name: "Transcribe with" }).click();
+  await screen.getByRole("option", { name: "Blurt" }).click();
+  await expect
+    .element(screen.getByRole("combobox", { name: "Transcribe with" }))
+    .toHaveTextContent("Blurt");
+  await expect
+    .element(screen.getByText(/own dictation model \(Whisper large-v3-turbo-q5_0 on this Mac\)/))
+    .toBeVisible();
+  await screen.rerender(panel("reopened"));
+  await expect
+    .element(screen.getByRole("combobox", { name: "Transcribe with" }))
+    .toHaveTextContent("Blurt");
+});
+
+it("lists Blurt but explains why an outdated Blurt can't transcribe", async () => {
+  __setClientSettingsForTests(getClientSettings());
+  using cleanup = new DisposableStack();
+  cleanup.defer(() => chooseAudioDestination(null));
+  chooseAudioDestination(null);
+  using _bridge = useBlurtBridge({
+    available: false,
+    reason: "outdated",
+    message: "Update Blurt to a version that supports IDE voice mode.",
+  });
+  await using screen = await render(
+    <SettingsScopeProvider search={{}} onChange={() => {}}>
+      <VoiceSettingsPanel />
+    </SettingsScopeProvider>,
+  );
+  await screen.getByRole("combobox", { name: "Transcribe with" }).click();
+  const option = screen.getByRole("option", { name: /Blurt/ });
+  await expect
+    .element(option.getByText("Update Blurt to a version that supports IDE voice mode."))
+    .toBeVisible();
+  await expect.element(option).toHaveAttribute("aria-disabled", "true");
 });

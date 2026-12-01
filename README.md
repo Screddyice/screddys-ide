@@ -131,6 +131,8 @@ The Jarvis core (`apps/web/src/components/voice/JarvisCore.tsx`) is the visual f
 
 On Mission Control, pick **Jarvis** from the view menu to talk to the same Texting assistant chat the iMessage bridge uses. Press the core and Blurt starts listening; what you say goes to that chat, and its reply is spoken back. Around the core: today's token usage, how many agents are running and how many need you, your top priorities, and the last thing you said and heard. Jarvis finds the chat by its title, "Texting assistant", so text Screddy once to create it. Voice waits while that chat is busy and pauses while it waits on your approval or answer.
 
+Blurt can also do plain dictation. In the desktop app on macOS, open **Settings → Voice** and set **Transcribe with** to **Blurt** (under **On this Mac**). The composer's mic then hands each take to the Blurt Mac app, which records it and transcribes it with the same model its own dictation uses, so a change to Blurt's dictation model applies here too. Settings shows that model, read from the non-secret fields of Blurt's `config.json`. Blurt ends the take when you stop talking, and the text lands in your draft. If Blurt isn't installed, or is too old to speak the IDE voice protocol, the option stays listed with the reason and can't be chosen.
+
 ## Build and run on Apple Silicon
 
 Use Node 26.12.1, pnpm 12.14.0, Xcode Command Line Tools, and Rust with the `aarch64-apple-darwin` target. From the repository root:
