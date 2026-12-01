@@ -16,6 +16,7 @@ import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/co
 import * as Option from "effect/Option";
 import { ArrowUpRightIcon, MessageSquareIcon, PlusIcon, XIcon } from "lucide-react";
 import {
+  use,
   useEffect,
   useId,
   useLayoutEffect,
@@ -37,6 +38,7 @@ import {
   saveDesktopSplitWorkspace,
 } from "../../desktopSplitWorkspace";
 import { isElectron } from "../../env";
+import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../../workspaceTitlebar";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import {
   readThreadShell,
@@ -52,7 +54,6 @@ import { useEnvironmentShellStatus } from "../../state/shell";
 import { useEnvironmentThread, useOpenThreadFamily } from "../../state/threads";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import ChatView from "../ChatView";
-import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { AppearanceToggleButton } from "./AppearanceToggleButton";
@@ -65,6 +66,8 @@ import { SplitPaneResizeHandle } from "./SplitPaneResizeHandle";
 import {
   PrimarySplitPaneSelectorContext,
   SplitPaneThreadSelector,
+  splitPaneChromeAttrs,
+  splitPaneChromeClass,
   splitPaneHeaderClass,
 } from "./SplitPaneThreadSelector";
 import { SplitContext, SplitThreadButton, type SplitPaneCount } from "./SplitThreadButton";
@@ -83,6 +86,23 @@ const gridClasses = {
   4: "@min-[36rem]/split-workspace:min-h-[34rem] @min-[36rem]/split-workspace:grid-rows-[var(--split-rows,repeat(2,minmax(0,1fr)))]",
 } satisfies Record<SplitPaneCount, string>;
 const stackedRowBoundaries = [0, 1, 2];
+
+function SplitWorkspaceLeadingControls() {
+  return (
+    <div
+      data-split-workspace-controls
+      className={cn(
+        "pointer-events-none absolute top-0 left-0 z-20 flex h-[var(--workspace-topbar-height)] items-center pl-1.5",
+        COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+      )}
+    >
+      <div className="pointer-events-auto flex items-center gap-0.5 [-webkit-app-region:no-drag]">
+        <SplitThreadButton compact />
+        <AppearanceToggleButton />
+      </div>
+    </div>
+  );
+}
 
 function splitThreadKey(thread: EnvironmentThreadShell) {
   return scopedThreadKey({ environmentId: thread.environmentId, threadId: thread.id });
@@ -356,6 +376,14 @@ export function SplitThreadWorkspace({
                       setPrimarySelectorHidden((hidden) => !hidden);
                     },
                   },
+                  headerClassName: cn(
+                    splitPaneChromeClass(index, paneCount),
+                    isElectron && "drag-region",
+                    index === 0 && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+                  ),
+                  headerAttrs: splitPaneChromeAttrs(index, paneCount, {
+                    leadingControls: index === 0,
+                  }),
                   picker: primaryPickerOpen && (
                     <SplitThreadPicker
                       id={primaryPickerId}
@@ -400,136 +428,130 @@ export function SplitThreadWorkspace({
 
   return (
     <SplitContext value={{ paneCount, setPaneCount }}>
-      {standalone || paneCount > 1 ? (
-        <WorkspacePageHeader
-          electron={standalone || isElectron}
-          className={standalone ? "justify-end" : undefined}
-        >
-          <div className="flex shrink-0 items-center gap-1">
-            <SplitThreadButton />
-            <AppearanceToggleButton />
-          </div>
-        </WorkspacePageHeader>
-      ) : null}
-      <div className="@container/split-workspace min-h-0 min-w-0 flex-1 overflow-auto">
-        <div
-          ref={layoutRef}
-          data-split-layout-active={paneCount > 1 || undefined}
-          className={cn(
-            "split-thread-layout relative grid h-full grid-cols-[minmax(0,1fr)]",
-            gridClasses[paneCount],
-            paneCount > 1 &&
-              "gap-px bg-border @max-[36rem]/split-workspace:min-h-(--split-stack-height) @max-[36rem]/split-workspace:grid-rows-(--split-stack-template) @min-[36rem]/split-workspace:grid-cols-[var(--split-columns,repeat(2,minmax(0,1fr)))]",
-          )}
-          style={
-            {
-              "--split-stack-height": `${paneCount * 17}rem`,
-              "--split-stack-template": `var(${stackedTracks},repeat(${paneCount},minmax(0,1fr)))`,
-            } as CSSProperties
-          }
-        >
-          {slots.map((pane, index) =>
-            pane.primary ? (
-              primaryPane(index)
-            ) : (
-              <SplitPane
-                key={pane.id}
-                id={pane.id}
-                index={index}
-                fillsRow={paneCount === 3 && index === 0}
-                move={moveInfo(pane.id, index)}
-                threads={threads}
-                pickerOpen={openPickerId === pane.id}
-                onPickerOpenChange={(open) =>
-                  setOpenPickerId((current) =>
-                    open ? pane.id : current === pane.id ? null : current,
-                  )
-                }
-                selection={selectedThreadKey(pane)}
-                draftId={pane.draftId}
-                setSelection={(value, onlyIfBlank) =>
-                  setSlots((previous) => {
-                    const target = previous.find((other) => other.id === pane.id);
-                    if (
-                      !target ||
-                      target.primary ||
-                      (onlyIfBlank && (selectedThreadKey(target) || target.draftId))
-                    ) {
-                      return previous;
-                    }
-                    if (
-                      value &&
-                      (value === primaryKey ||
-                        previous.some(
-                          (other) =>
-                            !other.primary &&
-                            other.id !== pane.id &&
-                            selectedThreadKey(other) === value,
-                        ))
-                    ) {
-                      return previous;
-                    }
-                    return previous.map((other) =>
-                      !other.primary && other.id === pane.id
-                        ? { ...other, selection: value, draftId: undefined }
-                        : other,
-                    );
-                  })
-                }
-                setDraft={(draftId) =>
-                  setSlots((previous) =>
-                    previous.map((other) =>
-                      !other.primary && other.id === pane.id
-                        ? { ...other, selection: "", draftId }
-                        : other,
-                    ),
-                  )
-                }
-                otherSelections={panes
-                  .filter((other) => other.id !== pane.id)
-                  .map(selectedThreadKey)}
-                close={
-                  paneCount > 1
-                    ? () => {
-                        transitionLayout(() => {
-                          setSlots((previous) => previous.filter((other) => other.id !== pane.id));
-                          setOpenPickerId((current) => (current === pane.id ? null : current));
-                        });
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        {standalone || paneCount > 1 ? <SplitWorkspaceLeadingControls /> : null}
+        <div className="@container/split-workspace min-h-0 min-w-0 flex-1 overflow-auto">
+          <div
+            ref={layoutRef}
+            data-split-layout-active={paneCount > 1 || undefined}
+            className={cn(
+              "split-thread-layout relative grid h-full grid-cols-[minmax(0,1fr)]",
+              gridClasses[paneCount],
+              paneCount > 1 &&
+                "gap-px bg-border @max-[36rem]/split-workspace:min-h-(--split-stack-height) @max-[36rem]/split-workspace:grid-rows-(--split-stack-template) @min-[36rem]/split-workspace:grid-cols-[var(--split-columns,repeat(2,minmax(0,1fr)))]",
+            )}
+            style={
+              {
+                "--split-stack-height": `${paneCount * 17}rem`,
+                "--split-stack-template": `var(${stackedTracks},repeat(${paneCount},minmax(0,1fr)))`,
+              } as CSSProperties
+            }
+          >
+            {slots.map((pane, index) =>
+              pane.primary ? (
+                primaryPane(index)
+              ) : (
+                <SplitPane
+                  key={pane.id}
+                  id={pane.id}
+                  index={index}
+                  fillsRow={paneCount === 3 && index === 0}
+                  move={moveInfo(pane.id, index)}
+                  threads={threads}
+                  pickerOpen={openPickerId === pane.id}
+                  onPickerOpenChange={(open) =>
+                    setOpenPickerId((current) =>
+                      open ? pane.id : current === pane.id ? null : current,
+                    )
+                  }
+                  selection={selectedThreadKey(pane)}
+                  draftId={pane.draftId}
+                  setSelection={(value, onlyIfBlank) =>
+                    setSlots((previous) => {
+                      const target = previous.find((other) => other.id === pane.id);
+                      if (
+                        !target ||
+                        target.primary ||
+                        (onlyIfBlank && (selectedThreadKey(target) || target.draftId))
+                      ) {
+                        return previous;
                       }
-                    : undefined
-                }
-                standalone={standalone}
+                      if (
+                        value &&
+                        (value === primaryKey ||
+                          previous.some(
+                            (other) =>
+                              !other.primary &&
+                              other.id !== pane.id &&
+                              selectedThreadKey(other) === value,
+                          ))
+                      ) {
+                        return previous;
+                      }
+                      return previous.map((other) =>
+                        !other.primary && other.id === pane.id
+                          ? { ...other, selection: value, draftId: undefined }
+                          : other,
+                      );
+                    })
+                  }
+                  setDraft={(draftId) =>
+                    setSlots((previous) =>
+                      previous.map((other) =>
+                        !other.primary && other.id === pane.id
+                          ? { ...other, selection: "", draftId }
+                          : other,
+                      ),
+                    )
+                  }
+                  otherSelections={panes
+                    .filter((other) => other.id !== pane.id)
+                    .map(selectedThreadKey)}
+                  close={
+                    paneCount > 1
+                      ? () => {
+                          transitionLayout(() => {
+                            setSlots((previous) =>
+                              previous.filter((other) => other.id !== pane.id),
+                            );
+                            setOpenPickerId((current) => (current === pane.id ? null : current));
+                          });
+                        }
+                      : undefined
+                  }
+                  standalone={standalone}
+                />
+              ),
+            )}
+            {paneCount > 1 && (
+              <SplitPaneResizeHandle
+                axis="columns"
+                index={0}
+                trackProperty="--split-columns"
+                className="hidden @min-[36rem]/split-workspace:block"
+                style={{ gridColumn: "1 / 2", gridRow: paneCount === 3 ? "2 / 3" : "1 / -1" }}
               />
-            ),
-          )}
-          {paneCount > 1 && (
-            <SplitPaneResizeHandle
-              axis="columns"
-              index={0}
-              trackProperty="--split-columns"
-              className="hidden @min-[36rem]/split-workspace:block"
-              style={{ gridColumn: "1 / 2", gridRow: paneCount === 3 ? "2 / 3" : "1 / -1" }}
-            />
-          )}
-          {paneCount > 2 && (
-            <SplitPaneResizeHandle
-              axis="rows"
-              index={0}
-              trackProperty="--split-rows"
-              className="hidden @min-[36rem]/split-workspace:block"
-              style={{ gridColumn: "1 / -1", gridRow: "1 / 2" }}
-            />
-          )}
-          {stackedRowBoundaries.slice(0, paneCount - 1).map((index) => (
-            <SplitPaneResizeHandle
-              key={`${paneCount}:${index}`}
-              axis="rows"
-              index={index}
-              trackProperty={stackedTracks}
-              className="@min-[36rem]/split-workspace:hidden"
-              style={{ gridColumn: "1 / 2", gridRow: `${index + 1} / ${index + 2}` }}
-            />
-          ))}
+            )}
+            {paneCount > 2 && (
+              <SplitPaneResizeHandle
+                axis="rows"
+                index={0}
+                trackProperty="--split-rows"
+                className="hidden @min-[36rem]/split-workspace:block"
+                style={{ gridColumn: "1 / -1", gridRow: "1 / 2" }}
+              />
+            )}
+            {stackedRowBoundaries.slice(0, paneCount - 1).map((index) => (
+              <SplitPaneResizeHandle
+                key={`${paneCount}:${index}`}
+                axis="rows"
+                index={index}
+                trackProperty={stackedTracks}
+                className="@min-[36rem]/split-workspace:hidden"
+                style={{ gridColumn: "1 / 2", gridRow: `${index + 1} / ${index + 2}` }}
+              />
+            ))}
+          </div>
         </div>
       </div>
     </SplitContext>
@@ -611,6 +633,7 @@ function SplitPane({
   readonly close: (() => void) | undefined;
   readonly standalone: boolean;
 }) {
+  const paneCount = use(SplitContext)?.paneCount ?? 1;
   const paneNumber = index + 1;
   const pickerId = useId();
   const selectorRef = useRef<HTMLButtonElement>(null);
@@ -694,7 +717,18 @@ function SplitPane({
         fillsRow && "@min-[36rem]/split-workspace:col-span-2",
       )}
     >
-      <div data-split-pane-header className={splitPaneHeaderClass}>
+      <div
+        data-split-pane-header
+        {...splitPaneChromeAttrs(index, paneCount, {
+          leadingControls: (standalone || paneCount > 1) && index === 0,
+        })}
+        className={cn(
+          splitPaneHeaderClass,
+          splitPaneChromeClass(index, paneCount),
+          (standalone || isElectron) && "drag-region",
+          index === 0 && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+        )}
+      >
         {move && !blank && <SplitPaneMoveHandle move={move} title={paneTitle ?? "Thread"} />}
         <SplitPaneThreadSelector
           ref={selectorRef}
