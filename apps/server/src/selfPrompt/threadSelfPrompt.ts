@@ -202,6 +202,13 @@ export function decideContinuation(input: ContinuationInput): ContinuationDecisi
       notify: notifyFor(input.title, "cap"),
     };
   }
+  if (assistantLooksStuck(input.lastAssistantText, input.previousAssistantText)) {
+    return {
+      action: "no_progress",
+      reason: "the automatic follow-up would repeat without progress",
+      notify: notifyFor(input.title, "no_progress"),
+    };
+  }
   const suggestion = followUpSuggestion({
     goal: input.goal,
     title: input.title,
@@ -228,10 +235,7 @@ export function decideContinuation(input: ContinuationInput): ContinuationDecisi
     return { action: "skip", reason: "the last prompt already asked for this action" };
   }
   const baseline = suggestion;
-  if (
-    input.recentSelfPromptShas.includes(sha(baseline)) ||
-    assistantLooksStuck(input.lastAssistantText, input.previousAssistantText)
-  ) {
+  if (input.recentSelfPromptShas.includes(sha(baseline))) {
     return {
       action: "no_progress",
       reason: "the automatic follow-up would repeat without progress",
