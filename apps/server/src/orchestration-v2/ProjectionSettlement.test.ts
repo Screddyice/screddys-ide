@@ -3,6 +3,7 @@ import {
   EventId,
   MessageId,
   NodeId,
+  PlanId,
   type OrchestrationV2AppThread,
   type OrchestrationV2Run,
   type OrchestrationV2RuntimeRequest,
@@ -414,6 +415,35 @@ it.effect("sql: the user-authored message time ignores agent notifications", () 
       DateTime.formatIso(shellThread!.latestUserAuthoredMessageAt!),
       DateTime.formatIso(written),
     );
+  }).pipe(Effect.provide(layerSql)),
+);
+
+it.effect("sql: a candidate reports a proposed plan that still awaits approval", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* createThread("proposed-plan");
+    yield* createRun(threadId);
+    const plan = (status: "active" | "superseded") =>
+      store.apply({
+        id: EventId.make(`event:settlement:plan:${status}`),
+        type: "plan.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: PlanId.make("plan:settlement"),
+          threadId,
+          runId: null,
+          nodeId: NodeId.make("node:settlement-plan"),
+          kind: "proposed_plan",
+          status,
+          markdown: "# Plan",
+        },
+      });
+    assert.isFalse((yield* store.getSettlementCandidates(threadId))[0]!.hasActionableProposedPlan);
+    yield* plan("active");
+    assert.isTrue((yield* store.getSettlementCandidates(threadId))[0]!.hasActionableProposedPlan);
+    yield* plan("superseded");
+    assert.isFalse((yield* store.getSettlementCandidates(threadId))[0]!.hasActionableProposedPlan);
   }).pipe(Effect.provide(layerSql)),
 );
 

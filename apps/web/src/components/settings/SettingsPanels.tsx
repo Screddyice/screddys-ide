@@ -503,6 +503,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sidebarAutoSettleOnMerge !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge
       ? ["Auto-settle merged threads"]
       : []),
+    ...(settings.sidebarAutoSettleWhenDone !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleWhenDone
+      ? ["Auto-settle finished threads"]
+      : []),
     ...(settings.autoResumeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads
       ? ["Resume after usage limits"]
       : []),
@@ -677,6 +680,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
+      sidebarAutoSettleWhenDone: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleWhenDone,
       autoResumeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads,
       snoozeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads,
       snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
@@ -1628,6 +1632,9 @@ export function ThreadsSettingsPanel() {
   const supportsAutoSettlementScope = connectedEnvironments.every(
     (target) => target.serverConfig?.environment.capabilities.threadAutoSettlementScope === true,
   );
+  const supportsAutoSettleWhenDone = connectedEnvironments.every(
+    (target) => target.serverConfig?.environment.capabilities.threadAutoSettleWhenDone === true,
+  );
 
   const textGenerationTargets = useTextGenerationTargets({
     environmentId,
@@ -1775,6 +1782,39 @@ export function ThreadsSettingsPanel() {
 
       {hasServerTargets ? (
         <SettingsSection id="auto-settle" title="Auto-settle">
+          {supportsAutoSettleWhenDone ? (
+            <SettingsRow
+              serverScoped
+              settingKeys={["sidebarAutoSettleWhenDone"]}
+              {...searchableSetting("auto-settle-finished-threads")}
+              description="Settle a thread once its run finishes without error, nothing waits on you, and it has no pull request or every pull request merged with passing checks."
+              resetAction={
+                settings.sidebarAutoSettleWhenDone !==
+                DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleWhenDone ? (
+                  <SettingResetButton
+                    label="auto-settle finished threads"
+                    onClick={() =>
+                      updateSettings({
+                        sidebarAutoSettleWhenDone:
+                          DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleWhenDone,
+                      })
+                    }
+                  />
+                ) : null
+              }
+              control={
+                <ScopedSwitch
+                  settingKeys={["sidebarAutoSettleWhenDone"]}
+                  checked={settings.sidebarAutoSettleWhenDone}
+                  onCheckedChange={(checked) =>
+                    updateSettings({ sidebarAutoSettleWhenDone: Boolean(checked) })
+                  }
+                  aria-label="Auto-settle finished threads"
+                />
+              }
+            />
+          ) : null}
+
           <SettingsRow
             serverScoped
             settingKeys={["sidebarAutoSettleOnMerge"]}

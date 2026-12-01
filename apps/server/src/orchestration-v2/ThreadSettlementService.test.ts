@@ -1,4 +1,4 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { GitManagerError, SourceControlProviderKind } from "@t3tools/contracts";
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import {
@@ -447,6 +447,163 @@ describe("resolveAutoSettlementAt", () => {
   });
 });
 
+describe("resolveAutoSettlement when done", () => {
+  const doneLink = (
+    state: "open" | "merged" | "closed",
+    checksState: "passing" | "failing" | "pending" | null | undefined,
+  ): NonNullable<SettlementShell["pullRequests"]>[number] => ({
+    host: "example.test",
+    repository: "owner/repository",
+    number: 7,
+    url: "https://example.test/owner/repository/pull/7",
+    source: "created",
+    linkedAt: DateTime.formatIso(at(-50 * 60 * 1_000)),
+    snapshot: {
+      state,
+      title: "Pull request",
+      headBranch: "feature",
+      baseBranch: "main",
+      isDraft: false,
+      updatedAt: DateTime.formatIso(at(-40 * 60 * 1_000)),
+      syncedAt: DateTime.formatIso(at(-40 * 60 * 1_000)),
+      ...(state === "merged" ? { mergedAt: DateTime.formatIso(at(-40 * 60 * 1_000)) } : {}),
+      ...(state === "closed" ? { closedAt: DateTime.formatIso(at(-40 * 60 * 1_000)) } : {}),
+      ...(checksState === undefined ? {} : { checksState }),
+    },
+    stack: null,
+  });
+  const finished = shell({
+    status: "completed",
+    latestRunId: RunId.make("run-1"),
+    latestUserMessageAt: at(-60 * 60 * 1_000),
+    latestRunRequestedAt: at(-60 * 60 * 1_000),
+    latestRunCompletedAt: at(-30 * 60 * 1_000),
+  });
+  const decide = (
+    thread: SettlementShell,
+    options: {
+      readonly pullRequest?: ThreadSettlementService.SettlementPullRequest | null;
+      readonly pullRequestResolved?: boolean;
+      readonly autoSettleWhenDone?: boolean;
+    } = {},
+  ) =>
+    ThreadSettlementService.resolveAutoSettlement({
+      thread,
+      pullRequest: options.pullRequest ?? null,
+      pullRequestResolved: options.pullRequestResolved ?? false,
+      nowMs: NOW_MS,
+      autoSettleAfterDays: null,
+      autoSettleOnMerge: false,
+      autoSettleWhenDone: options.autoSettleWhenDone ?? true,
+    });
+
+  it.each([
+    ["a branchless thread with no pull request", finished, {}, "done-without-pull-request"],
+    [
+      "a branch thread whose lookup found no pull request",
+      { ...finished, branch: "feature" },
+      { pullRequestResolved: true },
+      "done-without-pull-request",
+    ],
+    [
+      "a thread whose pull requests all merged with passing checks",
+      { ...finished, branch: "feature", pullRequests: [doneLink("merged", "passing")] },
+      {},
+      "done-pull-requests-merged-green",
+    ],
+  ] as const)("settles %s", (_name, thread, options, reason) => {
+    expect(decide(thread, options)).toEqual({ settledAt: at(-30 * 60 * 1_000), reason });
+  });
+
+  const request = (kind: "user_input" | "command" | "dynamic_tool_call") => ({
+    id: RuntimeRequestId.make("request-1"),
+    kind,
+    createdAt: at(-20 * 60 * 1_000),
+  });
+  it.each([
+    ["a failed run", { ...finished, status: "failed" as const }, {}],
+    ["a cancelled run", { ...finished, status: "cancelled" as const }, {}],
+    ["an interrupted run", { ...finished, status: "interrupted" as const }, {}],
+    ["a thread that never ran", { ...finished, status: "idle" as const }, {}],
+    ["a run waiting on the user", { ...finished, activityRunStatus: "waiting" as const }, {}],
+    ["a pending question", { ...finished, pendingRuntimeRequest: request("user_input") }, {}],
+    ["a pending approval", { ...finished, pendingRuntimeRequest: request("command") }, {}],
+    [
+      "a pending tool call",
+      { ...finished, pendingRuntimeRequest: request("dynamic_tool_call") },
+      {},
+    ],
+    ["a proposed plan awaiting approval", { ...finished, hasActionableProposedPlan: true }, {}],
+    ["an open pull request", { ...finished, pullRequests: [doneLink("open", "passing")] }, {}],
+    [
+      "a merged pull request with failing checks",
+      { ...finished, pullRequests: [doneLink("merged", "failing")] },
+      {},
+    ],
+    [
+      "a merged pull request with pending checks",
+      { ...finished, pullRequests: [doneLink("merged", "pending")] },
+      {},
+    ],
+    [
+      "a merged pull request with unknown checks",
+      { ...finished, pullRequests: [doneLink("merged", undefined)] },
+      {},
+    ],
+    [
+      "one green merge beside an open pull request",
+      {
+        ...finished,
+        pullRequests: [doneLink("merged", "passing"), { ...doneLink("open", null), number: 8 }],
+      },
+      {},
+    ],
+    [
+      "a pull request link that has not synced",
+      { ...finished, pullRequests: [persistedLink(null, at(-50 * 60 * 1_000))] },
+      {},
+    ],
+    [
+      "a branch thread before its pull request lookup",
+      { ...finished, branch: "feature" },
+      { pullRequestResolved: false },
+    ],
+    [
+      "a branch whose lookup found an open pull request",
+      { ...finished, branch: "feature" },
+      { pullRequestResolved: true, pullRequest: { state: "open" as const } },
+    ],
+    [
+      "a legacy linked pull request without checks",
+      {
+        ...finished,
+        linkedPullRequest: {
+          projectId: ProjectId.make("project-1"),
+          repository: "owner/repository",
+          number: 7,
+          url: "https://example.test/owner/repository/pull/7",
+        },
+      },
+      {},
+    ],
+    ["the setting turned off", finished, { autoSettleWhenDone: false }],
+  ] as const)("does not settle %s", (_name, thread, options) => {
+    expect(decide(thread, options)).toBeNull();
+  });
+
+  it("leaves a closed, unmerged pull request to the existing closed rule", () => {
+    const thread = { ...finished, pullRequests: [doneLink("closed", "passing")] };
+    expect(
+      ThreadSettlementService.resolveDoneReason({
+        thread,
+        pullRequest: null,
+        pullRequestResolved: true,
+      }),
+    ).toBeNull();
+    expect(decide(thread)?.reason).toBe("pull-request-closed");
+  });
+});
+
 const NOW = "2026-08-28T12:00:00.000Z";
 const PROJECT_ID = ProjectId.make("settlement-project");
 
@@ -579,6 +736,7 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
   const branchCalls = yield* Ref.make<
     ReadonlyArray<{ readonly cwd: string; readonly branch: string }>
   >([]);
+  const branchRefreshes = yield* Ref.make<ReadonlyArray<boolean>>([]);
   const summaryCalls = yield* Ref.make<
     ReadonlyArray<{
       readonly projectId: ProjectId;
@@ -606,6 +764,9 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
     lookupOptions,
   ) =>
     Ref.update(branchCalls, (calls) => [...calls, input]).pipe(
+      Effect.andThen(
+        Ref.update(branchRefreshes, (values) => [...values, lookupOptions?.refresh === true]),
+      ),
       Effect.andThen(options.branchPullRequest?.(input, lookupOptions) ?? Effect.succeed(null)),
     );
   const pullRequestSummary: PullRequestService.PullRequestService["Service"]["summary"] = (
@@ -730,6 +891,7 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
     candidateReads,
     commands,
     branchCalls,
+    branchRefreshes,
     summaryCalls,
     summaryRecovery,
     invalidatedCwds,
@@ -762,6 +924,54 @@ const startHarness = Effect.fn("startThreadSettlementHarness")(function* (
 });
 
 describe("ThreadSettlementServiceV2 worker", () => {
+  it.effect.each([
+    { name: "no pull request", lookup: () => Effect.succeed(null), settles: true },
+    {
+      name: "an open pull request",
+      lookup: () => Effect.succeed(makeBranchPullRequest("open")),
+      settles: false,
+    },
+    {
+      name: "an unreachable host",
+      lookup: () =>
+        Effect.fail(
+          new GitManagerError({
+            operation: "branchPullRequest",
+            cwd: "/repo",
+            detail: "host unreachable",
+          }),
+        ),
+      settles: false,
+    },
+  ])("settles a finished branch thread after a fresh lookup finds $name: $settles", (testCase) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        const thread = makeThread("finished-branch", {
+          branch: "feature",
+          status: "completed",
+          latestRunId: RunId.make("run-finished"),
+          latestRunCompletedAt: DateTime.makeUnsafe(Date.parse(NOW) - 60_000),
+          updatedAt: DateTime.makeUnsafe(NOW),
+        });
+        const fixture = yield* makeHarness({
+          snapshot: makeSnapshot([thread]),
+          settings: { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleAfterDays: null },
+          branchPullRequest: testCase.lookup,
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+          yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+          assert.deepEqual((yield* Ref.get(fixture.branchRefreshes))[0], true);
+          assert.deepEqual(
+            (yield* Ref.get(fixture.commands)).map((command) => command.threadId),
+            testCase.settles ? [thread.id] : [],
+          );
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+    ),
+  );
+
   it.effect("skips settings and PR decisions for recent branchless threads", () =>
     Effect.scoped(
       Effect.gen(function* () {
