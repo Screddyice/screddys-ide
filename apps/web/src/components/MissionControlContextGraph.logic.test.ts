@@ -1,0 +1,103 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import {
+  buildContextGraph,
+  CONTEXT_LIMITS,
+  type ContextGraphInput,
+} from "./MissionControlContextGraph.logic";
+
+const input: ContextGraphInput = {
+  environments: [{ id: "mac", label: "Shawn's Mac" }],
+  projects: [
+    { key: "p1", title: "screddys-ide", environmentId: "mac" },
+    { key: "p2", title: "nebos-v2", environmentId: "mac" },
+  ],
+  threads: [
+    { key: "t1", title: "Fix the orb", projectKey: "p1", provider: "Claude" },
+    { key: "t2", title: "Review PR", projectKey: "p2", provider: "Codex" },
+    { key: "t3", title: "Loose chat", projectKey: "gone", provider: "Claude" },
+  ],
+  items: [
+    { id: "i1", title: "Reply to Abe", source: "slack" },
+    { id: "i2", title: "Invoice due", source: "email" },
+    { id: "i3", title: "Ship ENG-12", source: "slack" },
+  ],
+  agents: [{ id: "a1", title: "Grok sweep", source: "Grok" }],
+};
+
+function reachableFromYou(graph: ReturnType<typeof buildContextGraph>) {
+  const seen = new Set([0]);
+  const queue = [0];
+  while (queue.length > 0) {
+    const at = queue.shift()!;
+    for (const [a, b] of graph.edges) {
+      const next = a === at ? b : b === at ? a : null;
+      if (next !== null && !seen.has(next)) {
+        seen.add(next);
+        queue.push(next);
+      }
+    }
+  }
+  return seen.size;
+}
+
+describe("buildContextGraph", () => {
+  const graph = buildContextGraph(input);
+  const byId = new Map(graph.nodes.map((node, index) => [node.id, index]));
+  const linked = (a: string, b: string) => {
+    const [x, y] = [byId.get(a)!, byId.get(b)!].toSorted((l, r) => l - r);
+    return graph.edges.some(([p, q]) => p === x && q === y);
+  };
+
+  it("connects every record back to you, each node and edge once", () => {
+    expect(graph.nodes[0]!.id).toBe("you");
+    expect(new Set(graph.nodes.map((node) => node.id)).size).toBe(graph.nodes.length);
+    const keys = graph.edges.map(([a, b]) => `${a}-${b}`);
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(graph.edges.every(([a, b]) => a < b)).toBe(true);
+    expect(reachableFromYou(graph)).toBe(graph.nodes.length);
+  });
+
+  it("knits groups together: threads join project and agent, projects join their machine", () => {
+    expect(linked("thread:t1", "project:p1")).toBe(true);
+    expect(linked("thread:t1", "agent:Claude")).toBe(true);
+    expect(linked("project:p1", "env:mac")).toBe(true);
+    // A thread whose project is gone still hangs off its agent.
+    expect(linked("thread:t3", "agent:Claude")).toBe(true);
+    expect(graph.nodes.filter((node) => node.id === "source:slack")).toHaveLength(1);
+    expect(linked("item:i3", "source:slack")).toBe(true);
+    expect(linked("run:a1", "agent:Grok")).toBe(true);
+  });
+
+  it("summarises what it shows and keeps nodes inside the sphere", () => {
+    expect(graph.summary).toBe("2 projects · 3 threads · 1 outside run · 3 priorities · 2 sources");
+    for (const node of graph.nodes) {
+      expect(Math.hypot(node.x, node.y, node.z)).toBeLessThanOrEqual(1);
+    }
+    expect(buildContextGraph(input)).toEqual(graph);
+  });
+
+  it("caps each kind and shows only you when there is nothing yet", () => {
+    const many = buildContextGraph({
+      ...input,
+      threads: Array.from({ length: 200 }, (_, n) => ({
+        key: `t${n}`,
+        title: `T${n}`,
+        projectKey: null,
+        provider: "Claude",
+      })),
+    });
+    expect(many.nodes.filter((node) => node.tier === 3 && node.kind === "Thread")).toHaveLength(
+      CONTEXT_LIMITS.threads,
+    );
+    const empty = buildContextGraph({
+      environments: [],
+      projects: [],
+      threads: [],
+      items: [],
+      agents: [],
+    });
+    expect(empty.nodes.map((node) => node.id)).toEqual(["you"]);
+    expect(empty.summary).toBe("Connecting your context…");
+  });
+});
