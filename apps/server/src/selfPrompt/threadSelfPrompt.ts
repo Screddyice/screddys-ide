@@ -8,6 +8,7 @@ import {
   followUpSuggestion,
   looksLikeGoalComplete,
   looksLikeUserQuestion,
+  sameFollowUp,
 } from "@t3tools/shared/followUpSuggestion";
 
 import { sha } from "./SelfPromptCore.ts";
@@ -56,7 +57,11 @@ export interface ContinuationInput {
   readonly recentSelfPromptShas: readonly string[];
   readonly turnCap?: number;
   readonly hasActivePlan?: boolean;
-  readonly changedFiles?: boolean;
+  readonly firstPlanStep?: string | null;
+  readonly lastUserPrompt?: string | null;
+  readonly changedFiles?: boolean | readonly string[];
+  readonly files?: readonly string[];
+  readonly errors?: readonly string[];
 }
 
 export interface ContinuationDecision {
@@ -197,25 +202,32 @@ export function decideContinuation(input: ContinuationInput): ContinuationDecisi
       notify: notifyFor(input.title, "cap"),
     };
   }
-  const failedPrefix =
-    input.status === "failed" || input.status === "interrupted"
-      ? "The last run did not finish. Fix that and "
-      : "";
-  const suggestion =
-    followUpSuggestion({
-      goal: input.goal,
-      title: input.title,
-      lastAssistant: input.lastAssistantText,
-      hasActivePlan: input.hasActivePlan,
-      changedFiles: input.changedFiles,
-    }) ??
-    (input.goal
-      ? `${failedPrefix}Continue toward this goal: ${input.goal}. Take the next concrete step, and say when the goal is done.`
-      : `${failedPrefix}Continue the work in this chat. Take the next concrete step, and say when it is done.`);
-  const baseline =
-    failedPrefix && !suggestion.startsWith("The last run")
-      ? `${failedPrefix}${suggestion.charAt(0).toLowerCase()}${suggestion.slice(1)}`
-      : suggestion;
+  const suggestion = followUpSuggestion({
+    goal: input.goal,
+    title: input.title,
+    lastAssistant: input.lastAssistantText,
+    hasActivePlan: input.hasActivePlan,
+    firstPlanStep: input.firstPlanStep,
+    changedFiles: input.changedFiles,
+    files: input.files,
+    errors: input.errors,
+    waitingOnUser: input.pendingBlockingRequest || input.status === "waiting",
+    runFailed: input.status === "failed" || input.status === "interrupted",
+  });
+  if (!suggestion) {
+    return { action: "skip", reason: "no concrete next action to send" };
+  }
+  if (input.lastUserPrompt && sameFollowUp(suggestion, input.lastUserPrompt)) {
+    if (input.recentSelfPromptShas.includes(sha(suggestion))) {
+      return {
+        action: "no_progress",
+        reason: "the automatic follow-up would repeat without progress",
+        notify: notifyFor(input.title, "no_progress"),
+      };
+    }
+    return { action: "skip", reason: "the last prompt already asked for this action" };
+  }
+  const baseline = suggestion;
   if (
     input.recentSelfPromptShas.includes(sha(baseline)) ||
     assistantLooksStuck(input.lastAssistantText, input.previousAssistantText)
