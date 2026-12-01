@@ -33,19 +33,21 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
-it("uses a shorter composer in all four panes and expands it for multiline drafts", async () => {
+const overlay = (editor: Element) => editor.closest<HTMLElement>("[data-chat-composer-overlay]")!;
+const height = (element: Element) => element.getBoundingClientRect().height;
+
+async function mountSplitApp(threadNames: readonly string[]) {
+  await using stack = new AsyncDisposableStack();
   const { appearanceMode } = getThemeSnapshot();
-  using _restoreAppearance = { [Symbol.dispose]: () => setAppearanceMode(appearanceMode) };
+  stack.defer(() => {
+    setAppearanceMode(appearanceMode);
+  });
   setAppearanceMode("light");
   const viewport = { width: window.innerWidth, height: window.innerHeight };
-  await using _restoreViewport = {
-    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
-  };
+  stack.defer(() => page.viewport(viewport.width, viewport.height));
   await page.viewport(1512, 980);
-  const threads = ["Build", "Review", "Design", "Release"].map((name) =>
-    threadWithHistory(name, 3),
-  );
-  using _environment = installFakeEnvironment(threads, { acceptCommands: true });
+  const threads = threadNames.map((name) => threadWithHistory(name, 3));
+  stack.use(installFakeEnvironment(threads, { acceptCommands: true }));
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -54,38 +56,33 @@ it("uses a shorter composer in all four panes and expands it for multiline draft
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${threads[0]!.id}`] }),
   );
   await router.load();
-  await using _app = await render(<AppRoot router={router} />, { router: false });
-
-  const primaryEditor = page.getByRole("textbox", { name: "Message Thread Build" });
+  stack.use(await render(<AppRoot router={router} />, { router: false }));
+  const primaryEditor = page.getByRole("textbox", { name: `Message Thread ${threadNames[0]}` });
   await expect.element(primaryEditor).toBeVisible();
-  const sidebarFooter = page.elementLocator(
-    document.querySelector('[data-slot="sidebar-footer"]')!,
-  );
-  const workspace = page.elementLocator(document.querySelector('[data-slot="sidebar-inset"]')!);
-  const sidebarDarkMode = sidebarFooter.getByRole("button", { name: "Switch to dark mode" });
-  expect(sidebarDarkMode.elements()).toHaveLength(1);
-  const overlay = (editor: Element) => editor.closest<HTMLElement>("[data-chat-composer-overlay]")!;
-  const height = (element: Element) => element.getBoundingClientRect().height;
-  const singlePaneHeight = height(overlay(primaryEditor.element()));
+  const fillPanes = async () => {
+    for (const [index, thread] of threads.slice(1).entries()) {
+      const pane = page.getByRole("region", { name: `Pane ${index + 2}`, exact: true });
+      await pane.getByRole("button", { name: /Choose a thread/ }).click();
+      await pane.getByRole("button", { name: thread.title, exact: true }).click();
+      await expect
+        .element(pane.getByRole("textbox", { name: `Message ${thread.title}` }))
+        .toBeVisible();
+    }
+  };
+  return { threads, primaryEditor, fillPanes, cleanup: stack.move() };
+}
+
+// Split from one scenario that sat near the 15s budget on CI runners.
+it("uses a shorter composer in all four panes", async () => {
+  const app = await mountSplitApp(["Build", "Review", "Design", "Release"]);
+  await using _cleanup = app.cleanup;
+  const singlePaneHeight = height(overlay(app.primaryEditor.element()));
 
   await page.getByRole("button", { name: "Split screen" }).click();
   await page.getByRole("menuitemradio", { name: "4 panes" }).click();
-  await sidebarDarkMode.click();
-  expect(document.documentElement.classList.contains("dark")).toBe(true);
-  expect(localStorage.getItem(THEME_APPEARANCE_MODE_STORAGE_KEY)).toBe("dark");
-  await expect
-    .element(workspace.getByRole("button", { name: "Switch to light mode" }))
-    .toBeVisible();
-  for (const [index, thread] of threads.slice(1).entries()) {
-    const pane = page.getByRole("region", { name: `Pane ${index + 2}`, exact: true });
-    await pane.getByRole("button", { name: /Choose a thread/ }).click();
-    await pane.getByRole("button", { name: thread.title, exact: true }).click();
-    await expect
-      .element(pane.getByRole("textbox", { name: `Message ${thread.title}` }))
-      .toBeVisible();
-  }
+  await app.fillPanes();
 
-  for (const thread of threads) {
+  for (const thread of app.threads) {
     const editor = page.getByRole("textbox", { name: `Message ${thread.title}` }).element();
     const composer = overlay(editor);
     expect(height(composer)).toBeLessThan(singlePaneHeight - 24);
@@ -94,6 +91,28 @@ it("uses a shorter composer in all four panes and expands it for multiline draft
       editor.getBoundingClientRect().bottom - 1,
     );
   }
+});
+
+it("expands a split composer for multiline drafts and keeps the draft across layout and theme", async () => {
+  const app = await mountSplitApp(["Build", "Review"]);
+  await using _cleanup = app.cleanup;
+  const { primaryEditor } = app;
+  const sidebarFooter = page.elementLocator(
+    document.querySelector('[data-slot="sidebar-footer"]')!,
+  );
+  const workspace = page.elementLocator(document.querySelector('[data-slot="sidebar-inset"]')!);
+  const sidebarDarkMode = sidebarFooter.getByRole("button", { name: "Switch to dark mode" });
+  expect(sidebarDarkMode.elements()).toHaveLength(1);
+
+  await page.getByRole("button", { name: "Split screen" }).click();
+  await page.getByRole("menuitemradio", { name: "2 panes" }).click();
+  await sidebarDarkMode.click();
+  expect(document.documentElement.classList.contains("dark")).toBe(true);
+  expect(localStorage.getItem(THEME_APPEARANCE_MODE_STORAGE_KEY)).toBe("dark");
+  await expect
+    .element(workspace.getByRole("button", { name: "Switch to light mode" }))
+    .toBeVisible();
+  await app.fillPanes();
 
   const compactHeight = height(overlay(primaryEditor.element()));
   await primaryEditor.click();
