@@ -1108,6 +1108,7 @@ function SplitPickerThreadList({
   return (
     <>
       <SplitPickerSection label="Working" threads={grouped.working} onChoose={onChoose} />
+      <SplitPickerSection label="Active" threads={grouped.active} onChoose={onChoose} />
       <SplitPickerSection label="Settled" threads={grouped.settled} onChoose={onChoose} />
     </>
   );
@@ -1118,7 +1119,7 @@ function SplitPickerSection({
   threads,
   onChoose,
 }: {
-  readonly label: "Working" | "Settled";
+  readonly label: "Working" | "Active" | "Settled";
   readonly threads: readonly EnvironmentThreadShell[];
   readonly onChoose: (key: string) => void;
 }) {

@@ -32,6 +32,7 @@ import {
 const fixtures = vi.hoisted(() => ({
   titles: ["Build", "Review", "Design", "Release"],
   workingTitles: new Set<string>(),
+  settledTitles: new Set<string>(),
 }));
 const projectRef = {
   environmentId: EnvironmentId.make("environment-test"),
@@ -50,6 +51,7 @@ vi.mock("../../state/entities", () => ({
       makeThreadFixture({
         id: ThreadId.make(title),
         title,
+        ...(fixtures.settledTitles.has(title) ? { settledOverride: "settled" as const } : {}),
         ...(fixtures.workingTitles.has(title)
           ? {
               runtime: {
@@ -138,21 +140,26 @@ it("selects four distinct threads and retains the remaining panes when one close
   await expect.element(screen.getByRole("textbox", { name: "Message Release" })).toBeVisible();
 });
 
-it("groups working threads ahead of settled ones and still filters and activates them", async () => {
+it("groups working, active and settled threads and still filters and activates them", async () => {
   fixtures.workingTitles.add("Build");
+  fixtures.settledTitles.add("Review");
   try {
     await using screen = await render(<SplitThreadWorkspace standalone initialPaneCount={2} />);
     const pane = screen.getByRole("region", { name: "Pane 1", exact: true });
     await pane.getByRole("button", { name: /Choose a thread/ }).click();
 
     const workingHeading = pane.getByRole("heading", { name: /^Working/ }).element();
+    const activeHeading = pane.getByRole("heading", { name: /^Active/ }).element();
     const settledHeading = pane.getByRole("heading", { name: /^Settled/ }).element();
+    const design = pane.getByRole("button", { name: "Design", exact: true }).element();
     const build = pane.getByRole("button", { name: /^Build/ }).element();
     const review = pane.getByRole("button", { name: "Review", exact: true }).element();
     const follows = (earlier: Node, later: Node) =>
       (earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
     expect(follows(workingHeading, build)).toBe(true);
-    expect(follows(build, settledHeading)).toBe(true);
+    expect(follows(build, activeHeading)).toBe(true);
+    expect(follows(activeHeading, design)).toBe(true);
+    expect(follows(design, settledHeading)).toBe(true);
     expect(follows(settledHeading, review)).toBe(true);
     expect(build.querySelector("[data-thread-working]")).not.toBeNull();
     expect(build.textContent).toContain("Working");
@@ -174,6 +181,7 @@ it("groups working threads ahead of settled ones and still filters and activates
     await expect.element(pane.getByRole("textbox", { name: "Message Review" })).toBeVisible();
   } finally {
     fixtures.workingTitles.delete("Build");
+    fixtures.settledTitles.delete("Review");
   }
 });
 
