@@ -15,7 +15,6 @@ import {
   emptyLedger,
   formatConfirmation,
   formatIdleNudge,
-  formatMilestone,
   formatWaiting,
   idleDecisions,
   ledgerPath,
@@ -81,6 +80,7 @@ describe("shouldIntake and splitTasks", () => {
       "no 1",
       sampleTrackerText(),
       "I'll keep track of the weekly harness check and text you as it moves, or right away if it needs you.",
+      "I'll keep track of the weekly harness check and text you when it is done, or right away if it needs you.",
       "Four things are waiting on you. I need you to check on it; the last run failed for the weekly harness check.",
       "Just a reminder: the weekly harness check work is stuck. I need you to check on it for the weekly harness check.",
     ]) {
@@ -523,24 +523,7 @@ describe("plain-language texts", () => {
     assertPlain(one, many);
   });
 
-  it("describes milestones, waiting items and idle nudges in plain words", () => {
-    const started = formatMilestone({
-      title: "Weekly harness check",
-      threadTitle: "Weekly harness check",
-      progress: 15,
-      progressNote: "just getting started",
-      status: "working",
-    });
-    const almost = formatMilestone({
-      title: "Task tracking",
-      threadTitle: "iMessage task ledger",
-      progress: 80,
-      progressNote: "almost there",
-      status: "working",
-    });
-    expect(started).toMatch(/started/i);
-    expect(almost).toMatch(/almost there/i);
-    expect(almost).toMatch(/iMessage task ledger chat/i);
+  it("describes waiting items and idle nudges in plain words", () => {
     const waiting = formatWaiting([
       {
         title: "Weekly harness check",
@@ -555,7 +538,7 @@ describe("plain-language texts", () => {
       task: { title: "Weekly harness check" },
     });
     expect(idle).toMatch(/gone quiet/i);
-    assertPlain(started, almost, waiting, idle, RESUME_MESSAGE);
+    assertPlain(waiting, idle, RESUME_MESSAGE);
   });
 
   it("answers a status ask with four plain parts, a live agent count, progress and leftovers", () => {
@@ -657,7 +640,7 @@ describe("titlesMatch and markDone", () => {
 });
 
 describe("ledgerTick", () => {
-  it("emits a waiting text immediately, holds milestones in quiet hours, and rolls up reminders", () => {
+  it("texts a hold-up immediately, never texts progress, and rolls up reminders", () => {
     const added = addTasks(emptyLedger(), splitTasks("Set up a weekly harness check"), {
       now: noon,
       id: () => "t_a",
@@ -668,7 +651,7 @@ describe("ledgerTick", () => {
       now: noon + 1_000,
     });
     expect(started.events.some((event) => event.type === "started")).toBe(true);
-    expect(started.milestones.length).toBeGreaterThan(0);
+    expect(started).not.toHaveProperty("milestones");
 
     const waiting = ledgerTick({
       ledger: started.ledger,
@@ -689,7 +672,6 @@ describe("ledgerTick", () => {
       threads: [thread({ status: "running", updatedAt: new Date(quiet).toISOString() })],
       now: quiet,
     });
-    expect(duringQuiet.milestones).toEqual([]);
     expect(duringQuiet.reminders).toEqual([]);
   });
 });
