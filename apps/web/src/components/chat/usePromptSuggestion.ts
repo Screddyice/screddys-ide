@@ -1,4 +1,7 @@
-import type { ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/state/shell";
+import type {
+  ScopedThreadRef,
+  ThreadStructureVisibleTurnItem,
+} from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, OrchestrationV2Run, RunId } from "@t3tools/contracts";
 import { followUpSuggestion } from "@t3tools/shared/followUpSuggestion";
 import { useSyncExternalStore } from "react";
@@ -6,7 +9,7 @@ import { useSyncExternalStore } from "react";
 import type { TimelineEntry } from "../../session-logic";
 import type { Thread } from "../../types";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
-import { useServerConfigs } from "../../state/entities";
+import { useAssistantMessageText, useServerConfigs } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import { announcedRun } from "./threadActivityAnnouncement";
@@ -55,15 +58,37 @@ export function offeredPromptSuggestion<Suggestion extends { readonly runId: Run
     : null;
 }
 
+function firstMarkdownStep(markdown: string | null | undefined): string | null {
+  if (!markdown) return null;
+  const match = /^(?:[-*]|\d+[.)])\s+(\S[^\n]+)$/mu.exec(markdown);
+  const step = match?.[1]?.replace(/\s+/g, " ").trim();
+  return step && step.length >= 8 ? step : null;
+}
+
 /** Choose a follow-up from the run's visible results without making another model request. */
+function lastCompletedAssistantItemId(
+  runId: RunId,
+  visibleTurnItems: ReadonlyArray<ThreadStructureVisibleTurnItem>,
+): string | undefined {
+  const items = [...visibleTurnItems].reverse();
+  const match =
+    items.find(
+      ({ item }) => item.runId === runId && item.type === "assistant_message" && !item.streaming,
+    ) ?? items.find(({ item }) => item.type === "assistant_message" && !item.streaming);
+  return match?.item.id;
+}
+
 export function localPromptSuggestion(
   runId: RunId,
   timeline: ReadonlyArray<TimelineEntry>,
   visibleTurnItems: ReadonlyArray<ThreadStructureVisibleTurnItem>,
   thread?: Pick<Thread, "title" | "goal">,
+  waitingOnUser = false,
+  assistantText?: string | null,
 ): string | null {
-  let changedFiles = false;
+  const files: string[] = [];
   let hasActivePlan = false;
+  let firstPlanStep: string | null = null;
   for (const entry of timeline) {
     if (
       entry.kind === "proposed-plan" &&
@@ -71,6 +96,7 @@ export function localPromptSuggestion(
       entry.proposedPlan.status === "active"
     ) {
       hasActivePlan = true;
+      firstPlanStep = firstMarkdownStep(entry.proposedPlan.planMarkdown) ?? firstPlanStep;
     }
     if (
       entry.kind === "work" &&
@@ -78,34 +104,64 @@ export function localPromptSuggestion(
       entry.entry.toolLifecycleStatus === "completed" &&
       (entry.entry.changedFiles?.length ?? 0) > 0
     ) {
-      changedFiles = true;
+      files.push(...(entry.entry.changedFiles ?? []));
     }
   }
-  // Structure items drop streamed text, so the timeline's message is the reply's source of truth.
-  const lastAssistantMessage = timeline.findLast(
-    (entry) =>
-      entry.kind === "message" &&
-      entry.message.role === "assistant" &&
-      entry.message.runId === runId &&
-      !entry.message.streaming,
-  );
-  const lastAssistantItem = visibleTurnItems.findLast(
-    ({ item }) => item.runId === runId && item.type === "assistant_message" && !item.streaming,
-  )?.item;
-  const lastAssistantText =
-    lastAssistantMessage?.kind === "message"
-      ? lastAssistantMessage.message.text
-      : lastAssistantItem &&
-          "text" in lastAssistantItem &&
-          typeof lastAssistantItem.text === "string"
-        ? lastAssistantItem.text
-        : null;
+  const items = [...visibleTurnItems].reverse();
+  const lastAssistant =
+    items.find(
+      ({ item }) => item.runId === runId && item.type === "assistant_message" && !item.streaming,
+    ) ?? items.find(({ item }) => item.type === "assistant_message" && !item.streaming);
+  let lastAssistantText =
+    assistantText ??
+    (lastAssistant && lastAssistant.item.type === "assistant_message"
+      ? lastAssistant.item.text
+      : null);
+  const lastUser =
+    items.find(({ item }) => item.runId === runId && item.type === "user_message") ??
+    items.find(({ item }) => item.type === "user_message");
+  let lastUserPrompt =
+    lastUser && lastUser.item.type === "user_message" ? lastUser.item.text : null;
+  if (lastAssistantText == null || lastUserPrompt == null) {
+    const messages = [...timeline].reverse().filter((entry) => entry.kind === "message");
+    if (lastAssistantText == null) {
+      const assistant =
+        messages.find(
+          (entry) =>
+            entry.kind === "message" &&
+            entry.message.role === "assistant" &&
+            !entry.message.streaming &&
+            entry.message.runId === runId,
+        ) ??
+        messages.find(
+          (entry) =>
+            entry.kind === "message" &&
+            entry.message.role === "assistant" &&
+            !entry.message.streaming,
+        );
+      lastAssistantText = assistant && assistant.kind === "message" ? assistant.message.text : null;
+    }
+    if (lastUserPrompt == null) {
+      const user =
+        messages.find(
+          (entry) =>
+            entry.kind === "message" &&
+            entry.message.role === "user" &&
+            entry.message.runId === runId,
+        ) ?? messages.find((entry) => entry.kind === "message" && entry.message.role === "user");
+      lastUserPrompt = user && user.kind === "message" ? user.message.text : null;
+    }
+  }
   return followUpSuggestion({
     goal: thread?.goal?.objective ?? null,
-    title: thread?.title ?? null,
+    title: thread?.title,
     lastAssistant: lastAssistantText,
+    lastUserPrompt,
     hasActivePlan,
-    changedFiles,
+    firstPlanStep,
+    files,
+    changedFiles: files.length > 0,
+    waitingOnUser,
   });
 }
 
@@ -116,6 +172,7 @@ export function usePromptSuggestion({
   enabled,
   environmentId,
   thread,
+  threadRef,
   latestRun,
   runs,
   timeline,
@@ -124,6 +181,7 @@ export function usePromptSuggestion({
   readonly enabled: boolean;
   readonly environmentId: EnvironmentId;
   readonly thread: Thread | undefined;
+  readonly threadRef?: ScopedThreadRef | null;
   readonly latestRun: Thread["latestRun"];
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly timeline: ReadonlyArray<TimelineEntry>;
@@ -146,11 +204,20 @@ export function usePromptSuggestion({
   const dismissed = useSyncExternalStore(subscribeDismissed, readDismissed);
   const runId = enabled && hasFinePointer ? completedRunForSuggestion(latestRun, runs) : null;
   const key = runId === null ? null : dismissKey(environmentId, runId);
+  const assistantItemId =
+    runId === null ? undefined : lastCompletedAssistantItemId(runId, visibleTurnItems);
+  // Structure turn items omit assistant text so streaming does not rerender the composer.
+  // Read it only once the run is complete, when a suggestion can be shown.
+  const liveAssistantText = useAssistantMessageText(
+    runId !== null && assistantItemId !== undefined ? (threadRef ?? null) : null,
+    assistantItemId,
+  );
   const providerText = offeredPromptSuggestion(data, latestRun, runs)?.text.trim();
   return {
     suggestion:
       runId !== null && key !== null && !dismissed.has(key)
-        ? providerText || localPromptSuggestion(runId, timeline, visibleTurnItems, thread)
+        ? providerText ||
+          localPromptSuggestion(runId, timeline, visibleTurnItems, thread, false, liveAssistantText)
         : null,
     dismiss: () => {
       if (key === null) return;

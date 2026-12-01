@@ -91,9 +91,7 @@ describe("localPromptSuggestion", () => {
         goal: { objective: "Unlock Bitwarden on this Mac", status: "active" },
       },
     );
-    expect(suggestion).toBe(
-      "Continue toward this goal: Unlock Bitwarden on this Mac. Next, store the API key in the Keychain.",
-    );
+    expect(suggestion).toBe("Store the Bitwarden API key in the Keychain.");
   });
 
   it("reads the reply from the timeline, since structure items carry no streamed text", () => {
@@ -143,5 +141,74 @@ describe("localPromptSuggestion", () => {
         { title: "Rotate the key", goal: null },
       ),
     ).toBeNull();
+  });
+
+  it("builds a concrete suggestion from failing tests and an error in the last reply", () => {
+    const runId = RunId.make("run-1");
+    expect(
+      localPromptSuggestion(
+        runId,
+        [],
+        [
+          {
+            item: {
+              type: "assistant_message",
+              runId,
+              streaming: false,
+              text: "The billing suite is red. `src/billing/date.ts` throws when parsing 29 Feb in a non-leap year, and `src/billing/billing.test.ts` fails with `Expected 2024-02-29, received Invalid Date`. I have not changed the parser yet.",
+            },
+          } as never,
+        ],
+        {
+          title: "Billing date parsing",
+          goal: { objective: "Fix the November invoice totals", status: "active" },
+        },
+      ),
+    ).toBe("Run the failing billing tests and fix the date parsing.");
+  });
+
+  it("still offers a concrete suggestion when the last reply is not tagged with the run id", () => {
+    const runId = RunId.make("run-1");
+    expect(
+      localPromptSuggestion(
+        runId,
+        [],
+        [
+          {
+            item: {
+              type: "assistant_message",
+              runId: RunId.make("run-other"),
+              streaming: false,
+              text: "Answer 0 for thread-model-pick.\n\n- checked `Sidebar.tsx`\n- ran the tests\n\nThe width is now `clamp(next, MIN_WIDTH, MAX_WIDTH)`, so the layout no longer jumps.",
+            },
+          } as never,
+        ],
+        { title: "Thread thread-model-pick", goal: null },
+      ),
+    ).toBe("Confirm the Sidebar.tsx change so the layout no longer jumps.");
+  });
+
+  it("uses live assistant text when the structure item has had its body stripped", () => {
+    const runId = RunId.make("run-1");
+    const reply =
+      "Answer 0 for thread-model-pick.\n\n- checked `Sidebar.tsx`\n- ran the tests\n\nThe width is now `clamp(next, MIN_WIDTH, MAX_WIDTH)`, so the layout no longer jumps.";
+    expect(
+      localPromptSuggestion(
+        runId,
+        [],
+        [
+          {
+            item: {
+              type: "assistant_message",
+              runId,
+              streaming: false,
+            },
+          } as never,
+        ],
+        { title: "Thread thread-model-pick", goal: null },
+        false,
+        reply.replaceAll("\\n", "\n"),
+      ),
+    ).toBe("Confirm the Sidebar.tsx change so the layout no longer jumps.");
   });
 });
