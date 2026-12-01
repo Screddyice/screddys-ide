@@ -385,7 +385,7 @@ export function FoldedMessageHeader(props: {
   summary: string;
   expanded: boolean;
   onToggle: () => void;
-  badge?: string;
+  badge?: string | undefined;
 }) {
   const Icon = props.icon;
   return (

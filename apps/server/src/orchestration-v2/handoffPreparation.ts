@@ -64,21 +64,21 @@ export const requestHandoffControl = Effect.fn("handoffControl.request")(functio
   return true;
 });
 
-const raceHandoffPreparationEffect = Effect.fn("handoffControl.race")(function* (input: {
-  readonly prepare: Effect.Effect<unknown, unknown>;
-  readonly fallback: (reason: "timed_out" | "skipped") => Effect.Effect<unknown, unknown>;
+export const raceHandoffPreparation = Effect.fn("handoffControl.race")(function* <A, E>(input: {
+  readonly prepare: Effect.Effect<A, E>;
+  readonly fallback: (reason: "timed_out" | "skipped") => Effect.Effect<A, E>;
   readonly skip: Effect.Effect<void>;
   readonly cancel: Effect.Effect<void>;
   readonly onCancel: "abort" | "trim";
   readonly timeout: Duration.Input;
-}) {
+}): Effect.fn.Return<A, E | ContextHandoffCancelled> {
   const timed = input.prepare.pipe(
     Effect.timeoutOrElse({
       duration: input.timeout,
       orElse: () => input.fallback("timed_out"),
     }),
   );
-  const cancelBranch: Effect.Effect<unknown, unknown> =
+  const cancelBranch: Effect.Effect<A, E | ContextHandoffCancelled> =
     input.onCancel === "trim"
       ? input.cancel.pipe(Effect.flatMap(() => input.fallback("skipped")))
       : input.cancel.pipe(Effect.flatMap(() => Effect.fail(new ContextHandoffCancelled())));
@@ -87,13 +87,3 @@ const raceHandoffPreparationEffect = Effect.fn("handoffControl.race")(function* 
     Effect.raceFirst(cancelBranch),
   );
 });
-
-export const raceHandoffPreparation = <A, E>(input: {
-  readonly prepare: Effect.Effect<A, E>;
-  readonly fallback: (reason: "timed_out" | "skipped") => Effect.Effect<A, E>;
-  readonly skip: Effect.Effect<void>;
-  readonly cancel: Effect.Effect<void>;
-  readonly onCancel: "abort" | "trim";
-  readonly timeout: Duration.Input;
-}): Effect.Effect<A, E | ContextHandoffCancelled> =>
-  raceHandoffPreparationEffect(input) as Effect.Effect<A, E | ContextHandoffCancelled>;

@@ -1,8 +1,5 @@
-import type {
-  ScopedThreadRef,
-  ThreadStructureVisibleTurnItem,
-} from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, OrchestrationV2Run, RunId } from "@t3tools/contracts";
+import type { ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentId, OrchestrationV2Run, RunId, ScopedThreadRef } from "@t3tools/contracts";
 import { followUpSuggestion } from "@t3tools/shared/followUpSuggestion";
 import { useSyncExternalStore } from "react";
 

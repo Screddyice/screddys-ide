@@ -208,7 +208,7 @@ export function levelTokenRates(
 export function grokContextRates(
   samples: readonly SwarmTokenSample[],
   nowMs: number,
-): LevelTokenReading & { readonly sessionTokens: number | null } {
+): Omit<LevelTokenReading, "sessionTokens"> & { readonly sessionTokens: number | null } {
   const reading = levelTokenRates(
     samples.map((sample) => ({
       timestampMs: sample.timestampMs,

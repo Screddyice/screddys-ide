@@ -143,8 +143,7 @@ describe("menu bar and Agent Swarm", () => {
     expect(tray).toBe("4.4k tok/s");
     expect(sidebar).toBe(tray);
     expect(swarm.running).toBe(1);
-    expect(presented.status).toBe("measured");
-    expect(presented.tokensPerSecond).toBe(4_400);
+    expect(presented).toMatchObject({ status: "measured", tokensPerSecond: 4_400 });
   });
 
   it("stays identical when the rate is idle, sampling, or missing", () => {
