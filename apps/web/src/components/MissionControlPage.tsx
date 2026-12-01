@@ -107,6 +107,7 @@ function projectKey(project: EnvironmentProject) {
 
 export function MissionControlPage() {
   const [panel, setPanel] = useState<keyof typeof panelLabels>("priorities");
+  const [listenRequest, setListenRequest] = useState(0);
   const [view, setView] = useState<(typeof views)[number]["id"]>("recent");
   const [showAllProjects, setShowAllProjects] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -248,6 +249,10 @@ export function MissionControlPage() {
           </header>
 
           <MissionControlContextGraph
+            onTalk={() => {
+              setPanel("jarvis");
+              setListenRequest((count) => count + 1);
+            }}
             projects={projects.map((project) => ({
               key: projectKey(project),
               title: project.title,
@@ -302,6 +307,7 @@ export function MissionControlPage() {
                   ...outsideRunning.map((agent) => agent.title),
                 ]}
                 attention={attention.map(({ thread }) => thread.title)}
+                listenRequest={listenRequest}
               />
             ) : (
               <MissionControlAgentActivity

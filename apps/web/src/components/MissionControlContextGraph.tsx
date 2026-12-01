@@ -13,9 +13,12 @@ import { ContextTopicCard, ContextTopicList } from "./MissionControlContextTopic
 import { contextTopicDetail, contextTopics, facingView } from "./MissionControlContextTopics.logic";
 import { buildCoreGraph } from "./voice/jarvisCoreGeometry";
 
-const TEAL = "94, 234, 212";
+// Screddy's green, as on the Jarvis core.
+const GREEN = "74, 222, 128";
 const AMBIENT = buildCoreGraph(150, 3, 23);
 const HIT_RADIUS = 14;
+const CLICK_SLOP = 4;
+const ZOOM_RANGE = [0.8, 3] as const;
 const NODE_SIZE = [0.02, 0.011, 0.0075, 0.0045] as const;
 
 type Projected = { readonly sx: number; readonly sy: number; readonly depth: number };
@@ -50,12 +53,12 @@ function drawGraph(
   hovered: number | null,
 ): Projected[] {
   const centre = size / 2;
-  const radius = size * 0.46 * view.zoom;
+  const radius = size * 0.52 * view.zoom;
   context.clearRect(0, 0, size, size);
 
   const halo = context.createRadialGradient(centre, centre, 0, centre, centre, radius * 1.2);
-  halo.addColorStop(0, `rgba(${TEAL}, 0.2)`);
-  halo.addColorStop(0.55, `rgba(${TEAL}, 0.05)`);
+  halo.addColorStop(0, `rgba(${GREEN}, 0.2)`);
+  halo.addColorStop(0.55, `rgba(${GREEN}, 0.05)`);
   halo.addColorStop(1, "rgba(0, 0, 0, 0)");
   context.fillStyle = halo;
   context.fillRect(0, 0, size, size);
@@ -66,13 +69,13 @@ function drawGraph(
   for (const [a, b] of AMBIENT.edges) {
     const from = ambient[a]!;
     const to = ambient[b]!;
-    context.strokeStyle = `rgba(${TEAL}, ${0.04 + 0.12 * Math.min(from.depth, to.depth)})`;
+    context.strokeStyle = `rgba(${GREEN}, ${0.04 + 0.12 * Math.min(from.depth, to.depth)})`;
     context.beginPath();
     context.moveTo(from.sx, from.sy);
     context.lineTo(to.sx, to.sy);
     context.stroke();
   }
-  context.fillStyle = `rgba(${TEAL}, 0.35)`;
+  context.fillStyle = `rgba(${GREEN}, 0.35)`;
   for (const node of ambient) {
     context.beginPath();
     context.arc(node.sx, node.sy, size * 0.0018 * (0.5 + node.depth), 0, Math.PI * 2);
@@ -80,20 +83,20 @@ function drawGraph(
   }
 
   const projected = graph.nodes.map((node) => project(node, view, centre, radius));
-  context.lineWidth = Math.max(0.7, size / 800);
+  context.lineWidth = Math.max(1, size / 600);
   for (const [a, b] of graph.edges) {
     const from = projected[a]!;
     const to = projected[b]!;
     const lit = hovered !== null && (a === hovered || b === hovered);
-    const alpha = lit ? 0.95 : 0.14 + 0.5 * Math.min(from.depth, to.depth);
-    context.strokeStyle = `rgba(${TEAL}, ${alpha})`;
+    const alpha = lit ? 1 : 0.26 + 0.6 * Math.min(from.depth, to.depth);
+    context.strokeStyle = `rgba(${GREEN}, ${alpha})`;
     context.beginPath();
     context.moveTo(from.sx, from.sy);
     context.lineTo(to.sx, to.sy);
     context.stroke();
   }
 
-  context.shadowColor = `rgba(${TEAL}, 0.9)`;
+  context.shadowColor = `rgba(${GREEN}, 0.9)`;
   graph.nodes.forEach((node, index) => {
     const point = projected[index]!;
     const dot =
@@ -102,24 +105,23 @@ function drawGraph(
     context.fillStyle =
       node.tier === 0 || index === hovered
         ? "rgba(236, 254, 250, 0.95)"
-        : `rgba(${TEAL}, ${0.4 + point.depth * 0.6})`;
+        : `rgba(${GREEN}, ${0.4 + point.depth * 0.6})`;
     context.beginPath();
     context.arc(point.sx, point.sy, dot, 0, Math.PI * 2);
     context.fill();
   });
   context.shadowBlur = 0;
 
-  // Name the groups and the things in them that face you; records are named on hover.
+  // Name the topics, projects, agents and sources that face you; records are named on hover.
   context.textAlign = "center";
   context.textBaseline = "bottom";
   graph.nodes.forEach((node, index) => {
     const point = projected[index]!;
-    if (node.tier === 0 || node.tier === 3 || point.depth < 0.45) return;
-    const fontSize = Math.max(9, size * (node.tier === 1 ? 0.026 : 0.019));
-    context.font = `${node.tier === 1 ? 600 : 400} ${fontSize}px ui-monospace, monospace`;
-    context.fillStyle = `rgba(220, 255, 248, ${0.35 + point.depth * 0.6})`;
-    const label = node.tier === 1 ? node.label.toUpperCase() : node.label;
-    const text = label.length > 22 ? `${label.slice(0, 21)}…` : label;
+    if (node.tier !== 2 || point.depth < 0.45) return;
+    const fontSize = Math.max(9, size * 0.019);
+    context.font = `${node.kind === "Topic" ? 600 : 400} ${fontSize}px ui-monospace, monospace`;
+    context.fillStyle = `rgba(220, 255, 230, ${0.35 + point.depth * 0.6})`;
+    const text = node.label.length > 22 ? `${node.label.slice(0, 21)}…` : node.label;
     context.fillText(text, point.sx, point.sy - size * NODE_SIZE[node.tier] * 1.8);
   });
   return projected;
@@ -156,7 +158,13 @@ function usePriorityItems() {
  * threads, machines and priorities. It draws a still frame and repaints only while you hover or
  * drag it, so the home screen never runs a continuous animation.
  */
-export function MissionControlContextGraph(props: Omit<ContextGraphInput, "items">) {
+export function MissionControlContextGraph({
+  onTalk,
+  ...props
+}: Omit<ContextGraphInput, "items"> & {
+  /** Clicking the centre of the map: talk to Jarvis. */
+  readonly onTalk?: () => void;
+}) {
   const items = usePriorityItems();
   const input = {
     ...props,
@@ -177,7 +185,7 @@ export function MissionControlContextGraph(props: Omit<ContextGraphInput, "items
     graph,
     hovered: null as number | null,
     projected: [] as Projected[],
-    drag: null as { x: number; y: number; yaw: number; pitch: number } | null,
+    drag: null as { x: number; y: number; yaw: number; pitch: number; moved: boolean } | null,
     redraw: () => {},
   });
 
@@ -250,6 +258,21 @@ export function MissionControlContextGraph(props: Omit<ContextGraphInput, "items
     );
   };
 
+  // A click, not a drag: the centre talks to Jarvis; a point opens its card; empty space zooms out.
+  const onPick = (point: { x: number; y: number }, size: number) => {
+    const current = state.current;
+    const centre = size / 2;
+    const index = nearest(current.projected, point.x, point.y);
+    if (
+      index === 0 ||
+      (index === null && Math.hypot(point.x - centre, point.y - centre) < size * 0.08)
+    ) {
+      onTalk?.();
+      return;
+    }
+    focusTopic(index);
+  };
+
   const pointAt = (event: React.PointerEvent<HTMLCanvasElement>) => {
     const box = event.currentTarget.getBoundingClientRect();
     return { x: event.clientX - box.left, y: event.clientY - box.top };
@@ -259,6 +282,9 @@ export function MissionControlContextGraph(props: Omit<ContextGraphInput, "items
     const current = state.current;
     const { x, y } = pointAt(event);
     if (current.drag) {
+      if (Math.hypot(x - current.drag.x, y - current.drag.y) < CLICK_SLOP && !current.drag.moved)
+        return;
+      current.drag.moved = true;
       const size = event.currentTarget.clientWidth || 1;
       current.view.yaw = current.drag.yaw + ((x - current.drag.x) / size) * Math.PI * 1.5;
       current.view.pitch = Math.max(
@@ -287,22 +313,37 @@ export function MissionControlContextGraph(props: Omit<ContextGraphInput, "items
     <section
       aria-label="Your context"
       className="relative flex flex-col items-center overflow-hidden rounded-xl border border-border px-4 pt-2 pb-5"
-      style={{ background: "radial-gradient(ellipse at center, #0b1f1f 0%, #05090b 70%)" }}
+      style={{ background: "radial-gradient(ellipse at center, #0b1f12 0%, #050906 70%)" }}
     >
       <canvas
         ref={canvas}
         role="img"
         aria-label={`Your context: ${graph.summary}`}
         className="aspect-square w-full max-w-[min(62vh,600px)] cursor-grab touch-none active:cursor-grabbing"
+        // A round fade keeps a zoomed-in map looking like a globe rather than a square crop.
+        style={{ maskImage: "radial-gradient(circle, black 58%, transparent 71%)" }}
         onPointerDown={(event) => {
           event.currentTarget.setPointerCapture(event.pointerId);
           cancelAnimationFrame(state.current.tween);
           const { x, y } = pointAt(event);
-          state.current.drag = { x, y, ...state.current.view };
+          state.current.drag = { x, y, ...state.current.view, moved: false };
         }}
         onPointerUp={(event) => {
           event.currentTarget.releasePointerCapture(event.pointerId);
+          const drag = state.current.drag;
           state.current.drag = null;
+          if (drag && !drag.moved) onPick(pointAt(event), event.currentTarget.clientWidth);
+        }}
+        onWheel={(event) => {
+          // A trackpad pinch arrives as a wheel event with Ctrl held; plain scrolling scrolls the page.
+          if (!event.ctrlKey && !event.metaKey) return;
+          event.preventDefault();
+          const view = state.current.view;
+          view.zoom = Math.min(
+            ZOOM_RANGE[1],
+            Math.max(ZOOM_RANGE[0], view.zoom * Math.exp(-event.deltaY / 300)),
+          );
+          state.current.redraw();
         }}
         onPointerCancel={() => {
           state.current.drag = null;
@@ -313,6 +354,11 @@ export function MissionControlContextGraph(props: Omit<ContextGraphInput, "items
       <p className="-mt-6 font-mono text-3xl font-light tracking-widest text-white drop-shadow-md @xl:text-4xl">
         CONTEXT
       </p>
+      {onTalk ? (
+        <p className="mt-0.5 font-mono text-2xs tracking-wider text-zinc-25/50">
+          Click the centre to talk to Jarvis
+        </p>
+      ) : null}
       <p
         aria-live="polite"
         className="mt-1 max-w-full truncate text-center font-mono text-xs tracking-wider text-zinc-25/70"
