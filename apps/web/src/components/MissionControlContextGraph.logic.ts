@@ -110,9 +110,10 @@ export function buildContextGraph(input: ContextGraphInput, seed = 11): ContextG
       return existing;
     }
     const base = towards ?? (parent === null ? ([0, 0, 0] as const) : directions[parent]!);
-    const direction = normalise(base.map((v) => v + (random() - 0.5) * SPREAD[tier]) as Vector);
+    const jitter = (value: number) => value + (random() - 0.5) * SPREAD[tier];
+    const direction = normalise([jitter(base[0]), jitter(base[1]), jitter(base[2])]);
     const radius = RADIUS[tier] * (0.93 + random() * 0.07);
-    const [x, y, z] = direction.map((v) => v * radius) as Vector;
+    const [x, y, z] = [direction[0] * radius, direction[1] * radius, direction[2] * radius];
     const position = nodes.length;
     nodes.push({ id, label, kind, tier, x, y, z });
     directions.push(direction);
