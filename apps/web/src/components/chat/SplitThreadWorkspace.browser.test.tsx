@@ -1,4 +1,10 @@
-import { EnvironmentId, ProjectId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { use } from "react";
@@ -24,6 +30,7 @@ import {
 
 const fixtures = vi.hoisted(() => ({
   titles: ["Build", "Review", "Design", "Release"],
+  workingTitles: new Set<string>(),
 }));
 const projectRef = {
   environmentId: EnvironmentId.make("environment-test"),
@@ -38,7 +45,25 @@ vi.mock("../../state/entities", () => ({
       ? makeThreadFixture({ id: threadId, title: threadId })
       : null,
   useVisibleThreadShells: () =>
-    fixtures.titles.map((title) => makeThreadFixture({ id: ThreadId.make(title), title })),
+    fixtures.titles.map((title) =>
+      makeThreadFixture({
+        id: ThreadId.make(title),
+        title,
+        ...(fixtures.workingTitles.has(title)
+          ? {
+              runtime: {
+                status: "running" as const,
+                activeRunId: null,
+                activityStartedAt: "2026-01-01T00:00:00.000Z",
+                providerInstanceId: ProviderInstanceId.make("codex"),
+                providerName: "Codex",
+                lastError: null,
+                updatedAt: "2026-01-01T00:00:00.000Z",
+              },
+            }
+          : {}),
+      }),
+    ),
   useQuietThreadShell: () => null,
   useAnyEnvironmentHiding: () => false,
   useHiddenThreadKeys: () => new Set(),
@@ -110,6 +135,45 @@ it("selects four distinct threads and retains the remaining panes when one close
   await screen.getByRole("button", { name: "Close pane 2" }).click();
   await expect.element(screen.getByRole("textbox", { name: /^Message / })).toHaveLength(3);
   await expect.element(screen.getByRole("textbox", { name: "Message Release" })).toBeVisible();
+});
+
+it("groups working threads ahead of settled ones and still filters and activates them", async () => {
+  fixtures.workingTitles.add("Build");
+  try {
+    await using screen = await render(<SplitThreadWorkspace standalone initialPaneCount={2} />);
+    const pane = screen.getByRole("region", { name: "Pane 1", exact: true });
+    await pane.getByRole("button", { name: /Choose a thread/ }).click();
+
+    const workingHeading = pane.getByRole("heading", { name: /^Working/ }).element();
+    const settledHeading = pane.getByRole("heading", { name: /^Settled/ }).element();
+    const build = pane.getByRole("button", { name: /^Build/ }).element();
+    const review = pane.getByRole("button", { name: "Review", exact: true }).element();
+    const follows = (earlier: Node, later: Node) =>
+      (earlier.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    expect(follows(workingHeading, build)).toBe(true);
+    expect(follows(build, settledHeading)).toBe(true);
+    expect(follows(settledHeading, review)).toBe(true);
+    expect(build.querySelector("[data-thread-working]")).not.toBeNull();
+    expect(build.textContent).toContain("Working");
+    expect(review.querySelector("[data-thread-working]")).toBeNull();
+
+    const search = pane.getByRole("textbox", { name: "Search threads" });
+    await search.fill("Rev");
+    await expect.element(pane.getByRole("heading", { name: /^Working/ })).not.toBeInTheDocument();
+    await expect.element(pane.getByRole("button", { name: "Review", exact: true })).toBeVisible();
+    await search.fill("Bui");
+    await expect.element(pane.getByRole("heading", { name: /^Settled/ })).not.toBeInTheDocument();
+    await expect.element(pane.getByRole("button", { name: /^Build/ })).toBeVisible();
+    await search.fill("zzz");
+    await expect.element(pane.getByText("No matching threads")).toBeVisible();
+    await search.fill("");
+
+    pane.getByRole("button", { name: "Review", exact: true }).element().focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(pane.getByRole("textbox", { name: "Message Review" })).toBeVisible();
+  } finally {
+    fixtures.workingTitles.delete("Build");
+  }
 });
 
 it("starts and promotes a new thread inside the selected pane", async () => {
