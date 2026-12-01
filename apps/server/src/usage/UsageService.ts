@@ -32,7 +32,15 @@ import * as Semaphore from "effect/Semaphore";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
-import { interpretTokenMonitorForSwarm } from "@t3tools/shared/tokenMonitorSnapshot";
+import {
+  speedometerAwaitingApproval,
+  tokenMonitorDirectory,
+} from "@t3tools/shared/tokenMonitorPluginApproval";
+import {
+  interpretTokenMonitorForSwarm,
+  parseTokenMonitorSnapshot,
+  tokenMonitorRateIsStale,
+} from "@t3tools/shared/tokenMonitorSnapshot";
 import { formatMalformedUsageWarning } from "@t3tools/shared/usageFormat";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -1252,7 +1260,20 @@ export const make = Effect.gen(function* () {
     const snapshotText = snapshotExists
       ? yield* fileSystem.readFileString(snapshotPath).pipe(Effect.orElseSucceed(() => ""))
       : null;
-    const tokenMonitor = interpretTokenMonitorForSwarm(snapshotText, nowMs);
+    const awaitingApproval =
+      snapshotText !== null &&
+      tokenMonitorRateIsStale(parseTokenMonitorSnapshot(snapshotText), nowMs) &&
+      (yield* speedometerAwaitingApproval(
+        tokenMonitorDirectory({
+          platform: yield* HostProcess.Platform,
+          homeDirectory: yield* HostProcess.HomeDirectory,
+          env: hostEnvironment,
+        }),
+      ).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+      ));
+    const tokenMonitor = interpretTokenMonitorForSwarm(snapshotText, nowMs, { awaitingApproval });
     const events = yield* readAgentSyncEvents().pipe(Effect.orElseSucceed(() => null));
     const agents: SwarmAgent[] = [];
     const touched = new Set<string>();

@@ -135,6 +135,12 @@ describe("interpretTokenMonitorForSwarm", () => {
     expect(stalled.liveRate?.status).toBe("unavailable");
     expect(stalled.liveRate?.tokensPerSecond).toBeNull();
     expect(stalled.source?.detail).toContain("stopped updating");
+    const unapproved = interpretTokenMonitorForSwarm(
+      JSON.stringify(snapshot({ writtenAt: NOW - TOKEN_MONITOR_RATE_MAX_AGE_MS - 1 })),
+      NOW,
+      { awaitingApproval: true },
+    );
+    expect(unapproved.source?.detail).toContain("approve the new speedometer");
     const broken = interpretTokenMonitorForSwarm("{", NOW);
     expect(broken.liveRate?.status).toBe("unavailable");
     expect(broken.source?.detail).toContain("could not be read");
