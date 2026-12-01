@@ -3,7 +3,43 @@ import { createContext, type ReactNode, type Ref } from "react";
 
 import { Button } from "../ui/button";
 
-export const splitPaneHeaderClass = "flex shrink-0 items-center gap-2 border-b border-border p-2";
+/** Compact pane chrome. First-row headers opt into the window titlebar height separately. */
+export const splitPaneHeaderClass =
+  "flex shrink-0 items-center gap-1 border-b border-border px-1.5";
+
+const titlebarHeightWideClass = "@min-[36rem]/split-workspace:h-[var(--workspace-topbar-height)]";
+
+/** Height for a split pane header. Leading/trailing insets are data attributes. */
+export function splitPaneChromeClass(index: number, paneCount: number): string {
+  const titlebar =
+    index === 0
+      ? "h-[var(--workspace-topbar-height)]"
+      : paneCount !== 3 && index === 1
+        ? titlebarHeightWideClass
+        : "";
+  return titlebar || "h-8";
+}
+
+/** Padding hooks for the merged titlebar: leading split/theme cluster and trailing window controls. */
+export function splitPaneChromeAttrs(
+  index: number,
+  paneCount: number,
+  options: { readonly leadingControls?: boolean } = {},
+): { "data-split-pane-leading"?: ""; "data-split-pane-trailing"?: "" | "stacked" | "wide" } {
+  const attrs: {
+    "data-split-pane-leading"?: "";
+    "data-split-pane-trailing"?: "" | "stacked" | "wide";
+  } = {};
+  if (options.leadingControls && index === 0) attrs["data-split-pane-leading"] = "";
+  if (paneCount === 3) {
+    if (index === 0) attrs["data-split-pane-trailing"] = "";
+  } else if (index === 0) {
+    attrs["data-split-pane-trailing"] = "stacked";
+  } else if (index === 1) {
+    attrs["data-split-pane-trailing"] = "wide";
+  }
+  return attrs;
+}
 
 interface SplitPaneThreadSelectorProps {
   readonly paneNumber: number;
@@ -22,6 +58,11 @@ interface PrimarySplitPaneControlsProps extends SplitPaneThreadSelectorProps {
 export const PrimarySplitPaneSelectorContext = createContext<{
   readonly controls: Omit<PrimarySplitPaneControlsProps, "title">;
   readonly picker: ReactNode;
+  readonly headerClassName?: string;
+  readonly headerAttrs?: {
+    readonly "data-split-pane-leading"?: "";
+    readonly "data-split-pane-trailing"?: "" | "stacked" | "wide";
+  };
 } | null>(null);
 
 export function PrimarySplitPaneControls({
@@ -62,7 +103,7 @@ export function SplitPaneThreadSelector({
       aria-controls={open ? pickerId : undefined}
       title={title ?? undefined}
       variant="outline"
-      size="sm"
+      size="xs"
       className="min-w-0 flex-1 justify-between"
       onClick={onToggle}
     >

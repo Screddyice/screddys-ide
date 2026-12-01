@@ -1,7 +1,14 @@
+import { formatTokensPerSecond } from "@t3tools/shared/agentSwarm";
+import {
+  presentTokenMonitorRate,
+  TOKEN_MONITOR_TOTALS_MAX_AGE_MS,
+  type TokenMonitorSnapshot,
+} from "@t3tools/shared/tokenMonitorSnapshot";
 import { formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
 import type { MenuItemConstructorOptions } from "electron";
-import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
+
+export { parseTokenMonitorSnapshot } from "@t3tools/shared/tokenMonitorSnapshot";
+export type { TokenMonitorSnapshot } from "@t3tools/shared/tokenMonitorSnapshot";
 
 /**
  * The "Token Monitor" part of the menu under the Screddy logo. Token Monitor is a separate
@@ -10,37 +17,9 @@ import * as Schema from "effect/Schema";
  */
 export const TOKEN_MONITOR_BUNDLE_ID = "com.javis.tokenmonitor";
 export const SNAPSHOT_RELATIVE_PATH = ["token-monitor", "snapshot.json"] as const;
-/** Older numbers are not shown as current; the plug-in rewrites the file every 30 seconds. */
-export const SNAPSHOT_MAX_AGE_MS = 10 * 60_000;
+/** Today's totals this old are not shown. The live rate goes stale much sooner. */
+export const SNAPSHOT_MAX_AGE_MS = TOKEN_MONITOR_TOTALS_MAX_AGE_MS;
 const MAX_LIMIT_ROWS = 8;
-
-const Finite = Schema.Number.check(Schema.isFinite());
-
-const TokenMonitorSnapshot = Schema.Struct({
-  version: Schema.Literal(1),
-  writtenAt: Finite,
-  /** The plug-in has drawn its menu-bar icon; macOS may still hide it, so this is not proof it shows. */
-  trayIcon: Schema.Boolean,
-  today: Schema.NullOr(
-    Schema.Struct({
-      totalTokens: Finite,
-      knownUsd: Schema.NullOr(Finite),
-      costComplete: Schema.Boolean,
-    }),
-  ),
-  limits: Schema.Array(
-    Schema.Struct({
-      label: Schema.String,
-      windows: Schema.Array(Schema.Struct({ label: Schema.String, remainingPercent: Finite })),
-    }),
-  ),
-});
-export type TokenMonitorSnapshot = typeof TokenMonitorSnapshot.Type;
-
-const decodeSnapshot = Schema.decodeUnknownOption(Schema.fromJsonString(TokenMonitorSnapshot));
-
-export const parseTokenMonitorSnapshot = (text: string): TokenMonitorSnapshot | null =>
-  Option.getOrNull(decodeSnapshot(text));
 
 export interface TokenMonitorMenuState {
   readonly installed: boolean;
@@ -70,8 +49,20 @@ export function tokenMonitorMenuItems(
     now - snapshot.writtenAt <= SNAPSHOT_MAX_AGE_MS
       ? snapshot
       : null;
+  const presented = presentTokenMonitorRate(snapshot, now);
+  if (presented.status === "measured") {
+    items.push(info(`Output · ${formatTokensPerSecond(presented.tokensPerSecond)}`));
+  } else if (presented.status === "sampling") {
+    items.push(info("Output · Sampling"));
+  } else if (fresh !== null && presented.detail) {
+    items.push(info(presented.detail));
+  }
   if (fresh === null) {
-    items.push(info("No recent numbers from Token Monitor"));
+    items.push(
+      info(
+        "No recent numbers from Token Monitor. Allow the speedometer to run in the background, or restart it from Token Monitor's plug-ins.",
+      ),
+    );
   } else {
     if (fresh.today !== null) {
       const cost =
@@ -87,6 +78,8 @@ export function tokenMonitorMenuItems(
       }),
     );
     items.push(...rows.slice(0, MAX_LIMIT_ROWS));
+    // A failed rate already uses snapshot.error as its own line.
+    if (fresh.error && presented.status !== "unavailable") items.push(info(fresh.error));
   }
   items.push({ label: "Open Token Monitor…", click: open });
   return items;

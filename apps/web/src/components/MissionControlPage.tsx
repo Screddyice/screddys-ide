@@ -60,6 +60,7 @@ const threadStatuses = {
   approval: { label: "Approval needed", tone: "text-warning-foreground" },
   input: { label: "Input needed", tone: "text-warning-foreground" },
   request: { label: "Guest request", tone: "text-warning-foreground" },
+  needs_you: { label: "Needs you", tone: "text-warning-foreground" },
   preparing: { label: "Setting up", tone: "text-info-foreground" },
   working: { label: "Running", tone: "text-info-foreground" },
   waiting: { label: "Waiting", tone: "text-muted-foreground" },

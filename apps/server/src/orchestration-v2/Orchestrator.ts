@@ -77,7 +77,7 @@ import {
   TrimmedNonEmptyString,
   managedRuntimeModeCeilingMessage,
 } from "@t3tools/contracts";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { modelSelectionsEqual, modelTargetChanged } from "@t3tools/shared/model";
 import { modelSwitchSince } from "./modelSwitch.ts";
 import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
 import {
@@ -6789,7 +6789,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       if (queuedRunStop !== undefined) {
-        return yield* stopRunForQueuedCommand({
+        return (yield* stopRunForQueuedCommand({
           command,
           events,
           effects,
@@ -6798,7 +6798,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           targetRunId: queuedRunStop.runId,
           reason: queuedRunStop.reason,
           now,
-        });
+        })).cancelUnsettledEffects;
       }
       return;
     }
@@ -10204,7 +10204,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       const stops =
         isLiveRun(target) && !(yield* stopReachedRun(command, command.threadId, target.id));
-      return yield* stopRunForQueuedCommand({
+      return (yield* stopRunForQueuedCommand({
         command,
         events,
         effects,
@@ -10213,7 +10213,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         targetRunId: stops ? target.id : undefined,
         reason: "Skipped compaction to send a queued message",
         now,
-      });
+      })).cancelUnsettledEffects;
     }
     // Skipping compaction starts the message as its own turn; steering would join the current one.
     if (queuedRun.freshContext === true) {
@@ -10243,7 +10243,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         goalCommandStopsActiveRun(goalCommand, goal?.status ?? null) &&
         (targetMessage === undefined || !isNativeMaintenanceCommand(targetMessage)) &&
         !(yield* stopReachedRun(command, command.threadId, target.id));
-      return yield* stopRunForQueuedCommand({
+      return (yield* stopRunForQueuedCommand({
         command,
         events,
         effects,
@@ -10252,7 +10252,50 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         targetRunId: stops ? target.id : undefined,
         reason: "Stopped to apply /goal",
         now,
+      })).cancelUnsettledEffects;
+    }
+    // A different model starts its own turn. Steering would ask the running
+    // provider to interrupt and restart, which some providers cannot do.
+    if (
+      modelTargetChanged(target?.modelSelection, queuedRun.modelSelection) &&
+      (targetMessage === undefined || !isNativeMaintenanceCommand(targetMessage))
+    ) {
+      yield* emitEvent({
+        type: "run.updated",
+        threadId: command.threadId,
+        runId: queuedRun.id,
+        nodeId: queuedRootNode.id,
+        providerInstanceId: queuedRun.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          ...queuedRun,
+          queuePosition: 1,
+          ...(queuedRun.queueHeld === true ? { queueHeld: false } : {}),
+        },
       });
+      const stops =
+        target !== undefined &&
+        isLiveRun(target) &&
+        !(yield* stopReachedRun(command, command.threadId, target.id));
+      const stopped = yield* stopRunForQueuedCommand({
+        command,
+        events,
+        effects,
+        projection,
+        queuedRunId: queuedRun.id,
+        targetRunId: stops ? target.id : undefined,
+        reason: "Stopped to send a message for a different model",
+        now,
+      });
+      if (stops && !stopped.stopped) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause:
+            "The current turn could not be stopped, so this message stays queued. Stop the turn, then send it.",
+        });
+      }
+      return stopped.cancelUnsettledEffects;
     }
     yield* emitEvent({
       type: "run.updated",
@@ -12447,7 +12490,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           payload: { ...run, queuePosition },
         });
       }
-      if (targetRunId === undefined) return undefined;
+      if (targetRunId === undefined) return { stopped: true };
       const interruptEvents = yield* Ref.make<Array<OrchestrationV2DomainEvent>>([]);
       const interruptEffects = yield* Ref.make<Array<PendingOrchestrationEffectV2>>([]);
       const interrupted = yield* Effect.exit(
@@ -12471,14 +12514,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           runId: targetRunId,
           cause: interrupted.cause,
         });
-        return undefined;
+        return { stopped: false };
       }
       const written = yield* Ref.get(interruptEvents);
       const enqueued = yield* Ref.get(interruptEffects);
       yield* Ref.update(events, (existing) => [...existing, ...written]);
       yield* Ref.update(effects, (existing) => [...existing, ...enqueued]);
       // Like Stop: a run stopped before its provider started also abandons that start.
-      return interrupted.value;
+      return { stopped: true, cancelUnsettledEffects: interrupted.value };
     },
   );
 
