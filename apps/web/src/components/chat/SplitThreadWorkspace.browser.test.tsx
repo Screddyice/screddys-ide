@@ -16,6 +16,7 @@ import { makeThreadFixture } from "../../test-fixtures";
 import { WorkspaceTitlebarControls } from "./PanelLayoutControls";
 import { PrimarySplitPaneMoveContext, SplitPaneMoveHandle } from "./SplitPaneMoveHandle";
 import { SplitThreadWorkspace } from "./SplitThreadWorkspace";
+import { tryOpenThreadInSplitWorkspace } from "./splitWorkspaceOpen";
 import {
   dropThreadContext,
   endThreadContextDrag,
@@ -538,3 +539,106 @@ it.each(["left", "right"] as const)(
     expect(primary.element()).toBe(originalComposer);
   },
 );
+
+const splitThreadRef = (title: string): ScopedThreadRef => ({
+  environmentId: projectRef.environmentId,
+  threadId: ThreadId.make(title),
+});
+
+it("focuses an already open split pane without moving the first thread", async () => {
+  await using screen = await render(
+    <div className="flex h-dvh min-w-0 flex-col">
+      <SplitThreadWorkspace currentThread={splitThreadRef("Build")} initialPaneCount={2}>
+        <textarea aria-label="Message Build" data-route-kind="server" />
+      </SplitThreadWorkspace>
+    </div>,
+  );
+  await screen.getByRole("button", { name: "Choose a thread for pane 2" }).click();
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+
+  const first = screen.getByRole("textbox", { name: "Message Build" });
+  const second = screen.getByRole("textbox", { name: "Message Review" });
+  const firstNode = first.element();
+  const firstLeft = firstNode.getBoundingClientRect().left;
+  const secondLeft = second.element().getBoundingClientRect().left;
+
+  await act(() => {
+    expect(tryOpenThreadInSplitWorkspace(splitThreadRef("Review"))).toBe(true);
+  });
+
+  await expect.element(first).toBeVisible();
+  await expect.element(second).toBeVisible();
+  expect(first.element()).toBe(firstNode);
+  expect(first.element().getBoundingClientRect().left).toBeCloseTo(firstLeft, 0);
+  expect(second.element().getBoundingClientRect().left).toBeCloseTo(secondLeft, 0);
+  expect(second.element().closest("[data-split-layout-pane]")).toHaveAttribute(
+    "data-split-pane-focused",
+    "true",
+  );
+  expect(first.element().closest("[data-split-layout-pane]")).not.toHaveAttribute(
+    "data-split-pane-focused",
+  );
+});
+
+it("opens a new thread in the other pane and leaves the first pane in place", async () => {
+  await using screen = await render(
+    <div className="flex h-dvh min-w-0 flex-col">
+      <SplitThreadWorkspace currentThread={splitThreadRef("Build")} initialPaneCount={2}>
+        <textarea aria-label="Message Build" data-route-kind="server" />
+      </SplitThreadWorkspace>
+    </div>,
+  );
+  await screen.getByRole("button", { name: "Choose a thread for pane 2" }).click();
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+
+  const firstNode = screen.getByRole("textbox", { name: "Message Build" }).element();
+  const firstLeft = firstNode.getBoundingClientRect().left;
+
+  await act(() => {
+    expect(tryOpenThreadInSplitWorkspace(splitThreadRef("Design"))).toBe(true);
+  });
+
+  await expect.element(screen.getByRole("textbox", { name: "Message Design" })).toBeVisible();
+  expect(screen.getByRole("textbox", { name: "Message Build" }).element()).toBe(firstNode);
+  expect(firstNode.getBoundingClientRect().left).toBeCloseTo(firstLeft, 0);
+  await expect
+    .element(screen.getByRole("textbox", { name: "Message Review" }))
+    .not.toBeInTheDocument();
+  expect(
+    screen
+      .getByRole("textbox", { name: "Message Design" })
+      .element()
+      .closest("[data-split-layout-pane]"),
+  ).toHaveAttribute("data-split-pane-focused", "true");
+});
+
+it("keeps both threads in place when the route changes to the already open pane", async () => {
+  const workspace = (title: string) => (
+    <div className="flex h-dvh min-w-0 flex-col">
+      <SplitThreadWorkspace currentThread={splitThreadRef(title)} initialPaneCount={2}>
+        <textarea aria-label={`Message ${title}`} data-route-kind="server" />
+      </SplitThreadWorkspace>
+    </div>
+  );
+  await using screen = await render(workspace("Build"));
+  await screen.getByRole("button", { name: "Choose a thread for pane 2" }).click();
+  await page.getByRole("button", { name: "Review", exact: true }).click();
+
+  const firstLeft = screen
+    .getByRole("textbox", { name: "Message Build" })
+    .element()
+    .getBoundingClientRect().left;
+  const secondLeft = screen
+    .getByRole("textbox", { name: "Message Review" })
+    .element()
+    .getBoundingClientRect().left;
+
+  await screen.rerender(workspace("Review"));
+
+  const build = screen.getByRole("textbox", { name: "Message Build" });
+  const review = screen.getByRole("textbox", { name: "Message Review" });
+  await expect.element(build).toBeVisible();
+  await expect.element(review).toBeVisible();
+  expect(build.element().getBoundingClientRect().left).toBeCloseTo(firstLeft, 0);
+  expect(review.element().getBoundingClientRect().left).toBeCloseTo(secondLeft, 0);
+});

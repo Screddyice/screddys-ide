@@ -156,6 +156,7 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
+import { tryOpenThreadInSplitWorkspace } from "./chat/splitWorkspaceOpen";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import {
   buildThreadRouteParams,
@@ -1448,13 +1449,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     return mapping;
   })();
 
-  const navigateToThread = (threadRef: ScopedThreadRef) => {
+  const navigateToThread = (
+    threadRef: ScopedThreadRef,
+    options?: { readonly preferSplit?: boolean },
+  ) => {
     if (useThreadSelectionStore.getState().selectedThreadKeys.size > 0) {
       clearSelection();
     }
     setSelectionAnchor(scopedThreadKey(threadRef));
     if (isMobile) {
       setOpenMobile(false);
+    }
+    if (options?.preferSplit !== false && tryOpenThreadInSplitWorkspace(threadRef)) {
+      return;
     }
     return router.navigate({
       to: "/$environmentId/$threadId",
@@ -1472,7 +1479,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (landedBefore) return;
 
     try {
-      await navigateToThread(threadRef);
+      await navigateToThread(threadRef, { preferSplit: false });
       const landed =
         router.buildLocation({
           to: "/$environmentId/$threadId",
