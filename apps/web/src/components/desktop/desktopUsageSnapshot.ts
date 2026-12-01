@@ -1,5 +1,6 @@
 import {
   USAGE_CONTRACT_VERSION,
+  type DesktopLimitAccount,
   type DesktopTokenUsagePeriod,
   type DesktopTokenUsageSummary,
   type UsageProviderKind,
@@ -113,4 +114,63 @@ export function buildDesktopUsageSnapshot(
       ? { topModel: { label: modelLabel(topModel.model), totalTokens: topModel.totalTokens } }
       : {}),
   };
+}
+
+const LIMIT_ACCOUNT_PROVIDERS = ["claude", "codex", "cursor", "grok"] as const;
+
+interface LimitAccountSource {
+  readonly driver: string;
+  readonly displayName?: string | undefined;
+  readonly auth: {
+    readonly status: string;
+    readonly label?: string | undefined;
+    readonly email?: string | undefined;
+  };
+  readonly usageLimits?:
+    | {
+        readonly windows: readonly {
+          readonly kind: "session" | "weekly" | "monthly" | "other";
+          readonly label: string;
+          readonly usedPercent: number;
+          readonly resetsAt?: string | undefined;
+        }[];
+        readonly unavailable?: unknown;
+      }
+    | undefined;
+}
+
+/**
+ * Every signed-in account Screddy reads plan limits for, once each across environments, for
+ * Token Monitor's "Screddy accounts" cards. Token Monitor drops the ones it already shows.
+ */
+export function limitAccounts(
+  providersByEnvironment: ReadonlyMap<unknown, readonly LimitAccountSource[]>,
+): DesktopLimitAccount[] {
+  const accounts = new Map<string, DesktopLimitAccount>();
+  for (const providers of providersByEnvironment.values()) {
+    for (const source of providers) {
+      const provider = LIMIT_ACCOUNT_PROVIDERS.find(
+        (kind) => PROVIDER_PRESENTATION[kind].driverKind === source.driver,
+      );
+      const windows = source.usageLimits?.unavailable ? [] : (source.usageLimits?.windows ?? []);
+      if (!provider || source.auth.status !== "authenticated" || windows.length === 0) continue;
+      const name = (source.displayName ?? PROVIDER_PRESENTATION[provider].label).slice(0, 120);
+      const email = source.auth.email?.slice(0, 120) ?? null;
+      const key = `${provider}\0${email ?? name}`;
+      if (accounts.has(key)) continue;
+      accounts.set(key, {
+        provider,
+        name,
+        email,
+        plan: source.auth.label ? planName(source.auth.label) : null,
+        windows: windows.slice(0, 8).map((window) => ({
+          kind: window.kind,
+          label: window.label.slice(0, 120),
+          usedPercent: window.usedPercent,
+          resetsAt: window.resetsAt ?? null,
+        })),
+      });
+    }
+  }
+  return [...accounts.values()];
 }

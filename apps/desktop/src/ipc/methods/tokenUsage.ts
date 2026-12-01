@@ -1,7 +1,11 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Opens the same user's Token Monitor app by bundle id.
 import * as NodeChildProcess from "node:child_process";
 
-import { DesktopTokenUsageMenuState, type DesktopTokenUsagePeriod } from "@t3tools/contracts";
+import {
+  DesktopLimitAccount,
+  DesktopTokenUsageMenuState,
+  type DesktopTokenUsagePeriod,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { activeThroughputLabel } from "@t3tools/shared/agentSwarm";
 import { speedometerAwaitingApproval } from "@t3tools/shared/tokenMonitorPluginApproval";
@@ -31,6 +35,7 @@ import {
   TOKEN_USAGE_MENU_REFRESH_ACTION,
 } from "../channels.ts";
 import {
+  ACCOUNTS_RELATIVE_PATH,
   SNAPSHOT_RELATIVE_PATH,
   TOKEN_MONITOR_BUNDLE_ID,
   parseTokenMonitorSnapshot,
@@ -46,6 +51,10 @@ interface UsageMenuActions {
 }
 
 const SNAPSHOT_POLL = ACTIVE_THROUGHPUT_REFRESH_MS;
+const LimitAccountsFile = Schema.Struct({
+  writtenAt: Schema.Number,
+  accounts: Schema.Array(DesktopLimitAccount),
+});
 
 /**
  * Token Monitor's tray mode ignores plain activation (`open -b`), so the SR logo relaunches it
@@ -287,6 +296,22 @@ export const installTokenUsageMenu = Effect.fn("desktop.ipc.installTokenUsageMen
   const fs = yield* FileSystem.FileSystem;
   const snapshotPath = environment.path.join(environment.stateDir, ...SNAPSHOT_RELATIVE_PATH);
   const tokenMonitorDir = DesktopTokenMonitorPlugin.tokenMonitorDirectory(environment);
+  // The speedometer plug-in reads this to show the accounts Token Monitor cannot see itself.
+  const accountsPath = environment.path.join(environment.stateDir, ...ACCOUNTS_RELATIVE_PATH);
+  const encodeAccountsFile = Schema.encodeEffect(Schema.fromJsonString(LimitAccountsFile));
+  const writeLimitAccounts = Effect.fn("desktop.tokenUsage.writeLimitAccounts")(
+    function* (accounts: readonly DesktopLimitAccount[]) {
+      const staging = `${accountsPath}.${process.pid}.tmp`;
+      const writtenAt = yield* Clock.currentTimeMillis;
+      const text = yield* encodeAccountsFile({ writtenAt, accounts });
+      yield* fs.makeDirectory(environment.path.dirname(accountsPath), { recursive: true });
+      yield* fs.writeFileString(staging, text, { mode: 0o600 });
+      yield* fs.rename(staging, accountsPath);
+    },
+    Effect.catch((cause) =>
+      Effect.logWarning("Could not share Screddy's accounts with Token Monitor", cause),
+    ),
+  );
   yield* Effect.gen(function* () {
     const installed = yield* fs.exists(tokenMonitorDir).pipe(Effect.orElseSucceed(() => false));
     const text = installed
@@ -338,7 +363,11 @@ export const installTokenUsageMenu = Effect.fn("desktop.ipc.installTokenUsageMen
             owner.on("did-start-navigation", clearOnNavigation);
           }
           tray.update(state);
-        }),
+        }).pipe(
+          Effect.andThen(
+            state.accounts === undefined ? Effect.void : writeLimitAccounts(state.accounts),
+          ),
+        ),
     }),
   );
 });

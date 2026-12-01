@@ -6,7 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildDesktopUsageSnapshot } from "./desktopUsageSnapshot";
+import { buildDesktopUsageSnapshot, limitAccounts } from "./desktopUsageSnapshot";
 
 const today = UsageDay.make("2026-11-22");
 const earlier = UsageDay.make("2026-11-16");
@@ -127,5 +127,77 @@ describe("desktop usage menu", () => {
       "claude-small",
     ]);
     expect(result?.topModel?.label).toBe("claude-big");
+  });
+});
+
+describe("limitAccounts", () => {
+  const cursor = (displayName: string, email: string, extra: object = {}) => ({
+    driver: "cursor",
+    displayName,
+    auth: { status: "authenticated", label: "Cursor Ultra", email },
+    usageLimits: {
+      windows: [
+        {
+          kind: "monthly" as const,
+          label: "Monthly",
+          usedPercent: 22,
+          resetsAt: "2026-12-03T00:00:00.000Z",
+        },
+      ],
+    },
+    ...extra,
+  });
+
+  it("lists each signed-in account with limits once, including a second login of one tool", () => {
+    const accounts = limitAccounts(
+      new Map([
+        [
+          "mac",
+          [
+            cursor("Cursor TMN", "shawn@work.test"),
+            cursor("Cursor Personal", "me@home.test"),
+            cursor("Signed out", "gone@home.test", { auth: { status: "unauthenticated" } }),
+            cursor("Unreadable", "x@home.test", {
+              usageLimits: {
+                windows: [{ kind: "weekly" as const, label: "Weekly", usedPercent: 1 }],
+                unavailable: {},
+              },
+            }),
+            { driver: "opencode", auth: { status: "authenticated" }, usageLimits: { windows: [] } },
+          ],
+        ],
+        ["remote", [cursor("Cursor Personal", "me@home.test")]],
+      ]),
+    );
+    expect(accounts).toEqual([
+      {
+        provider: "cursor",
+        name: "Cursor TMN",
+        email: "shawn@work.test",
+        plan: "Ultra",
+        windows: [
+          {
+            kind: "monthly",
+            label: "Monthly",
+            usedPercent: 22,
+            resetsAt: "2026-12-03T00:00:00.000Z",
+          },
+        ],
+      },
+      {
+        provider: "cursor",
+        name: "Cursor Personal",
+        email: "me@home.test",
+        plan: "Ultra",
+        windows: [
+          {
+            kind: "monthly",
+            label: "Monthly",
+            usedPercent: 22,
+            resetsAt: "2026-12-03T00:00:00.000Z",
+          },
+        ],
+      },
+    ]);
   });
 });
