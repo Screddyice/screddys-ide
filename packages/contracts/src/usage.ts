@@ -153,6 +153,8 @@ export const UsageAgentSession = Schema.Struct({
   lastEventAt: Schema.String,
   /** Prompts sent in this session since Agent Sync first saw it. */
   turns: NonNegativeInt,
+  /** The session runs one of Screddy's own threads, which the client already lists. */
+  screddyThread: Schema.optionalKey(Schema.Boolean),
 });
 export type UsageAgentSession = typeof UsageAgentSession.Type;
 

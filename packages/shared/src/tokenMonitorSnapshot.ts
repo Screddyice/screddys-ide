@@ -11,6 +11,19 @@ export const TOKEN_MONITOR_TOTALS_MAX_AGE_MS = 10 * 60_000;
 
 const STOPPED =
   "The speedometer stopped updating. Allow it to run in the background, or restart it from Token Monitor's plug-ins.";
+export const TOKEN_MONITOR_AWAITING_APPROVAL =
+  "Token Monitor is waiting for you to approve the new speedometer version. Approve it in Token Monitor's plug-ins.";
+
+export interface TokenMonitorPresentOptions {
+  /** The installed speedometer is not the revision Token Monitor's user approved. */
+  readonly awaitingApproval?: boolean;
+}
+
+/** The live rate is too old to show, so the caller may check whether the plug-in is blocked. */
+export const tokenMonitorRateIsStale = (snapshot: TokenMonitorSnapshot | null, now: number) =>
+  snapshot === null ||
+  !(snapshot.writtenAt <= now) ||
+  now - snapshot.writtenAt > TOKEN_MONITOR_RATE_MAX_AGE_MS;
 
 export interface TokenMonitorToday {
   readonly totalTokens: number;
@@ -148,10 +161,13 @@ export function parseTokenMonitorSnapshot(text: string): TokenMonitorSnapshot | 
 export function presentTokenMonitorRate(
   snapshot: TokenMonitorSnapshot | null,
   now: number,
+  options: TokenMonitorPresentOptions = {},
 ): PresentedTokenRate {
+  if (options.awaitingApproval && tokenMonitorRateIsStale(snapshot, now)) {
+    return { status: "unavailable", detail: TOKEN_MONITOR_AWAITING_APPROVAL };
+  }
   if (snapshot === null) return { status: "unavailable", detail: null };
-  const age = now - snapshot.writtenAt;
-  if (!(snapshot.writtenAt <= now) || age > TOKEN_MONITOR_RATE_MAX_AGE_MS) {
+  if (tokenMonitorRateIsStale(snapshot, now)) {
     return { status: "unavailable", detail: STOPPED };
   }
   const rate = snapshot.liveRate;
@@ -197,6 +213,7 @@ export interface SwarmTokenMonitorReading {
 export function interpretTokenMonitorForSwarm(
   text: string | null,
   nowMs: number,
+  options: TokenMonitorPresentOptions = {},
 ): SwarmTokenMonitorReading {
   if (text === null) return { liveRate: null, source: null };
   const snapshot = parseTokenMonitorSnapshot(text);
@@ -212,7 +229,7 @@ export function interpretTokenMonitorForSwarm(
       source: { id: "tokenMonitor", status: "unavailable", detail },
     };
   }
-  const presented = presentTokenMonitorRate(snapshot, nowMs);
+  const presented = presentTokenMonitorRate(snapshot, nowMs, options);
   if (presented.status === "measured") {
     return {
       liveRate: {

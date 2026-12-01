@@ -1,6 +1,7 @@
 import { formatTokensPerSecond } from "@t3tools/shared/agentSwarm";
 import {
   presentTokenMonitorRate,
+  TOKEN_MONITOR_AWAITING_APPROVAL,
   TOKEN_MONITOR_TOTALS_MAX_AGE_MS,
   type TokenMonitorSnapshot,
 } from "@t3tools/shared/tokenMonitorSnapshot";
@@ -24,6 +25,8 @@ const MAX_LIMIT_ROWS = 8;
 export interface TokenMonitorMenuState {
   readonly installed: boolean;
   readonly snapshot: TokenMonitorSnapshot | null;
+  /** Token Monitor holds an updated speedometer until its user approves the new files. */
+  readonly awaitingApproval: boolean;
 }
 
 const info = (label: string): MenuItemConstructorOptions => ({ label, enabled: false });
@@ -37,7 +40,7 @@ export const srLogoClickAction = (installed: boolean, button: "left" | "right") 
   installed && button === "left" ? ("open-token-monitor" as const) : ("menu" as const);
 
 export function tokenMonitorMenuItems(
-  { installed, snapshot }: TokenMonitorMenuState,
+  { installed, snapshot, awaitingApproval }: TokenMonitorMenuState,
   now: number,
   open: () => void,
 ): MenuItemConstructorOptions[] {
@@ -49,7 +52,7 @@ export function tokenMonitorMenuItems(
     now - snapshot.writtenAt <= SNAPSHOT_MAX_AGE_MS
       ? snapshot
       : null;
-  const presented = presentTokenMonitorRate(snapshot, now);
+  const presented = presentTokenMonitorRate(snapshot, now, { awaitingApproval });
   if (presented.status === "measured") {
     items.push(info(`Output · ${formatTokensPerSecond(presented.tokensPerSecond)}`));
   } else if (presented.status === "sampling") {
@@ -60,7 +63,9 @@ export function tokenMonitorMenuItems(
   if (fresh === null) {
     items.push(
       info(
-        "No recent numbers from Token Monitor. Allow the speedometer to run in the background, or restart it from Token Monitor's plug-ins.",
+        awaitingApproval
+          ? TOKEN_MONITOR_AWAITING_APPROVAL
+          : "No recent numbers from Token Monitor. Allow the speedometer to run in the background, or restart it from Token Monitor's plug-ins.",
       ),
     );
   } else {

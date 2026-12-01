@@ -5,6 +5,7 @@ import { useEffect, useEffectEvent, useRef } from "react";
 import { useEnvironmentProviders } from "../../state/environments";
 import { useUsage } from "../../state/usage";
 import { buildDesktopUsageSnapshot, usagePlans } from "./desktopUsageSnapshot";
+import { useTokenThroughput } from "./observeTokenThroughput";
 import { useUsageRange } from "./useUsageRange";
 
 // One read a minute keeps today's usage in the menu. The tok/s beside the logo
@@ -42,6 +43,9 @@ function TokenUsagePublisher({
     range.weekStart,
     plans,
   );
+  // The menu title is Token Monitor's tok/s. Recording here keeps the Usage page's
+  // per-minute series alive while that page is closed.
+  useTokenThroughput(environments, summary?.today.totalTokens ?? null);
   const busy = useRef(false);
   const navigate = useNavigate();
   const requestRefresh = useEffectEvent(() => {

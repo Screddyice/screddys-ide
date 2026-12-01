@@ -22,7 +22,7 @@ import { formatDayAwareTimestamp } from "../timestampFormat";
 import { useEnvironmentProviders, type EnvironmentPresentation } from "../state/environments";
 import { mergeAnsweredUsage, useUsage } from "../state/usage";
 import { useUsageRange } from "./desktop/useUsageRange";
-import { summarizeRunningAgents } from "./MissionControl.logic";
+import { outsideAgentRows, summarizeRunningAgents } from "./MissionControl.logic";
 import { Button } from "./ui/button";
 
 const providerLabels = {
@@ -222,13 +222,7 @@ export function MissionControlAgentActivity({
       },
     ];
   });
-  const codexSessions = new Set(
-    threads.map((thread) => String(thread.activeProviderThreadId ?? "")),
-  );
-  const externalRows = (feed?.data?.rows ?? []).filter(
-    (row) =>
-      !row.id.startsWith("codex-local:") || !codexSessions.has(row.id.slice("codex-local:".length)),
-  );
+  const externalRows = outsideAgentRows(feed?.data?.rows ?? [], usage.environments);
   const allRows = [...visibleThreads, ...externalRows].toSorted(
     (a, b) =>
       statuses[a.status][2] - statuses[b.status][2] ||
