@@ -1,7 +1,7 @@
 import type { SwarmRoute, UsageProviderKind } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import type { AgentSyncEvent } from "./agentSync.ts";
+import { isPeerReviewFolder, type AgentSyncEvent } from "./agentSync.ts";
 
 /** Rates cover this much of the recent past; long enough to span a reply, short enough to feel live. */
 export const SWARM_WINDOW_MS = 30_000;
@@ -74,6 +74,7 @@ export function workingSwarmSessions(
       model = nonEmpty(event.model) ?? model;
       transcriptPath = nonEmpty(event.transcriptPath) ?? transcriptPath;
     }
+    if (isPeerReviewFolder(cwd)) continue;
     working.push({
       provider: swarmProvider({ provider: last.provider, transcriptPath: transcriptPath ?? "" }),
       sessionId: last.sessionId,
