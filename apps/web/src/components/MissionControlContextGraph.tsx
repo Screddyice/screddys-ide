@@ -1,0 +1,284 @@
+import type { MissionControlItem } from "@t3tools/contracts";
+import { useEffect, useRef, useState } from "react";
+
+import { observeResize } from "~/lib/observeResize";
+
+import {
+  buildContextGraph,
+  type ContextGraph,
+  type ContextGraphInput,
+  type ContextNode,
+} from "./MissionControlContextGraph.logic";
+import { buildCoreGraph } from "./voice/jarvisCoreGeometry";
+
+const TEAL = "94, 234, 212";
+const AMBIENT = buildCoreGraph(150, 3, 23);
+const HIT_RADIUS = 14;
+const NODE_SIZE = [0.02, 0.011, 0.0075, 0.0045] as const;
+
+type Projected = { readonly sx: number; readonly sy: number; readonly depth: number };
+type View = { yaw: number; pitch: number };
+
+function project(
+  node: { readonly x: number; readonly y: number; readonly z: number },
+  view: View,
+  centre: number,
+  radius: number,
+): Projected {
+  const [sinYaw, cosYaw] = [Math.sin(view.yaw), Math.cos(view.yaw)];
+  const [sinPitch, cosPitch] = [Math.sin(view.pitch), Math.cos(view.pitch)];
+  const x = node.x * cosYaw - node.z * sinYaw;
+  const z1 = node.x * sinYaw + node.z * cosYaw;
+  const y = node.y * cosPitch - z1 * sinPitch;
+  const z = node.y * sinPitch + z1 * cosPitch;
+  const scale = (radius * 1.9) / (2.6 - z);
+  return { sx: centre + x * scale, sy: centre + y * scale, depth: (z + 1) / 2 };
+}
+
+/** Draws one still frame and returns where each real node landed, for hit testing. */
+function drawGraph(
+  context: CanvasRenderingContext2D,
+  size: number,
+  graph: ContextGraph,
+  view: View,
+  hovered: number | null,
+): Projected[] {
+  const centre = size / 2;
+  const radius = size * 0.46;
+  context.clearRect(0, 0, size, size);
+
+  const halo = context.createRadialGradient(centre, centre, 0, centre, centre, radius * 1.2);
+  halo.addColorStop(0, `rgba(${TEAL}, 0.2)`);
+  halo.addColorStop(0.55, `rgba(${TEAL}, 0.05)`);
+  halo.addColorStop(1, "rgba(0, 0, 0, 0)");
+  context.fillStyle = halo;
+  context.fillRect(0, 0, size, size);
+
+  // A faint lattice behind the real context gives the sphere its shape.
+  context.lineWidth = Math.max(0.5, size / 1100);
+  const ambient = AMBIENT.nodes.map((node) => project(node, view, centre, radius));
+  for (const [a, b] of AMBIENT.edges) {
+    const from = ambient[a]!;
+    const to = ambient[b]!;
+    context.strokeStyle = `rgba(${TEAL}, ${0.04 + 0.12 * Math.min(from.depth, to.depth)})`;
+    context.beginPath();
+    context.moveTo(from.sx, from.sy);
+    context.lineTo(to.sx, to.sy);
+    context.stroke();
+  }
+  context.fillStyle = `rgba(${TEAL}, 0.35)`;
+  for (const node of ambient) {
+    context.beginPath();
+    context.arc(node.sx, node.sy, size * 0.0018 * (0.5 + node.depth), 0, Math.PI * 2);
+    context.fill();
+  }
+
+  const projected = graph.nodes.map((node) => project(node, view, centre, radius));
+  context.lineWidth = Math.max(0.7, size / 800);
+  for (const [a, b] of graph.edges) {
+    const from = projected[a]!;
+    const to = projected[b]!;
+    const lit = hovered !== null && (a === hovered || b === hovered);
+    const alpha = lit ? 0.95 : 0.14 + 0.5 * Math.min(from.depth, to.depth);
+    context.strokeStyle = `rgba(${TEAL}, ${alpha})`;
+    context.beginPath();
+    context.moveTo(from.sx, from.sy);
+    context.lineTo(to.sx, to.sy);
+    context.stroke();
+  }
+
+  context.shadowColor = `rgba(${TEAL}, 0.9)`;
+  graph.nodes.forEach((node, index) => {
+    const point = projected[index]!;
+    const dot =
+      size * NODE_SIZE[node.tier] * (0.75 + point.depth * 0.5) * (index === hovered ? 1.6 : 1);
+    context.shadowBlur = dot * 4;
+    context.fillStyle =
+      node.tier === 0 || index === hovered
+        ? "rgba(236, 254, 250, 0.95)"
+        : `rgba(${TEAL}, ${0.4 + point.depth * 0.6})`;
+    context.beginPath();
+    context.arc(point.sx, point.sy, dot, 0, Math.PI * 2);
+    context.fill();
+  });
+  context.shadowBlur = 0;
+
+  // Name the groups and the things in them that face you; records are named on hover.
+  context.textAlign = "center";
+  context.textBaseline = "bottom";
+  graph.nodes.forEach((node, index) => {
+    const point = projected[index]!;
+    if (node.tier === 0 || node.tier === 3 || point.depth < 0.45) return;
+    const fontSize = Math.max(9, size * (node.tier === 1 ? 0.026 : 0.019));
+    context.font = `${node.tier === 1 ? 600 : 400} ${fontSize}px ui-monospace, monospace`;
+    context.fillStyle = `rgba(220, 255, 248, ${0.35 + point.depth * 0.6})`;
+    const label = node.tier === 1 ? node.label.toUpperCase() : node.label;
+    const text = label.length > 22 ? `${label.slice(0, 21)}…` : label;
+    context.fillText(text, point.sx, point.sy - size * NODE_SIZE[node.tier] * 1.8);
+  });
+  return projected;
+}
+
+function nearest(points: readonly Projected[], x: number, y: number) {
+  const distances = points.map((point) => Math.hypot(point.sx - x, point.sy - y));
+  const best = Math.min(HIT_RADIUS, ...distances);
+  return best < HIT_RADIUS ? distances.indexOf(best) : null;
+}
+
+function usePriorityItems() {
+  const bridge = typeof window === "undefined" ? undefined : window.desktopBridge;
+  const [items, setItems] = useState<readonly MissionControlItem[]>([]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the desktop's cached priorities feed once and drops the answer after unmount
+  useEffect(() => {
+    if (!bridge?.getMissionControl) return;
+    let active = true;
+    void bridge.getMissionControl({ view: "priorities", refresh: false }).then(
+      (data) => {
+        if (active) setItems(data.items);
+      },
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, [bridge]);
+  return items;
+}
+
+/**
+ * Everything Mission Control knows about you, drawn as one connected network: projects, agents,
+ * threads, machines and priorities. It draws a still frame and repaints only while you hover or
+ * drag it, so the home screen never runs a continuous animation.
+ */
+export function MissionControlContextGraph(props: Omit<ContextGraphInput, "items">) {
+  const items = usePriorityItems();
+  const input = {
+    ...props,
+    items: items.map(({ id, title, source }) => ({ id, title, source })),
+  };
+  const graph = buildContextGraph(input);
+  // The page rebuilds these arrays on every render; the canvas repaints only when their content does.
+  const signature = JSON.stringify(input);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [hovered, setHovered] = useState<ContextNode | null>(null);
+  const state = useRef({
+    view: { yaw: 0.6, pitch: 0.35 } as View,
+    graph,
+    hovered: null as number | null,
+    projected: [] as Projected[],
+    drag: null as { x: number; y: number; yaw: number; pitch: number } | null,
+    redraw: () => {},
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sizes the canvas to its box and repaints it when the graph or box changes
+  useEffect(() => {
+    const element = canvas.current;
+    const context = element?.getContext("2d");
+    if (!element || !context) return;
+    const current = buildContextGraph(JSON.parse(signature) as ContextGraphInput);
+    state.current.graph = current;
+    state.current.hovered = null;
+    let size = 0;
+    let frame = 0;
+    const paint = () => {
+      frame = 0;
+      state.current.projected = drawGraph(
+        context,
+        size,
+        current,
+        state.current.view,
+        state.current.hovered,
+      );
+    };
+    const redraw = () => {
+      if (frame === 0) frame = requestAnimationFrame(paint);
+    };
+    const resize = () => {
+      const scale = window.devicePixelRatio || 1;
+      size = element.clientWidth;
+      element.width = Math.round(size * scale);
+      element.height = Math.round(size * scale);
+      context.setTransform(scale, 0, 0, scale, 0, 0);
+      redraw();
+    };
+    state.current.redraw = redraw;
+    resize();
+    const stopObserving = observeResize(element, resize);
+    return () => {
+      cancelAnimationFrame(frame);
+      stopObserving();
+    };
+  }, [signature]);
+
+  const pointAt = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    const box = event.currentTarget.getBoundingClientRect();
+    return { x: event.clientX - box.left, y: event.clientY - box.top };
+  };
+
+  const onPointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    const current = state.current;
+    const { x, y } = pointAt(event);
+    if (current.drag) {
+      const size = event.currentTarget.clientWidth || 1;
+      current.view.yaw = current.drag.yaw + ((x - current.drag.x) / size) * Math.PI * 1.5;
+      current.view.pitch = Math.max(
+        -1.2,
+        Math.min(1.2, current.drag.pitch + ((y - current.drag.y) / size) * Math.PI),
+      );
+      current.redraw();
+      return;
+    }
+    const index = nearest(current.projected, x, y);
+    if (index === current.hovered) return;
+    current.hovered = index;
+    setHovered(index === null ? null : (current.graph.nodes[index] ?? null));
+    current.redraw();
+  };
+
+  const onPointerLeave = () => {
+    const current = state.current;
+    if (current.drag || current.hovered === null) return;
+    current.hovered = null;
+    setHovered(null);
+    current.redraw();
+  };
+
+  return (
+    <section
+      aria-label="Your context"
+      className="relative flex flex-col items-center overflow-hidden rounded-xl border border-border px-4 pt-2 pb-5"
+      style={{ background: "radial-gradient(ellipse at center, #0b1f1f 0%, #05090b 70%)" }}
+    >
+      <canvas
+        ref={canvas}
+        role="img"
+        aria-label={`Your context: ${graph.summary}`}
+        className="aspect-square w-full max-w-[min(62vh,600px)] cursor-grab touch-none active:cursor-grabbing"
+        onPointerDown={(event) => {
+          event.currentTarget.setPointerCapture(event.pointerId);
+          const { x, y } = pointAt(event);
+          state.current.drag = { x, y, ...state.current.view };
+        }}
+        onPointerUp={(event) => {
+          event.currentTarget.releasePointerCapture(event.pointerId);
+          state.current.drag = null;
+        }}
+        onPointerCancel={() => {
+          state.current.drag = null;
+        }}
+        onPointerMove={onPointerMove}
+        onPointerLeave={onPointerLeave}
+      />
+      <p className="-mt-6 font-mono text-3xl font-light tracking-widest text-white drop-shadow-md @xl:text-4xl">
+        CONTEXT
+      </p>
+      <p
+        aria-live="polite"
+        className="mt-1 max-w-full truncate text-center font-mono text-xs tracking-wider text-zinc-25/70"
+        dir="auto"
+      >
+        {hovered && hovered.tier > 0 ? `${hovered.kind} · ${hovered.label}` : graph.summary}
+      </p>
+    </section>
+  );
+}

@@ -15,7 +15,7 @@ export interface CoreGraph {
 }
 
 /** A small deterministic random source, so the core looks the same on every render. */
-function seeded(seed: number) {
+export function seeded(seed: number) {
   let state = seed >>> 0;
   return () => {
     state = (state * 1_664_525 + 1_013_904_223) >>> 0;

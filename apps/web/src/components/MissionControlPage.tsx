@@ -47,6 +47,7 @@ import {
 import { useUsage } from "../state/usage";
 import { useUsageRange } from "./desktop/useUsageRange";
 import { MissionControlAgentActivity } from "./MissionControlAgentActivity.tsx";
+import { MissionControlContextGraph } from "./MissionControlContextGraph.tsx";
 import { MissionControlPriorities } from "./MissionControlPriorities.tsx";
 import { MissionControlTokenBar } from "./MissionControlTokenBar.tsx";
 import { ProjectFavicon } from "./ProjectFavicon";
@@ -245,6 +246,25 @@ export function MissionControlPage() {
               </Button>
             </div>
           </header>
+
+          <MissionControlContextGraph
+            projects={projects.map((project) => ({
+              key: projectKey(project),
+              title: project.title,
+              environmentId: project.environmentId,
+            }))}
+            threads={work.map(({ thread, project, provider, instance }) => ({
+              key: scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+              title: thread.title,
+              projectKey: project ? projectKey(project) : null,
+              provider: provider?.displayName ?? instance,
+            }))}
+            agents={outsideRunning.map(({ id, title, source }) => ({ id, title, source }))}
+            environments={environments.map(({ environmentId, label }) => ({
+              id: environmentId,
+              label,
+            }))}
+          />
 
           <div className="space-y-4">
             <nav aria-label="Mission Control views">
