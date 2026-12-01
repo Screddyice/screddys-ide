@@ -140,14 +140,22 @@ export const claudeUsageDirectories = Effect.fn("claudeUsageReader.directories")
     Effect.map((names) => names.filter((name) => name.startsWith(".claude-"))),
     Effect.orElseSucceed((): ReadonlyArray<string> => []),
   );
-  const homes = [
-    configured ? expandHomePath(configured, homeDirectory) : undefined,
-    environment.CLAUDE_CONFIG_DIR?.trim() || undefined,
-    path.join(homeDirectory, ".claude"),
+  const environmentHome = environment.CLAUDE_CONFIG_DIR?.trim() || undefined;
+  const defaultHome = path.join(homeDirectory, ".claude");
+  const primary = path.resolve(
+    configured ? expandHomePath(configured, homeDirectory) : (environmentHome ?? defaultHome),
+    "projects",
+  );
+  const others = [
+    environmentHome,
+    defaultHome,
     ...siblings.map((name) => path.join(homeDirectory, name)),
   ].flatMap((home) => (home === undefined ? [] : [path.resolve(home, "projects")]));
-  const directories: Array<{ readonly dir: string }> = [];
-  for (const dir of new Set(homes)) {
+  // The primary home stays a source after its folder is deleted, so saved usage and a
+  // "missing" status survive; homes found only by looking around must exist.
+  const directories: Array<{ readonly dir: string }> = [{ dir: primary }];
+  for (const dir of new Set(others)) {
+    if (dir === primary) continue;
     if (yield* fs.exists(dir).pipe(Effect.orElseSucceed(() => false))) directories.push({ dir });
   }
   return directories;
