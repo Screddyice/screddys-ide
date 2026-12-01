@@ -1485,6 +1485,11 @@ export const ServerSettings = Schema.Struct({
    * waits on the user, and it has no pull request or all of them merged with passing checks.
    */
   sidebarAutoSettleWhenDone: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /**
+   * Suggest a follow-up message after a completed reply. On drafts it on a capable model; off
+   * makes no extra provider call for it and the composer shows no suggestion.
+   */
+  followUpSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   backgroundActivity: BackgroundActivitySettings,
 
   automaticGitFetchInterval: Schema.DurationFromMillis.pipe(
@@ -1899,6 +1904,7 @@ export const ServerSettingsPatch = Schema.Struct({
   sidebarAutoSettleKeepPullRequests: Schema.optionalKey(Schema.Boolean),
   sidebarAutoSettleOnMerge: Schema.optionalKey(Schema.Boolean),
   sidebarAutoSettleWhenDone: Schema.optionalKey(Schema.Boolean),
+  followUpSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
   autoResumeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   snoozePresets: Schema.optionalKey(SnoozePresetSettings),

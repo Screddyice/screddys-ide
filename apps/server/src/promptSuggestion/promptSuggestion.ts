@@ -97,8 +97,8 @@ export function selectSuggestionModelFromProviders(
   );
 }
 
-export const SUGGESTION_RECENT_MESSAGE_LIMIT = 12;
-export const SUGGESTION_MESSAGE_CHAR_LIMIT = 2_000;
+const SUGGESTION_RECENT_MESSAGE_LIMIT = 12;
+const SUGGESTION_MESSAGE_CHAR_LIMIT = 2_000;
 export const SUGGESTION_LAST_ASSISTANT_CHAR_LIMIT = 4_000;
 
 export interface SuggestionContextMessage {

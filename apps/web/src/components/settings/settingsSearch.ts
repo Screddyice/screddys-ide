@@ -649,6 +649,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     scope: "project-defaults",
   },
   {
+    id: "follow-up-suggestions",
+    title: "Follow-up suggestions",
+    to: "/settings/threads",
+    scope: "environment",
+    searchTerms: ["next message suggest draft tab composer prompt model call off"],
+  },
+  {
     id: "auto-settle-finished-threads",
     title: "Auto-settle finished threads",
     to: "/settings/threads",

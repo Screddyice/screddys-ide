@@ -416,7 +416,11 @@ export const layerWithOptions = (
       const promptSuggestionsEnabled = Option.isNone(serverSettings)
         ? Effect.succeed(false)
         : serverSettings.value.getSettings.pipe(
-            Effect.map((settings) => settings.promptSuggestionsEnabled),
+            // Follow-up suggestions off also stops the provider's own sample.
+            Effect.map(
+              (settings) =>
+                settings.promptSuggestionsEnabled && settings.followUpSuggestionsEnabled,
+            ),
             Effect.orElseSucceed(() => false),
           );
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(

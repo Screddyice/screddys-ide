@@ -506,6 +506,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sidebarAutoSettleWhenDone !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleWhenDone
       ? ["Auto-settle finished threads"]
       : []),
+    ...(settings.followUpSuggestionsEnabled !== DEFAULT_UNIFIED_SETTINGS.followUpSuggestionsEnabled
+      ? ["Follow-up suggestions"]
+      : []),
     ...(settings.autoResumeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads
       ? ["Resume after usage limits"]
       : []),
@@ -681,6 +684,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
       sidebarAutoSettleWhenDone: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleWhenDone,
+      followUpSuggestionsEnabled: DEFAULT_UNIFIED_SETTINGS.followUpSuggestionsEnabled,
       autoResumeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads,
       snoozeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads,
       snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
@@ -1779,6 +1783,41 @@ export function ThreadsSettingsPanel() {
           }
         />
       </SettingsSection>
+
+      {hasServerTargets ? (
+        <SettingsSection id="follow-up-suggestions" title="Follow-up suggestions">
+          <SettingsRow
+            serverScoped
+            settingKeys={["followUpSuggestionsEnabled"]}
+            {...searchableSetting("follow-up-suggestions")}
+            description="After a reply finishes, draft a suggested next message on a capable model. Off makes no extra model call and shows no suggestion."
+            resetAction={
+              settings.followUpSuggestionsEnabled !==
+              DEFAULT_UNIFIED_SETTINGS.followUpSuggestionsEnabled ? (
+                <SettingResetButton
+                  label="follow-up suggestions"
+                  onClick={() =>
+                    updateSettings({
+                      followUpSuggestionsEnabled:
+                        DEFAULT_UNIFIED_SETTINGS.followUpSuggestionsEnabled,
+                    })
+                  }
+                />
+              ) : null
+            }
+            control={
+              <ScopedSwitch
+                settingKeys={["followUpSuggestionsEnabled"]}
+                checked={settings.followUpSuggestionsEnabled}
+                onCheckedChange={(checked) =>
+                  updateSettings({ followUpSuggestionsEnabled: Boolean(checked) })
+                }
+                aria-label="Follow-up suggestions"
+              />
+            }
+          />
+        </SettingsSection>
+      ) : null}
 
       {hasServerTargets ? (
         <SettingsSection id="auto-settle" title="Auto-settle">

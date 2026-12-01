@@ -19,6 +19,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { forkParked } from "../serverActivation.ts";
 import {
   assembleSuggestionPrompt,
@@ -52,6 +53,7 @@ const make = Effect.gen(function* () {
   const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const projects = yield* ProjectService.ProjectService;
   const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+  const settings = yield* ServerSettings.ServerSettingsService;
   const scope = yield* Scope.Scope;
   const attempted = new Set<string>();
 
@@ -59,6 +61,12 @@ const make = Effect.gen(function* () {
     function* (threadId: ThreadId, runId: RunId) {
       if (attempted.has(runId)) return;
       attempted.add(runId);
+      // Off means no extra provider call at all. Unreadable settings count as off.
+      const enabled = yield* settings.getSettings.pipe(
+        Effect.map((current) => current.followUpSuggestionsEnabled),
+        Effect.orElseSucceed(() => false),
+      );
+      if (!enabled) return;
       const thread = yield* projections.getThread(threadId).pipe(Effect.option);
       if (Option.isNone(thread) || thread.value.deletedAt !== null) return;
       if (isDelegatedAppThread(thread.value)) return;

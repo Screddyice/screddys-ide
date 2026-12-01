@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 
 import { ollamaChatModels } from "@t3tools/shared/localModels";
 
-export const OLLAMA_ORIGIN = "http://127.0.0.1:11434";
+const OLLAMA_ORIGIN = "http://127.0.0.1:11434";
 
 export const OLLAMA_OFFLINE_MESSAGE =
   "Ollama is not running. Start it to use the chat models installed on this Mac.";
@@ -15,7 +15,7 @@ export const OLLAMA_STARTING_MESSAGE =
   "Ollama is starting. It will show in the model picker once it is ready.";
 export const OLLAMA_MISSING_MESSAGE =
   "Ollama is not installed on this machine. Install it, then run ollama serve.";
-export const OLLAMA_START_FAILED_MESSAGE =
+const OLLAMA_START_FAILED_MESSAGE =
   "Ollama did not start. Run ollama serve in a terminal on this Mac.";
 
 export interface LocalModelCatalog {
@@ -42,7 +42,7 @@ function offline(message: string, canStart: boolean): LocalModelCatalog {
   return { status: "offline", message, canStart, models: [] };
 }
 
-export function ollamaBinaryCandidates(env: NodeJS.ProcessEnv = process.env): string[] {
+function ollamaBinaryCandidates(env: NodeJS.ProcessEnv = process.env): string[] {
   const fromPath = (env.PATH ?? "")
     .split(NodePath.delimiter)
     .filter((entry) => entry.length > 0)
