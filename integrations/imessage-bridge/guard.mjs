@@ -4,6 +4,10 @@
 // Mac out of iMessage; these limits sit far below what that took.
 
 export const DUPLICATE_WINDOW_MS = 10 * 60 * 1000;
+// Short replies ("Done.", "Got it.") legitimately repeat, so they only count as a repeat
+// within a minute. A loop that repeats one faster still hits the burst limit below.
+export const SHORT_TEXT_CHARS = 40;
+export const SHORT_DUPLICATE_WINDOW_MS = 60 * 1000;
 export const BURST_WINDOW_MS = 5 * 60 * 1000;
 export const BURST_LIMIT = 8;
 export const HOUR_MS = 60 * 60 * 1000;
@@ -12,7 +16,11 @@ export const FAILURES_TO_TRIP = 3;
 export const FIRST_PAUSE_MS = 15 * 60 * 1000;
 export const MAX_PAUSE_MS = 4 * HOUR_MS;
 
-const normalize = (text) => String(text ?? "").replace(/\s+/gu, " ").trim().toLowerCase();
+const normalize = (text) =>
+  String(text ?? "")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .toLowerCase();
 
 /**
  * check() says whether a text may go out now; record() reports how the send went.
@@ -30,9 +38,15 @@ export function sendGuard({ now = Date.now } = {}) {
       const at = now();
       if (at < pausedUntil) return { ok: false, hold: true, reason: "paused after failed sends" };
       sent = sent.filter((entry) => at - entry.at < HOUR_MS);
-      const key = `${chatGuid ?? ""}\u0000${normalize(text)}`;
-      if (sent.some((entry) => entry.key === key && at - entry.at < DUPLICATE_WINDOW_MS)) {
-        return { ok: false, hold: false, reason: "same text sent in the last 10 minutes" };
+      const normalized = normalize(text);
+      const key = `${chatGuid ?? ""}\u0000${normalized}`;
+      const short = normalized.length <= SHORT_TEXT_CHARS;
+      const window = short ? SHORT_DUPLICATE_WINDOW_MS : DUPLICATE_WINDOW_MS;
+      if (sent.some((entry) => entry.key === key && at - entry.at < window)) {
+        const reason = short
+          ? "same short text sent in the last minute"
+          : "same text sent in the last 10 minutes";
+        return { ok: false, hold: false, reason };
       }
       if (sent.filter((entry) => at - entry.at < BURST_WINDOW_MS).length >= BURST_LIMIT) {
         return { ok: false, hold: true, reason: `more than ${BURST_LIMIT} texts in 5 minutes` };
@@ -69,7 +83,8 @@ export function packParts(parts, maxChars = MAX_TEXT_CHARS) {
   const packed = [];
   for (const part of parts) {
     const last = packed.at(-1);
-    if (last !== undefined && last.length + 2 + part.length <= maxChars) packed[packed.length - 1] = `${last}\n\n${part}`;
+    if (last !== undefined && last.length + 2 + part.length <= maxChars)
+      packed[packed.length - 1] = `${last}\n\n${part}`;
     else packed.push(part);
   }
   return packed;
@@ -81,13 +96,19 @@ export function packParts(parts, maxChars = MAX_TEXT_CHARS) {
  */
 export function heldTexts({ maxChars = MAX_TEXT_CHARS } = {}) {
   const byChat = new Map();
+  // The chat-memory keys each held text belongs to, so the combined text is remembered
+  // as sent only once it actually goes out.
+  const memoryByChat = new Map();
   return {
-    add(chatGuid, text) {
+    add(chatGuid, text, memoryKey) {
       const list = byChat.get(chatGuid) ?? [];
       const key = normalize(text);
       if (!list.some((item) => normalize(item) === key)) list.push(text);
       byChat.set(chatGuid, list);
+      if (memoryKey)
+        memoryByChat.set(chatGuid, new Set([...(memoryByChat.get(chatGuid) ?? []), memoryKey]));
     },
+    memoryKeys: (chatGuid) => [...(memoryByChat.get(chatGuid) ?? [])],
     chats: () => [...byChat.keys()],
     size: (chatGuid) => byChat.get(chatGuid)?.length ?? 0,
     peek(chatGuid) {
@@ -108,6 +129,7 @@ export function heldTexts({ maxChars = MAX_TEXT_CHARS } = {}) {
     },
     clear(chatGuid) {
       byChat.delete(chatGuid);
+      memoryByChat.delete(chatGuid);
     },
   };
 }

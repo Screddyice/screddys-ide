@@ -7,6 +7,9 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  HANDOFF_TRIMMED_SUMMARY_PREFIX,
+  handoffCancelFollowUp,
+  pendingHandoffNote,
   resolveHandoffEndpoints,
   resolveModelSwitchChange,
   resolvePendingHandoff,
@@ -268,5 +271,19 @@ describe("model switch change", () => {
         [],
       ),
     ).toBeNull();
+  });
+});
+
+describe("pending handoff progress", () => {
+  it("describes a queued switch separately from a picker change", () => {
+    expect(pendingHandoffNote(true)).toBe("Preparing a transcript of this thread.");
+    expect(pendingHandoffNote(false)).toContain("next message");
+    expect(HANDOFF_TRIMMED_SUMMARY_PREFIX).toBe("Trimmed transcript.");
+  });
+
+  it("lets an in-flight prepare cancel itself", () => {
+    expect(handoffCancelFollowUp(true, "run:queued")).toBeNull();
+    expect(handoffCancelFollowUp(false, "run:queued")).toBe("run:queued");
+    expect(handoffCancelFollowUp(false, null)).toBeNull();
   });
 });

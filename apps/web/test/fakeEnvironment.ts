@@ -355,6 +355,8 @@ const handlers: Record<string, (input: never) => unknown> = {
       dispatched.push(command);
       return acceptCommands ? Effect.succeed({ sequence: sequence + 1 }) : Effect.never;
     }),
+  // An unanswered handoff control would stay pending and hold later commands on the thread.
+  [ORCHESTRATION_V2_WS_METHODS.controlContextHandoff]: () => Effect.succeed({ accepted: false }),
   [WS_METHODS.subscribeTerminalMetadata]: () =>
     subscribe<TerminalMetadataStreamEvent>([{ type: "snapshot", terminals: [] }], (queue) => {
       terminalMetadataSubscriber = queue;

@@ -103,13 +103,18 @@ export const bridgeIo = {
   sendText: (...args) => guardedSend(...args),
 };
 
-async function guardedSend(config, password, chatGuid, message, outbound) {
+/**
+ * Sends one text through the guard. Resolves true only when it actually went out; a held,
+ * repeated or failed text resolves false so callers do not remember it as sent. A held
+ * text keeps its memoryKey and is remembered when the combined catch-up text is sent.
+ */
+async function guardedSend(config, password, chatGuid, message, outbound, { memoryKey } = {}) {
   const chat = config.replyTo || chatGuid;
   const verdict = guard.check(chat, message);
   if (!verdict.ok) {
     if (verdict.hold) {
       // Not dropped: folded into one catch-up text once the limits allow.
-      held.add(chat, message);
+      held.add(chat, message, memoryKey);
       log(`held a text to combine later (${held.size(chat)} waiting): ${verdict.reason}`);
     } else {
       log(`skipped a repeated text: ${verdict.reason}`);
@@ -128,34 +133,51 @@ async function guardedSend(config, password, chatGuid, message, outbound) {
   return ok;
 }
 
-/** Sends each chat's held texts as one combined text when the guard allows it. */
-async function flushHeldTexts(config, password, outbound) {
-  for (const chat of held.chats()) {
-    const combined = held.peek(chat);
+/** Records an assistant text in chat memory, only for texts that actually went out. */
+function rememberSent(threads, memoryKey, sent, text) {
+  if (sent === false || !memoryKey || !threads?.setConversation) return;
+  threads.setConversation(
+    memoryKey,
+    recordTurn(threads.conversation(memoryKey), "assistant", text, Date.now()),
+  );
+}
+
+/**
+ * Sends each chat's held texts as one combined text when the guard allows it, and only
+ * then remembers that text in the chats' memory. Tests pass their own box, guard and send.
+ */
+export async function flushHeldTexts(
+  { config, password, outbound, threads },
+  { box = held, check = guard, send = sendBlueBubblesText } = {},
+) {
+  for (const chat of box.chats()) {
+    const combined = box.peek(chat);
     if (!combined) {
-      held.clear(chat);
+      box.clear(chat);
       continue;
     }
-    if (!guard.check(chat, combined).ok) continue;
+    if (!check.check(chat, combined).ok) continue;
     let ok = false;
     try {
-      ok = await sendBlueBubblesText(config, password, chat, combined, outbound);
+      ok = await send(config, password, chat, combined, outbound);
     } finally {
-      guard.record(ok);
+      check.record(ok);
     }
     if (ok) {
-      log(`sent ${held.size(chat)} held text(s) as one`);
-      held.clear(chat);
+      log(`sent ${box.size(chat)} held text(s) as one`);
+      for (const memoryKey of box.memoryKeys(chat))
+        rememberSent(threads, memoryKey, true, combined);
+      box.clear(chat);
     }
   }
 }
 
-function startHeldTextFlush(config, password, outbound) {
+function startHeldTextFlush(context) {
   let busy = false;
   const timer = setInterval(() => {
     if (busy) return;
     busy = true;
-    flushHeldTexts(config, password, outbound)
+    flushHeldTexts(context)
       .catch((error) => log(`sending held texts failed: ${error.message}`))
       .finally(() => {
         busy = false;
@@ -527,13 +549,10 @@ async function replyParts(context, incomingChatGuid, memoryKey, text, options) {
   const { config, password, outbound, threads } = context;
   const parts = outgoingParts(text, options);
   for (const part of parts) {
-    await bridgeIo.sendText(config, password, incomingChatGuid, part, outbound);
-    if (memoryKey && threads.setConversation) {
-      threads.setConversation(
-        memoryKey,
-        recordTurn(threads.conversation(memoryKey), "assistant", part, Date.now()),
-      );
-    }
+    const sent = await bridgeIo.sendText(config, password, incomingChatGuid, part, outbound, {
+      memoryKey,
+    });
+    rememberSent(threads, memoryKey, sent, part);
   }
   return parts;
 }
@@ -792,11 +811,11 @@ async function sendLedgerTexts(context, chatGuid, texts) {
   for (const text of texts) {
     const parts = outgoingParts(text);
     for (const part of parts) {
-      await bridgeIo.sendText(config, password, chatGuid, part, outbound);
-      if (threads.setConversation) {
-        const key = threadKey(config, chatGuid);
-        threads.setConversation(key, recordTurn(threads.conversation(key), "assistant", part, Date.now()));
-      }
+      const memoryKey = threadKey(config, chatGuid);
+      const sent = await bridgeIo.sendText(config, password, chatGuid, part, outbound, {
+        memoryKey,
+      });
+      rememberSent(threads, memoryKey, sent, part);
     }
   }
 }
@@ -840,7 +859,17 @@ async function trackLedger(context, chatGuid, list) {
     log("resumed an idle chat that still had open work");
     await bridgeIo.runT3(
       config,
-      ["thread", "send", item.threadId, "-", "--json", "--base-dir", config.baseDir, "--log-level", "error"],
+      [
+        "thread",
+        "send",
+        item.threadId,
+        "-",
+        "--json",
+        "--base-dir",
+        config.baseDir,
+        "--log-level",
+        "error",
+      ],
       RESUME_MESSAGE,
     );
     next = recordResume(next, item.task.id);
@@ -887,18 +916,18 @@ function startAutopilot(context, enqueue) {
       return;
     }
     if (!isMeaningfulProactiveEvent(packed)) return;
-    const snapshot = ideState ?? (await collectIdeState(config, threads.operatorIds(), context.ledger));
-    const parts = outgoingParts(naturalStatusTexts(applyProactiveEvent(snapshot, packed, text)).join("\n\n"));
+    const snapshot =
+      ideState ?? (await collectIdeState(config, threads.operatorIds(), context.ledger));
+    const parts = outgoingParts(
+      naturalStatusTexts(applyProactiveEvent(snapshot, packed, text)).join("\n\n"),
+    );
     if (parts.length === 0) return;
     for (const part of parts) {
-      await bridgeIo.sendText(config, password, chatGuid, part, outbound);
-      if (threads.setConversation) {
-        const key = threadKey(config, chatGuid);
-        threads.setConversation(
-          key,
-          recordTurn(threads.conversation(key), "assistant", part, Date.now()),
-        );
-      }
+      const memoryKey = threadKey(config, chatGuid);
+      const sent = await bridgeIo.sendText(config, password, chatGuid, part, outbound, {
+        memoryKey,
+      });
+      rememberSent(threads, memoryKey, sent, part);
     }
     persistProactive({
       sent: [...(state.sent ?? []).filter((item) => item !== id), id].slice(-200),
@@ -1194,7 +1223,7 @@ function serve() {
     );
   });
 
-  startHeldTextFlush(config, password, outbound);
+  startHeldTextFlush(context);
   if (config.autopilot) startAutopilot(context, enqueue);
 
   server.listen(config.listenPort, config.listenHost, () =>

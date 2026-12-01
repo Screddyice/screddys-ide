@@ -5,6 +5,7 @@ import { makeTurnCommandMetadata } from "../../lib/commandMetadata";
 import { buildProjectThreadStartTurnInput } from "../../lib/projectThreadStartTurn";
 import { useWorktreeSetup } from "./use-worktree-setup";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
+import { replaceRetiredModelSelection } from "@t3tools/shared/modelPicker";
 import { AppBar } from "../../components/ui/AppBar";
 import {
   StackActions,
@@ -492,7 +493,13 @@ function ThreadRouteContent(
   const selectedThreadWithDraftSettings = selectedThread
     ? {
         ...selectedThread,
-        modelSelection: composer.modelSelection ?? selectedThread.modelSelection,
+        modelSelection:
+          composer.modelSelection ??
+          replaceRetiredModelSelection(
+            selectedThread.modelSelection,
+            routeEnvironmentRuntime?.serverConfig?.providers,
+          ) ??
+          selectedThread.modelSelection,
         runtimeMode: composer.runtimeMode ?? selectedThread.runtimeMode,
         interactionMode: composer.interactionMode ?? selectedThread.interactionMode,
       }

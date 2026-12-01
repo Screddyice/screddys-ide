@@ -1,4 +1,4 @@
-import type { UsageTokenTotals } from "@t3tools/contracts";
+import type { ThreadTokenUsageSnapshot, UsageTokenTotals } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
 
@@ -179,6 +179,90 @@ function parseGrokRecord(parsed: unknown): readonly UsageRecord[] {
   }
   return results;
 }
+
+/**
+ * Context size Grok attaches to ordinary session updates. This is the live
+ * counter Agent Swarm shows. It is not billed usage, so the usage scan stays
+ * on `grokUsageFormat` and never adds these levels.
+ */
+export function grokContextUsage(meta: unknown): ThreadTokenUsageSnapshot | null {
+  if (typeof meta !== "object" || meta === null) return null;
+  const total = (meta as Record<string, unknown>)["totalTokens"];
+  if (typeof total !== "number" || !Number.isSafeInteger(total) || total <= 0) return null;
+  return { usedTokens: total };
+}
+
+function parseGrokSwarmRecord(parsed: unknown): readonly UsageRecord[] {
+  if (typeof parsed !== "object" || parsed === null) return [];
+  const record = parsed as Record<string, unknown>;
+  const params = record["params"];
+  if (typeof params !== "object" || params === null) return [];
+  const paramsRecord = params as Record<string, unknown>;
+  const usage = grokContextUsage(paramsRecord["_meta"]);
+  if (usage === null) return [];
+  const meta = paramsRecord["_meta"] as Record<string, unknown>;
+  const sessionId = typeof paramsRecord["sessionId"] === "string" ? paramsRecord["sessionId"] : "";
+  let timestampMs: number | null = null;
+  const agentTimestampMs = meta["agentTimestampMs"];
+  if (typeof agentTimestampMs === "number" && Number.isFinite(agentTimestampMs)) {
+    timestampMs = agentTimestampMs;
+  }
+  if (timestampMs === null) {
+    const timestamp = record["timestamp"];
+    if (typeof timestamp === "number" && Number.isFinite(timestamp)) {
+      timestampMs = timestamp > 1e12 ? timestamp : timestamp * 1000;
+    }
+  }
+  if (timestampMs === null) return [];
+  const eventId =
+    typeof meta["eventId"] === "string" && meta["eventId"].length > 0 ? meta["eventId"] : null;
+  const total = usage.usedTokens;
+  return [
+    {
+      provider: "grok",
+      timestampMs,
+      model: "grok",
+      sessionId,
+      totals: {
+        uncachedInputTokens: total,
+        cachedInputTokens: 0,
+        cacheCreationTokens: 0,
+        outputTokens: 0,
+        reasoningTokens: 0,
+      },
+      reportedCostUsd: null,
+      speed: "standard",
+      dedupeKey:
+        eventId === null
+          ? `live:${sessionId}:${timestampMs}:${total}`
+          : `live:${sessionId}:${eventId}`,
+    },
+  ];
+}
+
+export function parseGrokSwarmLine(line: string): readonly UsageRecord[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(line);
+  } catch {
+    return [];
+  }
+  return parseGrokSwarmRecord(parsed);
+}
+
+/** Live context levels for Agent Swarm. Do not use this format for the usage scan. */
+export const grokSwarmFormat: TranscriptUsageFormat<void> = {
+  selectFields: {
+    timestamp: true,
+    params: {
+      sessionId: true,
+      _meta: { totalTokens: true, agentTimestampMs: true, eventId: true },
+    },
+  },
+  usageMarkers: ['"totalTokens"'],
+  parseLine: (line) => parseGrokSwarmLine(line),
+  parseProjected: (projected) => parseGrokSwarmRecord(projected),
+};
 
 export const grokUsageFormat: TranscriptUsageFormat<void> = {
   selectFields: {

@@ -19,19 +19,55 @@ describe("sendGuard", () => {
   it("holds back the same text to the same chat for 10 minutes", () => {
     const time = clock();
     const guard = sendGuard({ now: time.now });
-    expect(guard.check("chat", "I haven't been able to start X yet.").ok).toBe(true);
-    time.advance(20_000);
-    expect(guard.check("chat", "I haven't  been able to start x yet.")).toMatchObject({ ok: false, hold: false });
-    expect(guard.check("other", "I haven't been able to start X yet.").ok).toBe(true);
-    time.advance(10 * 60 * 1000);
-    expect(guard.check("chat", "I haven't been able to start X yet.").ok).toBe(true);
+    const nudge = "I haven't been able to start the login page task yet.";
+    expect(guard.check("chat", nudge).ok).toBe(true);
+    time.advance(5 * 60 * 1000);
+    expect(guard.check("chat", nudge.replace("been", " been").toUpperCase())).toMatchObject({
+      ok: false,
+      hold: false,
+    });
+    expect(guard.check("other", nudge).ok).toBe(true);
+    time.advance(5 * 60 * 1000);
+    expect(guard.check("chat", nudge).ok).toBe(true);
+  });
+
+  it("lets a short reply like Done. repeat after a minute", () => {
+    const time = clock();
+    const guard = sendGuard({ now: time.now });
+    expect(guard.check("chat", "Done.").ok).toBe(true);
+    time.advance(30_000);
+    expect(guard.check("chat", "done.")).toMatchObject({
+      ok: false,
+      hold: false,
+      reason: expect.stringMatching(/last minute/),
+    });
+    time.advance(30_000);
+    expect(guard.check("chat", "Done.").ok).toBe(true);
+    time.advance(2 * 60 * 1000);
+    expect(guard.check("chat", "Done.").ok).toBe(true);
+  });
+
+  it("still stops a short text repeating in a loop", () => {
+    const time = clock();
+    const guard = sendGuard({ now: time.now });
+    let sent = 0;
+    // A loop sending "Still working." every 20 seconds for an hour.
+    for (let tick = 0; tick < 180; tick++, time.advance(20_000)) {
+      if (guard.check("chat", "Still working.").ok) sent += 1;
+    }
+    expect(sent).toBeLessThanOrEqual(HOUR_LIMIT);
+    expect(sent).toBeLessThanOrEqual(60);
   });
 
   it("caps bursts and hourly volume", () => {
     const time = clock();
     const guard = sendGuard({ now: time.now });
     for (let i = 0; i < BURST_LIMIT; i++) expect(guard.check("chat", `text ${i}`).ok).toBe(true);
-    expect(guard.check("chat", "one more")).toEqual({ ok: false, hold: true, reason: expect.stringMatching(/5 minutes/) });
+    expect(guard.check("chat", "one more")).toEqual({
+      ok: false,
+      hold: true,
+      reason: expect.stringMatching(/5 minutes/),
+    });
     let sent = BURST_LIMIT;
     while (sent < HOUR_LIMIT) {
       time.advance(5 * 60 * 1000);
@@ -40,7 +76,11 @@ describe("sendGuard", () => {
       }
     }
     time.advance(5 * 60 * 1000);
-    expect(guard.check("chat", "over the hour")).toEqual({ ok: false, hold: true, reason: expect.stringMatching(/an hour/) });
+    expect(guard.check("chat", "over the hour")).toEqual({
+      ok: false,
+      hold: true,
+      reason: expect.stringMatching(/an hour/),
+    });
   });
 
   it("pauses after repeated failures, longer each time, and resets on success", () => {
@@ -67,9 +107,9 @@ describe("sendGuard", () => {
 
 describe("packParts", () => {
   it("packs paragraphs into as few texts as fit", () => {
-    expect(packParts(["One agent is running.", "Nothing finished.", "Nothing needs you."])).toEqual([
-      "One agent is running.\n\nNothing finished.\n\nNothing needs you.",
-    ]);
+    expect(packParts(["One agent is running.", "Nothing finished.", "Nothing needs you."])).toEqual(
+      ["One agent is running.\n\nNothing finished.\n\nNothing needs you."],
+    );
     expect(packParts(["a".repeat(30), "b".repeat(30), "c".repeat(30)], 70)).toEqual([
       `${"a".repeat(30)}\n\n${"b".repeat(30)}`,
       "c".repeat(30),
@@ -84,9 +124,21 @@ describe("heldTexts", () => {
     box.add("chat", "Login page is  almost there.");
     expect(box.peek("chat")).toBe("Login page is almost there.");
     box.add("chat", "Nothing needs you.");
-    expect(box.peek("chat")).toBe("Catching up on 2 updates:\n\nLogin page is almost there.\n\nNothing needs you.");
+    expect(box.peek("chat")).toBe(
+      "Catching up on 2 updates:\n\nLogin page is almost there.\n\nNothing needs you.",
+    );
     box.clear("chat");
     expect(box.chats()).toEqual([]);
+  });
+
+  it("tracks which chat memories the held texts belong to until cleared", () => {
+    const box = heldTexts();
+    box.add("chat", "First update.", "memory-a");
+    box.add("chat", "Second update.", "memory-a");
+    box.add("chat", "Third update.");
+    expect(box.memoryKeys("chat")).toEqual(["memory-a"]);
+    box.clear("chat");
+    expect(box.memoryKeys("chat")).toEqual([]);
   });
 
   it("keeps the newest updates when they do not all fit", () => {

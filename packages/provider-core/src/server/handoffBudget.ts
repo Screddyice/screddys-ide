@@ -12,7 +12,19 @@ import type {
 import * as Config from "effect/Config";
 
 export const DEFAULT_HANDOFF_TOKEN_CAP = 16_000;
-const HANDOFF_BYTE_CAP = 64_000;
+export const HANDOFF_BYTE_CAP = 64_000;
+/** Recent eligible rows loaded for a handoff. Older rows stay in the thread for t3_thread_read. */
+export const HANDOFF_RECENT_ITEM_LIMIT = 200;
+/** Latest user and assistant messages copied when preparation is skipped or times out. */
+export const HANDOFF_TRIMMED_ITEM_LIMIT = 8;
+export const HANDOFF_TRIMMED_TEXT_CAP = 800;
+export const HANDOFF_TRIMMED_PAYLOAD_CAP = 8_000;
+/** Full history selection. Past this, the turn starts from the trimmed transcript. */
+export const HANDOFF_PREPARE_TIMEOUT_MS = 3_000;
+/** The trimmed read is the fallback, so it gets a shorter deadline than the full read. */
+export const HANDOFF_FALLBACK_TIMEOUT_MS = 1_000;
+/** A provider probe that does not return must not hold the handoff. */
+export const HANDOFF_PROBE_TIMEOUT_MS = 1_500;
 export const handoffTokenCapConfig = Config.Int("T3CODE_CONTEXT_HANDOFF_TOKEN_CAP").pipe(
   Config.withDefault(DEFAULT_HANDOFF_TOKEN_CAP),
   Config.map((value) => Math.max(1_024, Math.min(HANDOFF_BYTE_CAP, value))),

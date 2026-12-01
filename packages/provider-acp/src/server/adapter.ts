@@ -526,6 +526,14 @@ export interface AcpAdapterV2Flavor {
     readonly bound: Duration.Input;
   };
   /**
+   * Context size an agent reports outside ACP `usage_update`. Grok puts the
+   * running total on `_meta.totalTokens` of ordinary session updates. A
+   * snapshot is stored on the provider thread. Null leaves the update alone.
+   */
+  readonly contextUsageFromSessionUpdate?: (
+    notification: EffectAcpSchema.SessionNotification,
+  ) => ThreadTokenUsageSnapshot | null;
+  /**
    * The agent's PromptResponse.usage counters read per-turn. The ACP spec
    * leaves usage semantics open, so this stays unset until proven live.
    */
@@ -4995,6 +5003,41 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           )
             return;
           if (yield* projectAgentTerminalUpdate(notification, context)) return;
+          const reportedContext = flavor.contextUsageFromSessionUpdate?.(notification) ?? null;
+          if (reportedContext !== null) {
+            const previous = (yield* Ref.get(contextUsageBySessionId)).get(notification.sessionId);
+            if (previous?.usedTokens !== reportedContext.usedTokens) {
+              yield* Ref.update(contextUsageBySessionId, (current) =>
+                new Map(current).set(notification.sessionId, reportedContext),
+              );
+              if (context?.nativeThreadId === notification.sessionId) {
+                context.contextUsage = reportedContext;
+              }
+              const knownProviderThread = (yield* Ref.get(providerThreadByNativeSessionId)).get(
+                notification.sessionId,
+              );
+              if (knownProviderThread !== undefined) {
+                const now = yield* DateTime.now;
+                const providerThread: OrchestrationV2ProviderThread = {
+                  ...knownProviderThread,
+                  contextUsage: reportedContext,
+                  nativeMetadata:
+                    (yield* Ref.get(nativeMetadataBySessionId)).get(notification.sessionId) ??
+                    knownProviderThread.nativeMetadata ??
+                    null,
+                  updatedAt: now,
+                };
+                yield* Ref.update(providerThreadByNativeSessionId, (current) =>
+                  new Map(current).set(notification.sessionId, providerThread),
+                );
+                yield* emitProviderEvent({
+                  type: "provider_thread.updated",
+                  driver,
+                  providerThread,
+                });
+              }
+            }
+          }
           if (
             update.sessionUpdate === "usage_update" ||
             update.sessionUpdate === "session_info_update"

@@ -87,6 +87,8 @@ import {
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -113,12 +115,19 @@ import {
 } from "./CommandPolicy.ts";
 import { CommandReceiptStoreV2, type CommandReceiptV2 } from "./CommandReceiptStore.ts";
 import {
+  ContextHandoffPrepareError,
   ContextHandoffServiceV2,
   readForkHistoryItems,
   readInheritedHandoffItems,
   visibleConversationItems,
   visibleDeltaRunOrdinals,
 } from "./ContextHandoffService.ts";
+import {
+  HANDOFF_FALLBACK_TIMEOUT_MS,
+  HANDOFF_PREPARE_TIMEOUT_MS,
+  HANDOFF_PROBE_TIMEOUT_MS,
+} from "@t3tools/provider-core/server/handoffBudget";
+import { armHandoffControl, raceHandoffPreparation } from "./handoffPreparation.ts";
 import { notificationTurnItem } from "@t3tools/provider-core/server/notification";
 import {
   cancelledBeforeStart,
@@ -1326,8 +1335,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : [],
           );
     for (const probe of probes) {
-      // A failed probe cannot confirm that the work ended.
-      if (yield* probe.pipe(Effect.catchCause(() => Effect.succeed(true)))) return true;
+      // A failed or stalled probe cannot confirm that the work ended, and must not stall the handoff.
+      const pending = yield* probe.pipe(
+        Effect.timeoutOrElse({
+          duration: Duration.millis(HANDOFF_PROBE_TIMEOUT_MS),
+          orElse: () => Effect.succeed(true),
+        }),
+        Effect.catchCause(() => Effect.succeed(true)),
+      );
+      if (pending) return true;
     }
     return false;
   });
@@ -1400,6 +1416,72 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         Effect.map((records) => records.turnItems),
         Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
       );
+
+  const readBoundedHandoffItems = (
+    threadId: ThreadId,
+    runIds: ReadonlyArray<RunId | null>,
+    trimmed: boolean,
+  ) =>
+    projectionStore
+      .getTurnStartHistory(threadId, runIds, { trimmed })
+      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+
+  /**
+   * The full read is bounded, and still raced against a deadline. Skip or cancel can win while
+   * the thread command lock is held. Cancel aborts a queued start; a message already being sent
+   * keeps that message and uses the trimmed transcript.
+   */
+  const prepareDeadlineHandoff = Effect.fn("Orchestrator.prepareDeadlineHandoff")(
+    function* (input: {
+      readonly threadId: ThreadId;
+      readonly runIds: ReadonlyArray<RunId | null>;
+      readonly onCancel: "abort" | "trim";
+      readonly build: (
+        items: ReadonlyArray<OrchestrationV2TurnItem>,
+        transcript: "full" | "trimmed",
+        transcriptReason: "complete" | "timed_out" | "skipped",
+      ) => Effect.Effect<
+        OrchestrationV2ContextHandoff,
+        OrchestratorProjectionError | ContextHandoffPrepareError
+      >;
+    }) {
+      const startedAt = yield* Clock.currentTimeMillis;
+      const control = yield* armHandoffControl(input.threadId);
+      const emptyItems = (): ReadonlyArray<OrchestrationV2TurnItem> => [];
+      type PreparedHandoff = {
+        readonly handoff: OrchestrationV2ContextHandoff;
+        readonly reason: "complete" | "timed_out" | "skipped";
+      };
+      const fallback = (reason: "timed_out" | "skipped") =>
+        readBoundedHandoffItems(input.threadId, input.runIds, true).pipe(
+          Effect.timeoutOrElse({
+            duration: Duration.millis(HANDOFF_FALLBACK_TIMEOUT_MS),
+            orElse: () => Effect.succeed(emptyItems()),
+          }),
+          Effect.orElseSucceed(emptyItems),
+          Effect.flatMap((items) => input.build(items, "trimmed", reason)),
+          Effect.map((handoff): PreparedHandoff => ({ handoff, reason })),
+        );
+      const prepared = yield* raceHandoffPreparation({
+        prepare: readBoundedHandoffItems(input.threadId, input.runIds, false).pipe(
+          Effect.flatMap((items) => input.build(items, "full", "complete")),
+          Effect.map((handoff): PreparedHandoff => ({ handoff, reason: "complete" })),
+        ),
+        fallback,
+        skip: control.skip,
+        cancel: control.cancel,
+        onCancel: input.onCancel,
+        timeout: Duration.millis(HANDOFF_PREPARE_TIMEOUT_MS),
+      }).pipe(Effect.ensuring(control.release));
+      yield* Effect.logInfo("orchestration-v2.context-handoff", {
+        threadId: input.threadId,
+        elapsedMs: (yield* Clock.currentTimeMillis) - startedAt,
+        reason: prepared.reason,
+        characters: prepared.handoff.summaryText.length,
+      });
+      return prepared;
+    },
+  );
 
   const readInheritedItems = (thread: OrchestrationV2AppThread) =>
     readInheritedHandoffItems(projectionStore, thread).pipe(
@@ -2240,8 +2322,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             );
       const needsFullContext = deliveryProviderThread.nativeThreadRef === null;
       const legacyImportItems =
-        projection.thread.historyOrigin === "v1_import" && contextBoundary === 0
-          ? yield* readHandoffItems(threadId, [null])
+        projection.thread.historyOrigin === "v1_import" &&
+        contextBoundary === 0 &&
+        latestCompletedRun === undefined
+          ? yield* readBoundedHandoffItems(threadId, [null], false)
           : [];
       const handoffStrategy = needsFullContext
         ? ("full_thread_summary" as const)
@@ -2274,51 +2358,90 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           strategy: needsFullContext ? "full_thread_summary" : "delta_context",
         });
       }
-      const handoff =
+      const preparedHandoff =
         transferId === null || latestHandoffRun === undefined
           ? null
-          : yield* contextHandoffService
-              .prepareProviderHandoff({
-                threadId,
-                targetRunId: queuedRun.id,
-                transferId,
-                fromProviderThreadIds: Array.from(
-                  new Set(
-                    coveredRuns.flatMap((run) =>
-                      run.providerThreadId === null ? [] : [run.providerThreadId],
+          : yield* prepareDeadlineHandoff({
+              threadId,
+              runIds: [
+                ...coveredRuns.map((run) => run.id),
+                ...(projection.thread.historyOrigin === "v1_import" &&
+                contextBoundary === 0 &&
+                needsFullContext &&
+                latestCompletedRun !== undefined
+                  ? [null]
+                  : []),
+              ],
+              onCancel: "abort",
+              build: (items, transcript, transcriptReason) =>
+                contextHandoffService.prepareProviderHandoff({
+                  threadId,
+                  targetRunId: queuedRun.id,
+                  transferId,
+                  fromProviderThreadIds: Array.from(
+                    new Set(
+                      coveredRuns.flatMap((run) =>
+                        run.providerThreadId === null ? [] : [run.providerThreadId],
+                      ),
                     ),
                   ),
-                ),
-                toProviderThreadId: queuedProviderThread.id,
-                fromProviderInstanceId: latestHandoffRun.providerInstanceId,
-                toProviderInstanceId: queuedRun.providerInstanceId,
-                coveredRunOrdinals: {
-                  from: coveredRuns[0]!.ordinal,
-                  to: coveredRuns.at(-1)!.ordinal,
-                },
-                runs: projection.runs,
-                strategy: handoffStrategy,
-                items: [
-                  ...(needsFullContext && latestCompletedRun !== undefined
-                    ? legacyImportItems
-                    : []),
-                  ...(yield* readHandoffItems(
-                    threadId,
-                    coveredRuns.map((run) => run.id),
-                  )),
-                ],
-                createdAt: now,
-              })
-              .pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new OrchestratorDispatchError({
-                      commandId,
-                      commandType: "message.dispatch",
-                      cause,
-                    }),
-                ),
-              );
+                  toProviderThreadId: queuedProviderThread.id,
+                  fromProviderInstanceId: latestHandoffRun.providerInstanceId,
+                  toProviderInstanceId: queuedRun.providerInstanceId,
+                  coveredRunOrdinals: {
+                    from: coveredRuns[0]!.ordinal,
+                    to: coveredRuns.at(-1)!.ordinal,
+                  },
+                  runs: projection.runs,
+                  strategy: handoffStrategy,
+                  items,
+                  transcript,
+                  transcriptReason,
+                  createdAt: now,
+                }),
+            }).pipe(
+              Effect.catchTags({
+                ContextHandoffCancelled: () => Effect.succeed("cancelled" as const),
+              }),
+            );
+      if (preparedHandoff === "cancelled") {
+        yield* writeSystemEvents([
+          {
+            type: "run.updated",
+            threadId,
+            runId: queuedRun.id,
+            ...(queuedRun.rootNodeId === null ? {} : { nodeId: queuedRun.rootNodeId }),
+            providerInstanceId: queuedRun.providerInstanceId,
+            occurredAt: now,
+            payload: {
+              ...queuedRun,
+              status: "cancelled",
+              queuePosition: null,
+              completedAt: now,
+            },
+          },
+          {
+            type: "run-attempt.updated",
+            threadId,
+            runId: queuedRun.id,
+            nodeId: rootNode.id,
+            providerInstanceId: queuedRun.providerInstanceId,
+            occurredAt: now,
+            payload: { ...attempt, status: "cancelled", completedAt: now },
+          },
+          {
+            type: "node.updated",
+            threadId,
+            runId: queuedRun.id,
+            nodeId: rootNode.id,
+            providerInstanceId: queuedRun.providerInstanceId,
+            occurredAt: now,
+            payload: { ...rootNode, status: "cancelled", completedAt: now },
+          },
+        ]);
+        return;
+      }
+      const handoff = preparedHandoff?.handoff ?? null;
       const legacyImportRecoveryHandoff =
         latestCompletedRun === undefined && needsFullContext && legacyImportItems.length > 0
           ? yield* contextHandoffService
@@ -6858,7 +6981,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const latestHandoffRun = projection.runs.findLast(isHandoffSourceRun);
     const legacyImportItems =
       projection.thread.historyOrigin === "v1_import" && contextBoundary === 0
-        ? yield* readHandoffItems(command.threadId, [null])
+        ? yield* readBoundedHandoffItems(command.threadId, [null], false)
         : [];
     const isProviderSwitch =
       activeProviderThread !== undefined &&
@@ -7557,19 +7680,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (requiresFullProviderSwitchContext ? 0 : (targetLastCompletedRun?.ordinal ?? 0)) &&
               run.ordinal <= latestHandoffRun.ordinal,
           );
-    const providerSwitchItems =
-      providerSwitchCoveredRuns.length === 0
-        ? []
-        : [
-            ...(latestCompletedRun !== undefined &&
-            (targetProviderThread === undefined || requiresFullProviderSwitchContext)
-              ? legacyImportItems
-              : []),
-            ...(yield* readHandoffItems(
-              command.threadId,
-              providerSwitchCoveredRuns.map((run) => run.id),
-            )),
-          ];
     const providerSwitchTransferId =
       providerSwitchCoveredRuns.length === 0 || latestHandoffRun === undefined
         ? null
@@ -7597,43 +7707,55 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const providerSwitchHandoff =
       providerSwitchTransferId === null || latestHandoffRun === undefined
         ? null
-        : yield* contextHandoffService
-            .prepareProviderHandoff({
-              threadId: command.threadId,
-              targetRunId: runId,
-              transferId: providerSwitchTransferId,
-              fromProviderThreadIds: Array.from(
-                new Set(
-                  providerSwitchCoveredRuns.flatMap((run) =>
-                    run.providerThreadId === null ? [] : [run.providerThreadId],
+        : (yield* prepareDeadlineHandoff({
+            threadId: command.threadId,
+            runIds: [
+              ...providerSwitchCoveredRuns.map((run) => run.id),
+              ...(latestCompletedRun !== undefined &&
+              (targetProviderThread === undefined || requiresFullProviderSwitchContext)
+                ? [null]
+                : []),
+            ],
+            onCancel: "trim",
+            build: (items, transcript, transcriptReason) =>
+              contextHandoffService.prepareProviderHandoff({
+                threadId: command.threadId,
+                targetRunId: runId,
+                transferId: providerSwitchTransferId,
+                fromProviderThreadIds: Array.from(
+                  new Set(
+                    providerSwitchCoveredRuns.flatMap((run) =>
+                      run.providerThreadId === null ? [] : [run.providerThreadId],
+                    ),
                   ),
                 ),
-              ),
-              toProviderThreadId: ensuredProviderThread.id,
-              fromProviderInstanceId: latestHandoffRun.providerInstanceId,
-              toProviderInstanceId: modelSelection.instanceId,
-              coveredRunOrdinals: {
-                from: providerSwitchCoveredRuns[0]!.ordinal,
-                to: providerSwitchCoveredRuns.at(-1)!.ordinal,
-              },
-              strategy:
-                targetProviderThread === undefined || requiresFullProviderSwitchContext
-                  ? "full_thread_summary"
-                  : "delta_since_target_last_seen",
-              items: providerSwitchItems,
-              runs: projection.runs,
-              createdAt: now,
-            })
-            .pipe(
-              Effect.mapError(
-                (cause) =>
-                  new OrchestratorDispatchError({
-                    commandId: command.commandId,
-                    commandType: command.type,
-                    cause,
-                  }),
-              ),
-            );
+                toProviderThreadId: ensuredProviderThread.id,
+                fromProviderInstanceId: latestHandoffRun.providerInstanceId,
+                toProviderInstanceId: modelSelection.instanceId,
+                coveredRunOrdinals: {
+                  from: providerSwitchCoveredRuns[0]!.ordinal,
+                  to: providerSwitchCoveredRuns.at(-1)!.ordinal,
+                },
+                strategy:
+                  targetProviderThread === undefined || requiresFullProviderSwitchContext
+                    ? "full_thread_summary"
+                    : "delta_since_target_last_seen",
+                items,
+                runs: projection.runs,
+                transcript,
+                transcriptReason,
+                createdAt: now,
+              }),
+          }).pipe(
+            Effect.mapError(
+              (cause) =>
+                new OrchestratorDispatchError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  cause,
+                }),
+            ),
+          )).handoff;
     const legacyImportRecoveryHandoff =
       isProviderSwitch &&
       !canResumeAcrossInstances &&

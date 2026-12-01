@@ -15,6 +15,7 @@ import { MiddleTruncate } from "../ui/middle-truncate";
 import * as DateTime from "effect/DateTime";
 import { WorkLogRow } from "./WorkLog";
 import {
+  HANDOFF_TRIMMED_SUMMARY_PREFIX,
   resolveHandoffEndpoints,
   type HandoffEndpoints,
   type HandoffTimelineRun,
@@ -91,6 +92,9 @@ export function V2LifecycleRow(props: {
         environmentId={props.environmentId}
         endpoints={resolveHandoffEndpoints(item, props.runs)}
         failed={item.status === "failed"}
+        {...(item.summary?.startsWith(HANDOFF_TRIMMED_SUMMARY_PREFIX) === true
+          ? { note: "Short transcript. Older context stayed in the thread." }
+          : {})}
       />
     );
   }
@@ -592,6 +596,7 @@ function EnvironmentHandoffRow({
   readonly environmentId: EnvironmentId;
   readonly endpoints: HandoffEndpoints;
   readonly failed: boolean;
+  readonly note?: string;
 }) {
   const providers =
     useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
@@ -633,6 +638,9 @@ export function HandoffRow(props: {
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly pending?: boolean;
   readonly failed?: boolean;
+  readonly note?: string;
+  readonly onSkip?: () => void;
+  readonly onCancel?: () => void;
 }) {
   const { from: fromEndpoints, to } = props.endpoints;
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
@@ -645,28 +653,57 @@ export function HandoffRow(props: {
       showDetailSeparator={false}
       tone={props.failed ? "danger" : "neutral"}
       detail={
-        <span className="inline-flex min-w-0 flex-wrap items-center justify-center gap-1.5">
-          {fromEndpoints.map((endpoint, index) => (
-            <span
-              key={`${endpoint.instanceId}:${endpoint.model ?? ""}`}
-              className="inline-flex min-w-0 items-center"
-            >
-              <HandoffEndpoint
-                entries={entries}
-                instanceId={endpoint.instanceId}
-                model={endpoint.model}
-              />
-              {index < fromEndpoints.length - 1 ? (
-                <span aria-hidden="true" className="ml-0.5">
-                  ,
-                </span>
-              ) : null}
+        <span className="inline-flex min-w-0 flex-col items-center gap-1">
+          <span className="inline-flex min-w-0 flex-wrap items-center justify-center gap-1.5">
+            {fromEndpoints.map((endpoint, index) => (
+              <span
+                key={`${endpoint.instanceId}:${endpoint.model ?? ""}`}
+                className="inline-flex min-w-0 items-center"
+              >
+                <HandoffEndpoint
+                  entries={entries}
+                  instanceId={endpoint.instanceId}
+                  model={endpoint.model}
+                />
+                {index < fromEndpoints.length - 1 ? (
+                  <span aria-hidden="true" className="ml-0.5">
+                    ,
+                  </span>
+                ) : null}
+              </span>
+            ))}
+            {fromEndpoints.length > 0 ? (
+              <ArrowRightIcon aria-hidden="true" className="size-3 shrink-0" />
+            ) : null}
+            <HandoffEndpoint entries={entries} instanceId={to.instanceId} model={to.model} />
+          </span>
+          {props.note === undefined ? null : (
+            <span className="max-w-80 text-center">{props.note}</span>
+          )}
+          {props.onSkip === undefined && props.onCancel === undefined ? null : (
+            <span className="inline-flex items-center gap-1">
+              {props.onSkip === undefined ? null : (
+                <button
+                  type="button"
+                  aria-label="Skip context handoff"
+                  className="rounded-full border border-border/70 bg-background px-2 py-0.5 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+                  onClick={props.onSkip}
+                >
+                  Skip
+                </button>
+              )}
+              {props.onCancel === undefined ? null : (
+                <button
+                  type="button"
+                  aria-label="Cancel context handoff"
+                  className="rounded-full border border-border/70 bg-background px-2 py-0.5 hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+                  onClick={props.onCancel}
+                >
+                  Cancel
+                </button>
+              )}
             </span>
-          ))}
-          {fromEndpoints.length > 0 ? (
-            <ArrowRightIcon aria-hidden="true" className="size-3 shrink-0" />
-          ) : null}
-          <HandoffEndpoint entries={entries} instanceId={to.instanceId} model={to.model} />
+          )}
         </span>
       }
     />
