@@ -2,6 +2,7 @@ import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as ThreadSelfPromptWorker from "../selfPrompt/ThreadSelfPromptWorker.ts";
+import * as PromptSuggestionWorker from "../promptSuggestion/PromptSuggestionWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as Layer from "effect/Layer";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -398,6 +399,16 @@ export const layerProduction = Layer.mergeAll(
         ProjectionStore.layer,
         layerThreadManagementProvided,
         layerOrchestratorProvided,
+      ),
+    ),
+  ),
+  PromptSuggestionWorker.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        ProjectionStore.layer,
+        layerOrchestratorProvided,
+        layerProviderSessionManagerProvided,
+        layerProjectService,
       ),
     ),
   ),

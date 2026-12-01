@@ -13,6 +13,7 @@ import {
   OrchestrationV2RuntimeRequest,
   ProviderInstanceId,
   ProviderSessionId,
+  type RunId,
   ThreadId,
   type ProviderThreadId,
 } from "@t3tools/contracts";
@@ -222,6 +223,15 @@ export interface ProviderSessionManagerV2Shape {
   readonly subscribePromptSuggestion: (
     threadId: ThreadId,
   ) => Stream.Stream<OrchestrationV2PromptSuggestion>;
+  /**
+   * Publishes a suggestion drafted off the thread's own provider. A later sample from that
+   * provider does not replace it.
+   */
+  readonly offerPromptSuggestion: (input: {
+    readonly threadId: ThreadId;
+    readonly runId: RunId;
+    readonly text: string;
+  }) => Effect.Effect<void>;
 }
 
 export class ProviderSessionManagerV2 extends Context.Service<
@@ -383,6 +393,20 @@ export const layerWithOptions = (
       const promptSuggestionStore = yield* SubscriptionRef.make<
         ReadonlyMap<ThreadId, NonNullable<OrchestrationV2PromptSuggestion>>
       >(new Map());
+      const authoredPromptSuggestions = yield* Ref.make(new Set<string>());
+      const rememberPromptSuggestion = (
+        current: ReadonlyMap<ThreadId, NonNullable<OrchestrationV2PromptSuggestion>>,
+        suggestion: { readonly threadId: ThreadId; readonly runId: RunId; readonly text: string },
+      ) => {
+        const next = new Map(current);
+        next.delete(suggestion.threadId);
+        next.set(suggestion.threadId, { runId: suggestion.runId, text: suggestion.text });
+        for (const threadId of next.keys()) {
+          if (next.size <= MAX_PROMPT_SUGGESTIONS) break;
+          next.delete(threadId);
+        }
+        return next;
+      };
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const providerEventIngestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
@@ -2294,16 +2318,16 @@ export const layerWithOptions = (
               return commandOutput.append(event);
             }
             if (event.type === "prompt_suggestion.updated") {
-              return SubscriptionRef.update(promptSuggestionStore, (current) => {
-                const next = new Map(current);
-                next.delete(event.threadId);
-                next.set(event.threadId, { runId: event.runId, text: event.text });
-                for (const threadId of next.keys()) {
-                  if (next.size <= MAX_PROMPT_SUGGESTIONS) break;
-                  next.delete(threadId);
-                }
-                return next;
-              });
+              const key = `${event.threadId}\u0000${event.runId}`;
+              return Ref.get(authoredPromptSuggestions).pipe(
+                Effect.flatMap((authored) =>
+                  authored.has(key)
+                    ? Effect.void
+                    : SubscriptionRef.update(promptSuggestionStore, (current) =>
+                        rememberPromptSuggestion(current, event),
+                      ),
+                ),
+              );
             }
             const releaseLiveOutput =
               event.type === "turn_item.updated" &&
@@ -2932,6 +2956,18 @@ export const layerWithOptions = (
             ),
         ),
         // Stored suggestions can outlive a deleted thread, so check the thread before serving one.
+        offerPromptSuggestion: (input) =>
+          Ref.update(authoredPromptSuggestions, (current) => {
+            const next = new Set(current);
+            next.add(`${input.threadId}\u0000${input.runId}`);
+            return next;
+          }).pipe(
+            Effect.andThen(
+              SubscriptionRef.update(promptSuggestionStore, (current) =>
+                rememberPromptSuggestion(current, input),
+              ),
+            ),
+          ),
         subscribePromptSuggestion: (threadId) =>
           SubscriptionRef.changes(promptSuggestionStore).pipe(
             Stream.map((suggestions) => suggestions.get(threadId) ?? null),
