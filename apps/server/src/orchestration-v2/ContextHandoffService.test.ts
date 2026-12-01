@@ -159,6 +159,30 @@ it.layer(layerTest)("ContextHandoffService legacy import", (it) => {
       assert.notInclude(handoff.summaryText, "\ufffd");
     }),
   );
+
+  it.effect("copies a short prefix when the handoff is trimmed", () =>
+    Effect.gen(function* () {
+      const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+      const text = "word ".repeat(400);
+      const handoff = yield* service.prepareProviderHandoff({
+        threadId: ThreadId.make("thread:trim"),
+        targetRunId: RunId.make("run:trim"),
+        transferId: null,
+        fromProviderThreadIds: [],
+        toProviderThreadId: ProviderThreadId.make("provider-thread:trim"),
+        fromProviderInstanceId: ProviderInstanceId.make("from"),
+        toProviderInstanceId: ProviderInstanceId.make("to"),
+        coveredRunOrdinals: { from: 1, to: 1 },
+        strategy: "full_thread_summary",
+        items: [importedItem({ role: "assistant", id: "long", text, ordinal: 1 })],
+        createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
+        transcript: "trimmed",
+        transcriptReason: "timed_out",
+      });
+      assert.include(handoff.summaryText, "Trimmed transcript.");
+      assert.notInclude(handoff.summaryText, text);
+    }),
+  );
 });
 
 it.effect("caps the side chat context block without summarizing discarded parent history", () =>

@@ -6,6 +6,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { createV5StackNavigator as createNativeStackNavigator } from "../../native/createV5StackNavigator";
 import { useSheetStackOptions } from "../layout/nested-stacks";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
+import { isRetiredModelPickerDriver } from "@t3tools/shared/modelPicker";
 import {
   modelPreferencesMigrationPatch,
   resolveModelPreferences,
@@ -1332,12 +1333,20 @@ export function ExistingThreadSettingsRouteScreen({
 
   const serverConfig = selectedEnvironmentRuntime?.serverConfig ?? null;
   const modelSelection = draftSettings.modelSelection ?? selectedThread.modelSelection;
-  const lockedProviderInstanceId = threadAllowsProviderSwitch({
-    thread: selectedThread,
-    projection: structure?.projection,
-  })
-    ? undefined
-    : modelSelection.instanceId;
+  const modelDriver = serverConfig?.providers.find(
+    (provider) => provider.instanceId === modelSelection.instanceId,
+  )?.driver;
+  const grokThread =
+    isRetiredModelPickerDriver(modelDriver) ||
+    isRetiredModelPickerDriver(modelSelection.instanceId);
+  const lockedProviderInstanceId =
+    grokThread ||
+    threadAllowsProviderSwitch({
+      thread: selectedThread,
+      projection: structure?.projection,
+    })
+      ? undefined
+      : modelSelection.instanceId;
   const modelOptions = buildModelOptions(
     serverConfig,
     modelSelection,

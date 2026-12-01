@@ -3,9 +3,11 @@ import {
   ProviderInstanceId,
   type ProviderInstanceConfig,
 } from "@t3tools/contracts";
+import { isLocalEmbeddingModel } from "@t3tools/shared/localModels";
 
 const LOCAL_MODEL_PROVIDER = "screddy-local";
 export const LOCAL_MODEL_DRIVER = ProviderDriverKind.make("opencode");
+const SAVED_LOCAL_MODEL_PREFIX = "screddy-local-";
 const loopbackHosts = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 export function localModelBaseUrl(input: string): string {
@@ -39,17 +41,18 @@ export function localModelSlug(input: string): string {
   ) {
     throw new Error("Enter the exact model ID reported by your local server.");
   }
-  const lower = id.toLowerCase();
-  if (
-    /(?:^|\/)qwen3\.5(?::4b(?:[-_][\w.]+)?|[-_]4b(?:[-_:/][\w.:/-]+)?)(?:$|\/)/i.test(lower) ||
-    /(?:^|\/)qwen3\.8[-_:](?:27b[-_:])?obliterated(?:$|[-_:/])/.test(lower)
-  ) {
-    throw new Error("This Qwen model is reserved for standalone terminal use.");
-  }
-  if (/(?:^|[/:_-])(?:embed|embedding|embeddings)(?:$|[/:_.-])/.test(lower)) {
+  if (isLocalEmbeddingModel({ name: id })) {
     throw new Error("Choose a chat model. Embedding models cannot answer a conversation.");
   }
   return id;
+}
+
+export function localModelSelectionSlug(modelId: string): string {
+  return `${LOCAL_MODEL_PROVIDER}/${localModelSlug(modelId)}`;
+}
+
+export function isSavedLocalModelInstance(instanceId: string): boolean {
+  return instanceId.startsWith(SAVED_LOCAL_MODEL_PREFIX);
 }
 
 export interface LocalModelInput {
@@ -57,6 +60,7 @@ export interface LocalModelInput {
   readonly modelId: string;
   readonly label: string;
   readonly toolCalling: boolean;
+  readonly context?: number | null;
 }
 
 export function localModelRuntimeConfig(input: LocalModelInput) {
@@ -83,7 +87,10 @@ export function localModelRuntimeConfig(input: LocalModelInput) {
             name,
             tool_call: input.toolCalling,
             modalities: { input: ["text"], output: ["text"] },
-            limit: { context: 8_192, output: 2_048 },
+            limit: {
+              context: input.context && input.context >= 1024 ? Math.trunc(input.context) : 8_192,
+              output: 2_048,
+            },
           },
         },
       },

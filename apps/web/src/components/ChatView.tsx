@@ -97,7 +97,11 @@ import {
   resolveActiveThreadRun,
   threadSupportsProviderHandoff,
 } from "@t3tools/client-runtime/state/thread-workflows";
-import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
+import {
+  handoffCancelFollowUp,
+  pendingHandoffNote,
+  resolvePendingHandoff,
+} from "@t3tools/client-runtime/handoff";
 import { HandoffRow } from "./chat/V2LifecycleRow";
 import {
   codexFeedbackMessage,
@@ -474,6 +478,12 @@ export default function ChatView(props: ChatViewProps) {
     refresh: true,
   });
   const interruptThreadTurn = useOrchestrationCommand(threadEnvironment.interruptTurn, {
+    reportFailure: false,
+  });
+  const controlContextHandoff = useAtomCommand(threadEnvironment.controlContextHandoff, {
+    reportFailure: false,
+  });
+  const cancelQueuedHandoffRun = useAtomCommand(threadEnvironment.cancelQueuedRun, {
     reportFailure: false,
   });
   const loadEarlierThreadHistory = useAtomCommand(threadEnvironment.loadEarlierHistory, {
@@ -3138,6 +3148,52 @@ export default function ChatView(props: ChatViewProps) {
       .join(" · ") || null;
   // The end of the timeline holds the thread's present and next turns: what it is doing now,
   // its lifecycle status, guest messages awaiting you, then your queued messages.
+  const queuedHandoffRun =
+    pendingHandoff === null
+      ? undefined
+      : serverProjection?.runs.find(
+          (run) =>
+            run.status === "queued" &&
+            run.modelSelection.instanceId === pendingHandoff.to.instanceId &&
+            run.modelSelection.model === pendingHandoff.to.model,
+        );
+  const skipPendingHandoff = () => {
+    if (!activeThread) return;
+    void controlContextHandoff({
+      environmentId,
+      input: { threadId: activeThread.id, action: "skip" },
+    });
+  };
+  const cancelPendingHandoff = () => {
+    if (!activeThread || pendingHandoff === null) return;
+    const from = pendingHandoff.from[0];
+    const threadId = activeThread.id;
+    void (async () => {
+      const result = await controlContextHandoff({
+        environmentId,
+        input: { threadId, action: "cancel" },
+      });
+      if (from?.model !== undefined) {
+        useComposerDraftStore
+          .getState()
+          .setModelSelection(
+            composerDraftTarget,
+            { instanceId: from.instanceId, model: from.model },
+            { explicit: true },
+          );
+      }
+      const queuedRunId = handoffCancelFollowUp(
+        result._tag === "Success" && result.value.accepted,
+        queuedHandoffRun?.id ?? null,
+      );
+      if (queuedRunId !== null) {
+        await cancelQueuedHandoffRun({
+          environmentId,
+          input: { threadId, runId: queuedRunId },
+        });
+      }
+    })();
+  };
   const timelineFooter =
     pendingHandoff === null &&
     !hasThreadNow &&
@@ -3152,6 +3208,9 @@ export default function ChatView(props: ChatViewProps) {
               endpoints={pendingHandoff}
               providers={providerStatuses}
               pending
+              note={pendingHandoffNote(queuedHandoffRun !== undefined)}
+              onSkip={skipPendingHandoff}
+              onCancel={cancelPendingHandoff}
             />
           </div>
         )}

@@ -58,7 +58,7 @@ describe("groupWelcomeAgents", () => {
 
     expect(names(groups.found)).toEqual(["Claude", "Codex", "Zeta"]);
     // Cursor is still being checked; it stays listed instead of disappearing.
-    expect(names(groups.available)).toEqual(["Cursor", "Grok", "Pi"]);
+    expect(names(groups.available)).toEqual(["Cursor", "Pi"]);
     expect(groups.checking).toBe(true);
     expect(groups.readyCount).toBe(2);
   });

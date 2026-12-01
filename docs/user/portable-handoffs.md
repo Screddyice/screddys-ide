@@ -6,7 +6,13 @@ restart, or use a fork that the provider cannot resume itself.
 Short conversations transfer intact. For longer conversations, T3 Code favors recent requests and
 answers, the original request, and relevant activity such as command outcomes. Selected messages
 keep their full text, order, and user or assistant role, including partial work from failed or
-interrupted turns. Your new request stays separate and is never shortened to make history fit.
+interrupted turns, except activity whose stored record is larger than the handoff budget. That
+activity stays in the thread. Your new request stays separate and is never shortened to make history fit.
+
+If preparing the handoff takes more than a few seconds, or you choose Skip, the new model starts
+with a short transcript of the latest messages. The handoff row says so. Cancel on a queued switch
+keeps the current model. Cancel while a message is already being sent still sends that message,
+using the short transcript. Older detail remains available to the agent through the thread.
 
 Codex receives historical messages directly when its installed version supports that operation.
 Other providers receive the same selection as attributed conversation context. A handoff does not

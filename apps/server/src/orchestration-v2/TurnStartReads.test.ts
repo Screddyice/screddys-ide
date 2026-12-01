@@ -286,6 +286,17 @@ it.effect.each(["sqlite"] as const)(
       assert.deepEqual(context.turnItems, []);
       assert.deepEqual(yield* store.getTurnStartHistory(threadId), [item]);
       assert.deepEqual(yield* store.getTurnStartHistory(threadId, [oldRunId]), [item]);
+      if (storage === "sqlite") {
+        const sql = yield* SqlClient.SqlClient;
+        const giant = "x".repeat(70_000);
+        yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+          (turn_item_id, thread_id, run_id, node_id, provider_thread_id, provider_turn_id,
+            type, status, ordinal, updated_at, payload_json)
+          VALUES ('item:giant', ${threadId}, ${oldRunId}, NULL, NULL, NULL,
+            'command_execution', 'completed', 3, ${DateTime.formatIso(now)}, ${JSON.stringify({ output: giant })})`;
+        assert.deepEqual(yield* store.getTurnStartHistory(threadId, [oldRunId]), [item]);
+        yield* sql`DELETE FROM orchestration_v2_projection_turn_items WHERE turn_item_id = 'item:giant'`;
+      }
       assert.deepEqual(yield* store.getTurnStartHistory(threadId, [runId]), []);
       assert.deepEqual(yield* store.getTurnStartHistory(threadId, []), []);
       const resultId = TurnItemId.make("interrupt-result");

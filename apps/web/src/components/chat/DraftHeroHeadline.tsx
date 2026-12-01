@@ -10,6 +10,7 @@ import { useRef, useState } from "react";
 import { openCommandPalette } from "~/commandPaletteBus";
 import { shortcutLabelForCommand } from "~/keybindings";
 import { primaryServerKeybindingsAtom } from "~/state/server";
+import { useEnsureProjectFolder } from "~/hooks/useEnsureProjectFolder";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
 import { useOrderWhileOpen } from "~/hooks/useOrderWhileOpen";
 import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
@@ -51,12 +52,14 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { InlineButton } from "../ui/button";
 import { DraftProjectName } from "./DraftProjectName";
 import { DraftHeroProjectHeading } from "./DraftHeroProjectHeading";
+import { buildProjectPickerChoices, isIncidentalProjectWorkspace } from "./projectPickerChoices";
 import { TriageDraftHero } from "./TriageDraftHero";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveProjectDefaultProviderModelSelection } from "../../providerInstances";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 
 const ADD_PROJECT_VALUE = "add-project";
+const FOLDER_VALUE_PREFIX = "folder:";
 
 interface PickerItem {
   readonly value: string;
@@ -94,6 +97,7 @@ export function DraftHeroHeadline({
   const openAddProject = () => openCommandPalette({ open: "add-project" });
   const { scratchEnvironmentId, scratchWorkspaceRootFor, openScratchProject } = useScratchProject();
   const openProjectDraft = useNewThreadHandler();
+  const ensureProjectFolder = useEnsureProjectFolder();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerQuery, setPickerQuery] = useState("");
@@ -145,7 +149,14 @@ export function DraftHeroHeadline({
   const shouldShowProjectMenu = canChooseProject;
   const menuEntries = projectPickerEntries.filter(
     ({ targetProject }) =>
-      !isScratchProject(targetProject, scratchWorkspaceRootFor(targetProject.environmentId)),
+      !isScratchProject(targetProject, scratchWorkspaceRootFor(targetProject.environmentId)) &&
+      !isIncidentalProjectWorkspace(targetProject.workspaceRoot),
+  );
+  const folderChoices = buildProjectPickerChoices(projects).filter(
+    (choice) => choice.kind === "folder",
+  );
+  const folderChoiceByValue = new Map(
+    folderChoices.map((choice) => [`${FOLDER_VALUE_PREFIX}${choice.workspaceRoot}`, choice]),
   );
   const activeProject =
     activeProjectRef === null
@@ -165,6 +176,10 @@ export function DraftHeroHeadline({
   const pickerItems: readonly PickerItem[] = useOrderWhileOpen(
     [
       ...menuEntries.map(({ group }) => ({ value: group.projectKey, label: group.displayName })),
+      ...folderChoices.map((choice) => ({
+        value: `${FOLDER_VALUE_PREFIX}${choice.workspaceRoot}`,
+        label: choice.label,
+      })),
       { value: ADD_PROJECT_VALUE, label: "Add project" },
     ],
     (item) => item.value,
@@ -281,6 +296,15 @@ export function DraftHeroHeadline({
         setPickerOpen(false);
         if (item.value === ADD_PROJECT_VALUE) {
           openAddProject();
+          return;
+        }
+        const folder = folderChoiceByValue.get(item.value);
+        if (folder?.kind === "folder") {
+          void ensureProjectFolder(folder.environmentId, folder.workspaceRoot).then((projectId) => {
+            if (projectId) {
+              void openProjectDraft(scopeProjectRef(folder.environmentId, projectId));
+            }
+          });
           return;
         }
         const entry = projectEntryByKey.get(item.value);

@@ -17,6 +17,7 @@ import {
   resolveProviderInstanceDisplayName,
   shouldShowInstanceBadge,
 } from "@t3tools/client-runtime/state/provider-instance-display";
+import { isRetiredModelPickerDriver } from "@t3tools/shared/modelPicker";
 
 export { normalizeProviderAccentColor, shouldShowInstanceBadge };
 
@@ -45,11 +46,16 @@ export interface ProviderInstanceEntry {
 
 /** Disabled instances may retain ready status until reconciliation. */
 export function isProviderInstancePickerReady(entry: ProviderInstanceEntry): boolean {
-  return entry.enabled && entry.isAvailable && entry.status === "ready";
+  return (
+    entry.enabled &&
+    entry.isAvailable &&
+    entry.status === "ready" &&
+    !isRetiredModelPickerDriver(entry.driverKind)
+  );
 }
 
 export function isProviderInstancePickerVisible(entry: ProviderInstanceEntry): boolean {
-  return entry.enabled;
+  return entry.enabled && !isRetiredModelPickerDriver(entry.driverKind);
 }
 
 export function deriveProviderInstanceEntries(
@@ -211,6 +217,18 @@ export function getDefaultProviderInstanceModel(
 const isSelectableProviderInstanceEntry = (entry: ProviderInstanceEntry): boolean =>
   entry.enabled && entry.isAvailable;
 
+function retiredProviderReplacement(
+  entries: ReadonlyArray<ProviderInstanceEntry>,
+): ProviderInstanceEntry | undefined {
+  return (
+    entries.find(
+      (entry) => entry.driverKind === "cursor" && isProviderInstancePickerReady(entry),
+    ) ??
+    entries.find(isProviderInstancePickerReady) ??
+    entries.find((entry) => isSelectableProviderInstanceEntry(entry) && entry.status !== "error")
+  );
+}
+
 export function resolveSelectableProviderInstanceEntry(
   entries: ReadonlyArray<ProviderInstanceEntry>,
   instanceId: ProviderInstanceId | undefined,
@@ -239,7 +257,21 @@ export function resolveDefaultProviderModelSelection(
   providers: ReadonlyArray<ServerProvider>,
   selection: ModelSelection | null | undefined,
 ): ModelSelection | null {
-  const instanceId = resolveSelectableProviderInstance(providers, selection?.instanceId);
+  const entries = deriveProviderInstanceEntries(providers);
+  const requested = selection
+    ? entries.find((entry) => entry.instanceId === selection.instanceId)
+    : undefined;
+  if (requested && isRetiredModelPickerDriver(requested.driverKind)) {
+    const replacement = retiredProviderReplacement(entries);
+    const model = replacement
+      ? getDefaultProviderInstanceModel(providers, replacement.instanceId)
+      : undefined;
+    return replacement && model ? { instanceId: replacement.instanceId, model } : null;
+  }
+  const instanceId = resolveSelectableProviderInstanceEntry(
+    entries,
+    selection?.instanceId,
+  )?.instanceId;
   if (instanceId === undefined) return null;
   if (selection?.instanceId === instanceId) return selection;
   const model = getDefaultProviderInstanceModel(providers, instanceId);
@@ -251,7 +283,9 @@ export function resolveProjectDefaultProviderModelSelection(
   settings: ServerSettings,
   projectId: ProjectId | null,
 ): ModelSelection | null {
-  const entries = providerInstanceEntriesFor(providers, settings, projectId);
+  const entries = providerInstanceEntriesFor(providers, settings, projectId).filter(
+    (entry) => !isRetiredModelPickerDriver(entry.driverKind),
+  );
   // Matches resolveComposerProviderSelection: the first driver group wins before any other.
   const entry =
     resolveSelectableProviderInstanceEntry(
