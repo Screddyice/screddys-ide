@@ -192,6 +192,104 @@ describe("thread workflows", () => {
 
     expect(state.canPromoteToSteer).toBe(true);
     expect(state.promoteSkipsCompaction).toBe(true);
+    expect(state.queuedRuns[0]?.sendAction).toBe("steer");
+  });
+
+  it("stops the active run instead of steering when a queued message changes provider", () => {
+    const claude = { instanceId: "claudeAgent", model: "claude-opus-4-6" };
+    const grok = { instanceId: "grok", model: "grok-4.7" };
+    const state = deriveThreadQueueWorkflowState({
+      thread: { id: "thread", activeProviderThreadId: "provider-thread" },
+      runs: [
+        {
+          id: "active",
+          status: "running",
+          providerThreadId: "provider-thread",
+          activeAttemptId: "attempt-active",
+          modelSelection: claude,
+          ordinal: 1,
+        },
+        {
+          id: "queued",
+          status: "queued",
+          userMessageId: "message-queued",
+          modelSelection: grok,
+          ordinal: 2,
+        },
+        {
+          id: "same-model",
+          status: "queued",
+          userMessageId: "message-same",
+          modelSelection: claude,
+          ordinal: 3,
+        },
+      ],
+      messages: [
+        { id: "message-queued", text: "Continue on Grok" },
+        { id: "message-same", text: "Stay on Claude" },
+      ],
+      providerTurns: [
+        { id: "provider-turn-active", runAttemptId: "attempt-active", status: "running" },
+      ],
+      providerThreads: [
+        { id: "provider-thread", appThreadId: "thread", providerSessionId: "provider-session" },
+      ],
+      providerSessions: [
+        {
+          id: "provider-session",
+          status: "running",
+          capabilities: capabilities({ steer: true }),
+        },
+      ],
+    } as never);
+
+    expect(state.canPromoteToSteer).toBe(true);
+    expect(state.queuedRuns.map(({ run, sendAction }) => [run.id, sendAction])).toEqual([
+      ["queued", "stop-and-send"],
+      ["same-model", "steer"],
+    ]);
+  });
+
+  it("offers stop and send for a provider switch even when the active turn cannot be steered", () => {
+    const state = deriveThreadQueueWorkflowState({
+      thread: { id: "thread", activeProviderThreadId: null },
+      runs: [
+        {
+          id: "active",
+          status: "running",
+          modelSelection: { instanceId: "claudeAgent", model: "claude-opus-4-6" },
+          ordinal: 1,
+        },
+        {
+          id: "queued",
+          status: "queued",
+          userMessageId: "message",
+          modelSelection: { instanceId: "grok", model: "grok-4.7" },
+          freshContext: true,
+          ordinal: 2,
+        },
+        {
+          id: "handoff",
+          status: "queued",
+          userMessageId: "message-handoff",
+          modelSelection: { instanceId: "claudeAgent", model: "claude-sonnet-4-6" },
+          ordinal: 3,
+        },
+      ],
+      messages: [
+        { id: "message", text: "Fresh" },
+        { id: "message-handoff", text: "Different Claude model" },
+      ],
+      providerTurns: [],
+      providerThreads: [],
+      providerSessions: [],
+    } as never);
+
+    expect(state.canPromoteToSteer).toBe(false);
+    expect(state.queuedRuns.map(({ run, sendAction }) => [run.id, sendAction])).toEqual([
+      ["queued", null],
+      ["handoff", "stop-and-send"],
+    ]);
   });
 
   it("keeps held messages visible and clears the hold when they leave the queue", () => {
