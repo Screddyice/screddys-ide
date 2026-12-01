@@ -16,22 +16,49 @@ import {
 
 const NOW = 1_800_000_000_000;
 
+const speedometer = NodeModule.createRequire(import.meta.url)(
+  "../../../../../integrations/token-monitor-speedometer/activity.cjs",
+) as {
+  activate: (context: object) => {
+    call: (method: string) => Promise<unknown>;
+    dispose: () => void;
+  };
+  settleQuery: (
+    host: { call: (method: string, query: unknown) => Promise<unknown> },
+    query: unknown,
+    timeoutMs?: number,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  liveRateFrom: (result: unknown) => { state: string; speed: number | null; burn: number | null };
+  buildSharedSnapshot: (input: {
+    now: number;
+    trayIcon: boolean;
+    today: { totalTokens: number; knownUsd: number | null; costComplete: boolean } | null;
+    limits: unknown[];
+    liveRate: {
+      state: string;
+      reason: string | null;
+      speed: number | null;
+      burn: number | null;
+      activeAgents: number | null;
+    };
+    error: string | null;
+  }) => {
+    today: { totalTokens: number } | null;
+    liveRate: { speed: number | null };
+    error: string | null;
+  };
+};
+
 describe("the Token Speedometer plug-in", () => {
   it("writes a snapshot this menu can read", async () => {
-    const plugin = NodeModule.createRequire(import.meta.url)(
-      "../../../../../integrations/token-monitor-speedometer/activity.cjs",
-    ) as {
-      activate: (context: object) => {
-        call: (method: string) => Promise<unknown>;
-        dispose: () => void;
-      };
-    };
+    const plugin = speedometer;
     const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "screddy-home-"));
     const previous = process.env.T3CODE_HOME;
     process.env.T3CODE_HOME = home;
     const rows = {
       usage: [{ totalTokens: 1_234, cost: { knownUsd: 1.5, completeness: "partial" } }],
       limits: [{ label: "Claude", windows: [{ displayLabel: "Weekly", usedPercent: 37 }] }],
+      liveRate: [{ state: "live", reason: null, speed: 42.5, burn: 1200, activeAgents: 3 }],
     };
     const instance = plugin.activate({
       host: {
@@ -51,6 +78,14 @@ describe("the Token Speedometer plug-in", () => {
       expect(parsed?.limits).toEqual([
         { label: "Claude", windows: [{ label: "Weekly", remainingPercent: 63 }] },
       ]);
+      expect(parsed?.liveRate).toEqual({
+        state: "live",
+        reason: null,
+        speed: 42.5,
+        burn: 1200,
+        activeAgents: 3,
+      });
+      expect(parsed?.error).toBeNull();
       expect(parsed?.trayIcon).toBe(false);
 
       // Token Monitor drawing the speedometer as its menu-bar icon is shared at once.
@@ -63,18 +98,59 @@ describe("the Token Speedometer plug-in", () => {
       NodeFS.rmSync(home, { recursive: true, force: true });
     }
   });
+
+  it("turns a hung data query into a timeout and still builds a snapshot", async () => {
+    const pending = speedometer.settleQuery(
+      { call: () => new Promise(() => {}) },
+      { resource: "liveRate" },
+      30,
+    );
+    await expect(pending).resolves.toEqual({ ok: false, error: "timed out" });
+    const idle = speedometer.liveRateFrom({
+      availability: "available",
+      rows: [{ state: "idle", speed: 80, burn: 9000, activeAgents: 0, reason: null }],
+    });
+    expect(idle).toMatchObject({ state: "idle", speed: 0, burn: 0 });
+    const built = speedometer.buildSharedSnapshot({
+      now: 10,
+      trayIcon: false,
+      today: { totalTokens: 5, knownUsd: null, costComplete: false },
+      limits: [],
+      liveRate: {
+        state: "unavailable",
+        reason: "queryFailed",
+        speed: null,
+        burn: null,
+        activeAgents: null,
+      },
+      error: "Could not read the live rate (timed out)",
+    });
+    expect(built.today?.totalTokens).toBe(5);
+    expect(built.liveRate.speed).toBeNull();
+    expect(built.error).toContain("timed out");
+  });
 });
+
+const live = {
+  state: "live",
+  reason: null,
+  speed: 120,
+  burn: 6_000,
+  activeAgents: 2,
+};
 
 const snapshot = (overrides: Record<string, unknown> = {}) =>
   JSON.stringify({
     version: 1,
-    writtenAt: NOW - 30_000,
+    writtenAt: NOW - 1_000,
     trayIcon: true,
     today: { totalTokens: 174_736_292, knownUsd: 48.73, costComplete: true },
     limits: [
       { label: "Claude", windows: [{ label: "Weekly", remainingPercent: 63.4 }] },
       { label: "Grok", windows: [{ label: "Weekly", remainingPercent: 46 }] },
     ],
+    liveRate: live,
+    error: null,
     ...overrides,
   });
 
@@ -123,6 +199,7 @@ describe("tokenMonitorMenuItems", () => {
     expect(labels(items)).toEqual([
       "---",
       "Token Monitor",
+      "Output · 120 tok/s",
       "Today · 175M tokens · $48.73",
       "Claude Weekly · 63% left",
       "Grok Weekly · 46% left",
@@ -130,6 +207,7 @@ describe("tokenMonitorMenuItems", () => {
     ]);
     expect(items.filter((item) => item.enabled === false).map((item) => item.label)).toEqual([
       "Token Monitor",
+      "Output · 120 tok/s",
       "Today · 175M tokens · $48.73",
       "Claude Weekly · 63% left",
       "Grok Weekly · 46% left",
@@ -163,6 +241,38 @@ describe("tokenMonitorMenuItems", () => {
     expect(labels(unknown)).toContain("Today · 1.20K tokens");
   });
 
+  it("shows Sampling instead of zero while Token Monitor has no sample yet", () => {
+    const sampling = parseTokenMonitorSnapshot(
+      snapshot({
+        liveRate: {
+          state: "unavailable",
+          reason: "waitingForSample",
+          speed: null,
+          burn: null,
+          activeAgents: 4,
+        },
+      }),
+    );
+    expect(
+      labels(tokenMonitorMenuItems({ installed: true, snapshot: sampling }, NOW, open)),
+    ).toContain("Output · Sampling");
+  });
+
+  it("keeps today's totals when the rate writer has stalled, and says the speedometer stopped", () => {
+    const stalled = parseTokenMonitorSnapshot(snapshot({ writtenAt: NOW - 30_000 }));
+    expect(
+      labels(tokenMonitorMenuItems({ installed: true, snapshot: stalled }, NOW, open)),
+    ).toEqual([
+      "---",
+      "Token Monitor",
+      "The speedometer stopped updating. Allow it to run in the background, or restart it from Token Monitor's plug-ins.",
+      "Today · 175M tokens · $48.73",
+      "Claude Weekly · 63% left",
+      "Grok Weekly · 46% left",
+      "Open Token Monitor…",
+    ]);
+  });
+
   it("never shows old numbers as current", () => {
     const stale = parseTokenMonitorSnapshot(snapshot({ writtenAt: NOW - SNAPSHOT_MAX_AGE_MS - 1 }));
     for (const state of [
@@ -172,7 +282,7 @@ describe("tokenMonitorMenuItems", () => {
       expect(labels(tokenMonitorMenuItems(state, NOW, open))).toEqual([
         "---",
         "Token Monitor",
-        "No recent numbers from Token Monitor",
+        "No recent numbers from Token Monitor. Allow the speedometer to run in the background, or restart it from Token Monitor's plug-ins.",
         "Open Token Monitor…",
       ]);
     }

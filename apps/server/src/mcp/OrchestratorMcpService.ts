@@ -67,6 +67,7 @@ import {
   resolveProjectProviderInstanceEnabled,
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@t3tools/contracts";
+import { isFinishedRunStatus, threadNeedsYou } from "@t3tools/shared/followUpSuggestion";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
@@ -763,6 +764,23 @@ function threadTitle(input: {
   return `${detail.slice(0, end)}...`;
 }
 
+function threadNeedsYouState(shell: OrchestrationV2ThreadShell): boolean {
+  const visible = shell.latestVisibleMessage;
+  // A missing visible message is unknown. A finished turn whose last visible
+  // message is still the user's is a missing answer.
+  const lastAssistantText =
+    visible == null ? undefined : visible.role === "assistant" ? visible.text : null;
+  const pending = shell.pendingRuntimeRequest;
+  return threadNeedsYou({
+    lastAssistantText,
+    pendingBlockingRequest: pending != null && pending.blocking !== false,
+    status: shell.activityRunStatus ?? shell.status,
+    hasActionableProposedPlan: shell.hasActionableProposedPlan,
+    runFinished: isFinishedRunStatus(shell.status),
+    providerGoalBlocked: shell.goal?.status === "blocked",
+  });
+}
+
 function threadSettlement(
   thread: Pick<OrchestrationV2ThreadShell, "settledOverride" | "settledAt">,
 ): Pick<OrchestratorMcpThreadListItem, "settled" | "settledAt"> {
@@ -819,6 +837,7 @@ function listItemFromShell(
     linkedPullRequest: shell.linkedPullRequest ?? null,
     pullRequests: threadPullRequests(shell.pullRequests),
     ...threadSettlement(shell),
+    needsYou: threadNeedsYouState(shell),
     ...threadSnooze(shell, nowMs),
     parentThreadId: shell.lineage.parentThreadId,
     relationshipToParent: shell.lineage.relationshipToParent,
@@ -872,6 +891,7 @@ function threadDetail(
     ).length,
     archived: projection.thread.archivedAt !== null,
     ...threadSettlement(projection.thread),
+    needsYou: threadNeedsYouState(shell),
     ...threadSnooze(shell, nowMs),
     createdAt: DateTime.formatIso(projection.thread.createdAt),
     updatedAt: DateTime.formatIso(projection.thread.updatedAt),

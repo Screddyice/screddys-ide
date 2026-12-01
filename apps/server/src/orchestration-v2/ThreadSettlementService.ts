@@ -4,6 +4,7 @@ import {
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
+import { isFinishedRunStatus, threadNeedsYou } from "@t3tools/shared/followUpSuggestion";
 import {
   CommandId,
   isOrchestrationV2WorkActive,
@@ -221,9 +222,10 @@ export function endsWithQuestion(text: string): boolean {
 }
 
 /**
- * Truly done: the latest run completed without error, its final reply asks nothing, no plan
- * awaits approval, and every pull request it has is merged with passing checks. A branch with no
- * links needs a host lookup (`pullRequestResolved`) before "no pull request" can be trusted.
+ * Truly done: the latest run completed without error, it produced an answer that is not
+ * waiting on the user (same detection as self-prompting), no plan awaits approval, and every
+ * pull request it has is merged with passing checks. A branch with no links needs a host lookup
+ * (`pullRequestResolved`) before "no pull request" can be trusted.
  */
 export function resolveDoneReason(input: {
   readonly thread: Pick<
@@ -242,7 +244,16 @@ export function resolveDoneReason(input: {
   const { thread } = input;
   if (thread.status !== "completed") return null;
   if (thread.hasActionableProposedPlan !== false) return null;
-  if (endsWithQuestion(thread.latestRunFinalAssistantText ?? "")) return null;
+  if (
+    threadNeedsYou({
+      lastAssistantText: thread.latestRunFinalAssistantText,
+      hasActionableProposedPlan: thread.hasActionableProposedPlan === true,
+      status: thread.status,
+      runFinished: true,
+    })
+  ) {
+    return null;
+  }
   const links = visibleThreadPullRequests(thread.pullRequests ?? []);
   if (links.length > 0) {
     return links.every(
@@ -291,6 +302,18 @@ export function resolveAutoSettlement(input: {
           };
   }
   if (!isAutoSettlementCandidate(thread, input.nowMs)) return null;
+  if (
+    threadNeedsYou({
+      lastAssistantText: thread.latestRunFinalAssistantText,
+      pendingBlockingRequest: thread.pendingRuntimeRequest !== null,
+      status: thread.activityRunStatus ?? thread.status,
+      hasActionableProposedPlan: thread.hasActionableProposedPlan === true,
+      runFinished: isFinishedRunStatus(thread.status),
+    })
+  ) {
+    // Questions, missing answers, and anything blocked on the user stay open.
+    return null;
+  }
   const activityAtMs =
     latestMillis([
       toMillis(thread.latestUserMessageAt),

@@ -54,18 +54,44 @@ function watch(ctx, query, show) {
 // Token Monitor paints a vendor mark for every `.row-icon-<id>` it knows; the
 // ids below are the agent tools Screddy runs. Anything else gets the generic mark.
 const agentMarks = new Set([
-  "claude", "codex", "cursor", "grok", "devin", "opencode", "gemini", "copilot", "cline", "amp",
-  "droid", "kimi", "qwen", "goose", "kiro", "junie", "hermes", "openclaw", "antigravity", "pi", "omp",
+  "claude",
+  "codex",
+  "cursor",
+  "grok",
+  "devin",
+  "opencode",
+  "gemini",
+  "copilot",
+  "cline",
+  "amp",
+  "droid",
+  "kimi",
+  "qwen",
+  "goose",
+  "kiro",
+  "junie",
+  "hermes",
+  "openclaw",
+  "antigravity",
+  "pi",
+  "omp",
 ]);
 const agentNames = {
-  claude: "Claude Code", codex: "Codex", cursor: "Cursor", grok: "Grok", devin: "Devin",
-  opencode: "OpenCode", gemini: "Gemini CLI", copilot: "Copilot",
+  claude: "Claude Code",
+  codex: "Codex",
+  cursor: "Cursor",
+  grok: "Grok",
+  devin: "Devin",
+  opencode: "OpenCode",
+  gemini: "Gemini CLI",
+  copilot: "Copilot",
 };
 
 // The live-rate row's working sessions, one entry per tool with how many of its
 // sessions are running. Grok Bot runs are filed under Cursor but shown as Grok.
 export function agentGroups(rate) {
-  const count = Number.isInteger(rate?.activeAgents) && rate.activeAgents >= 0 ? rate.activeAgents : null;
+  const count =
+    Number.isInteger(rate?.activeAgents) && rate.activeAgents >= 0 ? rate.activeAgents : null;
   if (count === null) return null;
   const groups = new Map();
   for (const agent of Array.isArray(rate.agents) ? rate.agents : []) {
@@ -77,7 +103,9 @@ export function agentGroups(rate) {
     if (agent?.model && !group.models.includes(agent.model)) group.models.push(agent.model);
     groups.set(name, group);
   }
-  const list = [...groups.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  const list = [...groups.values()].sort(
+    (a, b) => b.count - a.count || a.name.localeCompare(b.name),
+  );
   return { count, groups: list, label: `${count} ${count === 1 ? "agent" : "agents"}` };
 }
 
@@ -149,6 +177,10 @@ export async function activate(ctx) {
   }
 
   let trayReported = false;
+  // A data.query does not start live-rate tracking. This subscription does, for
+  // the whole time the plug-in is loaded, so the backend snapshot reads the
+  // same tok/s the dial shows even before the tray has painted.
+  trackRate();
   return {
     renderTray(canvas, { height }) {
       const inset = Math.round(height * 0.055);
@@ -242,7 +274,10 @@ export async function activate(ctx) {
         agentsBox.classList.toggle("is-active", working.count > 0);
         agentsBox.title = working.groups.length
           ? working.groups
-              .map((group) => `${group.name} × ${group.count}${group.models.length ? ` (${group.models.join(", ")})` : ""}`)
+              .map(
+                (group) =>
+                  `${group.name} × ${group.count}${group.models.length ? ` (${group.models.join(", ")})` : ""}`,
+              )
               .join("\n")
           : "No agents working right now";
         agentMarksBox.replaceChildren(

@@ -1,6 +1,6 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reads plugin fixtures from disk in a plain test.
+// @effect-diagnostics nodeBuiltinImport:off -- Loads the plain speedometer module by file URL.
 import * as NodePath from "node:path";
-import * as NodeURL from "node:url";
+import * as NodeUrl from "node:url";
 
 import { describe, expect, it } from "vite-plus/test";
 
@@ -18,7 +18,7 @@ interface AgentSummary {
 
 // The speedometer ships as plain ES modules inside Token Monitor; load it by URL so the
 // plug-in stays outside this package's TypeScript project.
-const speedometer = NodeURL.pathToFileURL(
+const speedometer = NodeUrl.pathToFileURL(
   NodePath.resolve(
     import.meta.dirname,
     "../../../../integrations/token-monitor-speedometer/speedometer.mjs",

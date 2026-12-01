@@ -69,6 +69,24 @@ describe("userFacingDispatchErrorMessage", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
+  it("explains when a provider cannot interrupt and restart the active run", () => {
+    const message = userFacingDispatchErrorMessage({
+      message: "Failed to dispatch orchestration V2 command",
+      cause: {
+        _tag: "CommandPolicyCapabilityUnsupportedError",
+        providerInstanceId: "claudeAgent",
+        capability: "interrupt_restart_steering",
+        detail: "providerInstanceId cannot satisfy a required interrupt-and-restart",
+      },
+    });
+
+    assert.equal(
+      message,
+      "Claude cannot redirect an active run. Stop it first, then send the message.",
+    );
+    assert.notInclude(message, "interrupt_restart_steering");
+  });
+
   it("keeps unknown SQL failures contextual without exposing driver text or parameters", () => {
     const cause = Object.assign(new Error("private-query-data"), { errcode: 1 });
     const error = new SqlError({ reason: classifySqliteError(cause) });

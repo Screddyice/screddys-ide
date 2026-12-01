@@ -276,7 +276,7 @@ export const ChatHeader = memo(function ChatHeader({
   if (splitPaneControls) {
     return (
       <div
-        className="flex min-w-0 flex-1 items-center gap-2"
+        className="flex min-w-0 flex-1 items-center gap-1"
         onContextMenu={handleHeaderContextMenu}
       >
         {movePane && <SplitPaneMoveHandle move={movePane} title={activeThreadTitle} />}

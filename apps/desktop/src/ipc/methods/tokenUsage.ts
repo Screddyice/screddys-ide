@@ -3,6 +3,12 @@ import * as NodeChildProcess from "node:child_process";
 
 import { DesktopTokenUsageMenuState, type DesktopTokenUsagePeriod } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { activeThroughputLabel } from "@t3tools/shared/agentSwarm";
+import {
+  ACTIVE_THROUGHPUT_REFRESH_MS,
+  presentTokenMonitorRate,
+  type PresentedTokenRate,
+} from "@t3tools/shared/tokenMonitorSnapshot";
 import { formatCount, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
 import { Menu, nativeImage, Tray, webContents, type MenuItemConstructorOptions } from "electron";
 import * as Clock from "effect/Clock";
@@ -37,7 +43,7 @@ interface UsageMenuActions {
   readonly refresh: () => void;
 }
 
-const SNAPSHOT_POLL = "30 seconds";
+const SNAPSHOT_POLL = ACTIVE_THROUGHPUT_REFRESH_MS;
 
 /**
  * Token Monitor's tray mode ignores plain activation (`open -b`), so the SR logo relaunches it
@@ -111,23 +117,22 @@ export function compactCount(value: number): string {
   return `${out.text}${COMPACT_UNITS[unit]![0]}`;
 }
 
-/**
- * The text beside the menu bar logo: only the throughput, compact ("4.4M/m"), so the item stays
- * narrow enough to keep out of the menu bar's overflow. Today's total lives in the tooltip and
- * menu. Nothing until a second usage read has measured the rate.
- */
-export function usageTrayTitle({ summary }: DesktopTokenUsageMenuState): string {
-  if (summary === null || summary.tokensPerMinute === undefined) return "";
-  return `${compactCount(summary.tokensPerMinute)}/m`;
+/** The text beside the menu bar logo. Same string as the Agent Swarm sidebar rate. */
+export function usageTrayTitle(rate: PresentedTokenRate): string {
+  return activeThroughputLabel(
+    rate.status,
+    rate.status === "measured" ? rate.tokensPerSecond : null,
+  );
 }
 
-/** The menu bar icon's tooltip: today's tokens, then the throughput once it is measured. */
-export function usageTrayTooltip({ summary }: DesktopTokenUsageMenuState): string {
-  if (summary === null) return "Screddy Token Usage";
-  const today = `${formatTokens(summary.today.totalTokens)} tokens`;
-  return summary.tokensPerMinute === undefined
-    ? today
-    : `${today} · ${formatTokens(summary.tokensPerMinute)}/min`;
+/** The menu bar icon's tooltip: today's tokens, then the same active throughput as the title. */
+export function usageTrayTooltip(
+  { summary }: DesktopTokenUsageMenuState,
+  rate: PresentedTokenRate,
+): string {
+  const today =
+    summary === null ? "Screddy Token Usage" : `${formatTokens(summary.today.totalTokens)} tokens`;
+  return `${today} · ${usageTrayTitle(rate)}`;
 }
 
 export function usageMenuTemplate(
@@ -145,9 +150,6 @@ export function usageMenuTemplate(
           `Most used · ${summary.topModel.label} · ${formatTokens(summary.topModel.totalTokens)} tokens in 30 days`,
         ),
       );
-    }
-    if (summary.tokensPerMinute !== undefined) {
-      template.push(info(`Throughput · ${formatTokens(summary.tokensPerMinute)} tokens/min`));
     }
     template.push(
       periodMenu("Today", summary.today),
@@ -191,17 +193,18 @@ function startTokenUsageTray(iconPath: string, actions: UsageMenuActions) {
   let usage = EMPTY_MENU;
   let monitor: MenuItemConstructorOptions[] = [];
   let tokenMonitorInstalled = false;
+  let rate: PresentedTokenRate = { status: "unavailable", detail: null };
   let menu = Menu.buildFromTemplate(usageMenuTemplate(usage, actions, monitor));
   let previous: string | undefined;
   function render() {
-    const current = JSON.stringify([usage, monitor.map((item) => item.label ?? item.type)]);
+    const title = usageTrayTitle(rate);
+    const current = JSON.stringify([usage, monitor.map((item) => item.label ?? item.type), title]);
     if (current === previous) return;
     menu = Menu.buildFromTemplate(usageMenuTemplate(usage, actions, monitor));
-    // Only the compact throughput sits beside the logo; today's total and the breakdown stay in
-    // the tooltip and menu.
-    // Fixed-width digits keep the item from shifting as the count changes.
-    tray.setTitle(usageTrayTitle(usage), { fontType: "monospacedDigit" });
-    tray.setToolTip(usageTrayTooltip(usage));
+    // Only the compact tok/s sits beside the logo; today's total and the breakdown stay in
+    // the tooltip and menu. Fixed-width digits keep the item from shifting as the count changes.
+    tray.setTitle(title, { fontType: "monospacedDigit" });
+    tray.setToolTip(usageTrayTooltip(usage, rate));
     previous = current;
   }
   // Clicking the logo again closes the panel it opened.
@@ -224,6 +227,7 @@ function startTokenUsageTray(iconPath: string, actions: UsageMenuActions) {
     },
     setTokenMonitor(state: TokenMonitorMenuState, now: number) {
       tokenMonitorInstalled = state.installed;
+      rate = presentTokenMonitorRate(state.installed ? state.snapshot : null, now);
       monitor = tokenMonitorMenuItems(state, now, openTokenMonitor);
       render();
     },

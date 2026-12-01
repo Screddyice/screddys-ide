@@ -39,7 +39,8 @@ const WORK_STATUSES = ACTIVE_RUN_STATUSES;
 const ACK =
   /^(yes|yep|yeah|y|no|nope|nah|ok|okay|sure|thanks|thank you|switch|please|go ahead|do it|sounds good)\.?$/iu;
 const SWITCH_OR_MODELS = /^(models|use\s+\S+|switch\s+to\s+\S+)(?:\s+\S+){0,4}$/iu;
-const SPLIT_ALSO = /(?:^|\n+|(?<=\.)\s+)(?:also,?|additionally,?|another thing(?:\s+I want)?|please also|and also)\s+/iu;
+const SPLIT_ALSO =
+  /(?:^|\n+|(?<=\.)\s+)(?:also,?|additionally,?|another thing(?:\s+I want)?|please also|and also)\s+/iu;
 
 const defaultId = () => `t_${NodeCrypto.randomBytes(6).toString("hex")}`;
 
@@ -53,9 +54,19 @@ const asTime = (now) => {
 const iso = (ms) => new Date(ms).toISOString();
 
 const cleanTitle = (text) => {
-  let s = sanitizePlainText(String(text ?? "").replace(/\s+/gu, " ").trim());
-  s = s.replace(/^(also,?|additionally,?|another thing(?:\s+I want)?|please also|and also)\s+/iu, "");
-  s = s.replace(/^(please\s+|can you\s+|could you\s+|I want to\s+|I(?:'d| would) like to\s+)/iu, "");
+  let s = sanitizePlainText(
+    String(text ?? "")
+      .replace(/\s+/gu, " ")
+      .trim(),
+  );
+  s = s.replace(
+    /^(also,?|additionally,?|another thing(?:\s+I want)?|please also|and also)\s+/iu,
+    "",
+  );
+  s = s.replace(
+    /^(please\s+|can you\s+|could you\s+|I want to\s+|I(?:'d| would) like to\s+)/iu,
+    "",
+  );
   const sentence = s.split(/(?<=\.)\s+/)[0] ?? s;
   s = sentence.replace(/\.$/u, "").trim();
   if (s.length > 72) {
@@ -89,7 +100,9 @@ function normalizeTask(raw) {
     threadTitle: raw.threadTitle ? humanizeTitle(raw.threadTitle) : title,
     status,
     progress,
-    progressNote: raw.progressNote ? sanitizePlainText(raw.progressNote) : progressLabel(progress, status),
+    progressNote: raw.progressNote
+      ? sanitizePlainText(raw.progressNote)
+      : progressLabel(progress, status),
     lastActivityAt: raw.lastActivityAt ?? raw.createdAt ?? null,
     blockerNote: raw.blockerNote ? sanitizePlainText(raw.blockerNote) : null,
     createdAt: raw.createdAt ?? iso(Date.now()),
@@ -187,7 +200,8 @@ export function isOwnTrackerText(text) {
 export function shouldIntake(text, command = parseCommand(text)) {
   const trimmed = String(text ?? "").trim();
   if (!trimmed) return false;
-  if (command.kind === "help" || command.kind === "status" || command.kind === "forget") return false;
+  if (command.kind === "help" || command.kind === "status" || command.kind === "forget")
+    return false;
   if (command.kind === "models" || command.kind === "use") return false;
   if (isStatusQuestion(trimmed)) return false;
   if (isSwitchConfirmation(trimmed) || ACK.test(trimmed)) return false;
@@ -221,17 +235,26 @@ export function splitTasks(text, command = parseCommand(text)) {
 }
 
 function listItems(body) {
-  const lines = body.split(/\n+/u).map((line) => line.trim()).filter(Boolean);
+  const lines = body
+    .split(/\n+/u)
+    .map((line) => line.trim())
+    .filter(Boolean);
   const items = [];
   for (const line of lines) {
     const match = /^(?:\(?\d+\)?[.)]|[-*•])\s+(.+)$/u.exec(line);
     if (match) items.push(match[1].trim());
   }
-  if (items.length > 1 && items.length === lines.filter((line) => /^(?:\(?\d+\)?[.)]|[-*•])\s+/u.test(line)).length) {
+  if (
+    items.length > 1 &&
+    items.length === lines.filter((line) => /^(?:\(?\d+\)?[.)]|[-*•])\s+/u.test(line)).length
+  ) {
     return items;
   }
   // "1. Foo 2. Bar" on one line
-  const inline = body.split(/(?:^|\s)(?:\d+[.)]|[-*•])\s+/u).map((part) => part.trim()).filter(Boolean);
+  const inline = body
+    .split(/(?:^|\s)(?:\d+[.)]|[-*•])\s+/u)
+    .map((part) => part.trim())
+    .filter(Boolean);
   const markers = body.match(/(?:^|\s)(?:\d+[.)]|[-*•])\s+/gu) ?? [];
   if (markers.length > 1 && inline.length === markers.length) return inline;
   return [];
@@ -259,7 +282,11 @@ function draftFrom(item, sourceText) {
   return { title, sourceText: String(item || sourceText).trim() };
 }
 
-export function addTasks(ledger, drafts, { now = Date.now, id: makeId = defaultId, sourceChatKey = null } = {}) {
+export function addTasks(
+  ledger,
+  drafts,
+  { now = Date.now, id: makeId = defaultId, sourceChatKey = null } = {},
+) {
   const at = asTime(now);
   const tasks = [...(ledger.tasks ?? [])];
   const added = [];
@@ -304,12 +331,16 @@ export function titlesMatch(a, b) {
   const right = normalizeName(b);
   if (!left || !right) return false;
   if (left === right) return true;
-  if (left.length >= 8 && right.length >= 8 && (left.includes(right) || right.includes(left))) return true;
+  if (left.length >= 8 && right.length >= 8 && (left.includes(right) || right.includes(left)))
+    return true;
   const leftWords = new Set(left.split(" ").filter((w) => w.length > 2));
   const rightWords = right.split(" ").filter((w) => w.length > 2);
   if (leftWords.size === 0 || rightWords.length === 0) return false;
   const overlap = rightWords.filter((w) => leftWords.has(w)).length;
-  return overlap >= Math.min(3, rightWords.length, leftWords.size) && overlap / Math.max(leftWords.size, rightWords.length) >= 0.6;
+  return (
+    overlap >= Math.min(3, rightWords.length, leftWords.size) &&
+    overlap / Math.max(leftWords.size, rightWords.length) >= 0.6
+  );
 }
 
 export function isWorkThread(thread, assistantIds = []) {
@@ -317,7 +348,8 @@ export function isWorkThread(thread, assistantIds = []) {
   const title = (thread.title ?? "").trim();
   if (!title) return false;
   if (isOperatorThread({ threadId: thread.threadId, title }, assistantIds)) return false;
-  if (isInternalWork(title, thread.goal ?? "", thread.projectPath || thread.project || "")) return false;
+  if (isInternalWork(title, thread.goal ?? "", thread.projectPath || thread.project || ""))
+    return false;
   if (
     isAutomatedChat({
       title,
@@ -346,9 +378,11 @@ export function threadTimestamp(thread) {
 }
 
 export function needFromThread(thread) {
-  const pending = thread?.pendingPrompt || thread?.pendingRequest || thread?.waitingOn || thread?.need;
+  const pending =
+    thread?.pendingPrompt || thread?.pendingRequest || thread?.waitingOn || thread?.need;
   if (typeof pending === "string" && pending.trim()) return sanitizePlainText(pending);
   if ((thread?.pendingRequestCount ?? 0) > 0) return "answer a question or approve a prompt";
+  if (thread?.needsYou === true) return "step in — it's waiting for you";
   if (thread?.status === "waiting") return "step in — it's waiting for you";
   if (thread?.status === "failed") return "check on it; the last run failed";
   return "step in";
@@ -360,7 +394,13 @@ export function needFromThread(thread) {
  */
 export function statusFromThread(thread, current = "queued") {
   if (!thread) return current === "done" ? "done" : current;
-  if (thread.status === "waiting" || (thread.pendingRequestCount ?? 0) > 0) return "waiting_on_shawn";
+  if (
+    thread.needsYou === true ||
+    thread.status === "waiting" ||
+    (thread.pendingRequestCount ?? 0) > 0
+  ) {
+    return "waiting_on_shawn";
+  }
   if (thread.status === "failed") return "blocked";
   if (thread.status === "completed" && thread.settled === true) return "done";
   if (WORK_STATUSES.has(thread.status)) return "working";
@@ -384,12 +424,22 @@ export function progressFromThread(thread, task = {}) {
   if (status === "done") return { progress: 100, note: "finished", bucket: 100 };
   if (status === "waiting_on_shawn" || status === "blocked") {
     const progress = Math.max(task.progress ?? 0, 0);
-    return { progress, note: progressLabel(progress, status), bucket: progress >= 80 ? 80 : progress >= 40 ? 50 : progress };
+    return {
+      progress,
+      note: progressLabel(progress, status),
+      bucket: progress >= 80 ? 80 : progress >= 40 ? 50 : progress,
+    };
   }
-  if (!thread || status === "queued") return { progress: 0, note: progressLabel(0, "queued"), bucket: 0 };
+  if (!thread || status === "queued")
+    return { progress: 0, note: progressLabel(0, "queued"), bucket: 0 };
   const almost = Boolean(task.stepFinished) || (task.activityPulses ?? 0) >= 5;
   const pulses = task.activityPulses ?? 0;
-  if (almost) return { progress: 80, note: progressLabel(80, "working", { almost: true, pulses }), bucket: 80 };
+  if (almost)
+    return {
+      progress: 80,
+      note: progressLabel(80, "working", { almost: true, pulses }),
+      bucket: 80,
+    };
   // A running session we've only just attached is still "just getting started"
   // until real activity pulses land. Don't call that "about halfway."
   if (pulses >= 2 || (thread.status === "running" && pulses >= 1)) {
@@ -405,8 +455,10 @@ function findThreadForTask(task, threads, used) {
   }
   const candidates = threads.filter((thread) => !used.has(thread.threadId));
   return (
-    candidates.find((thread) => titlesMatch(task.title, thread.title) || titlesMatch(task.title, thread.goal ?? "")) ??
-    null
+    candidates.find(
+      (thread) =>
+        titlesMatch(task.title, thread.title) || titlesMatch(task.title, thread.goal ?? ""),
+    ) ?? null
   );
 }
 
@@ -428,7 +480,12 @@ export function applySync(ledger, threads, { now = Date.now, assistantIds = [] }
     used.add(thread.threadId);
     const previous = { ...task };
     const touched = threadTimestamp(thread);
-    if (touched && task.lastActivityAt && Date.parse(task.lastActivityAt) && touched > Date.parse(task.lastActivityAt)) {
+    if (
+      touched &&
+      task.lastActivityAt &&
+      Date.parse(task.lastActivityAt) &&
+      touched > Date.parse(task.lastActivityAt)
+    ) {
       task.activityPulses = (task.activityPulses ?? 0) + 1;
     }
     if (touched) task.lastActivityAt = iso(touched);
@@ -462,16 +519,27 @@ export function applySync(ledger, threads, { now = Date.now, assistantIds = [] }
     if (used.has(thread.threadId)) continue;
     const title = humanizeTitle(thread.title || thread.goal || "that work");
     const existing = tasks.find(
-      (task) => task.status !== "done" && (task.threadId === thread.threadId || titlesMatch(task.title, title)),
+      (task) =>
+        task.status !== "done" &&
+        (task.threadId === thread.threadId || titlesMatch(task.title, title)),
     );
     if (existing) continue;
-    const status = statusFromThread(thread, WORK_STATUSES.has(thread.status) ? "working" : "queued");
-    if (status === "queued" && !WORK_STATUSES.has(thread.status) && thread.status !== "waiting" && thread.status !== "failed") {
+    const status = statusFromThread(
+      thread,
+      WORK_STATUSES.has(thread.status) ? "working" : "queued",
+    );
+    if (
+      status === "queued" &&
+      !WORK_STATUSES.has(thread.status) &&
+      thread.status !== "waiting" &&
+      thread.status !== "failed"
+    ) {
       continue;
     }
     const touched = threadTimestamp(thread) || at;
     const waiting = status === "waiting_on_shawn" || status === "blocked";
-    const stale = Boolean(threadTimestamp(thread)) && at - threadTimestamp(thread) > STALE_WAITING_MS;
+    const stale =
+      Boolean(threadTimestamp(thread)) && at - threadTimestamp(thread) > STALE_WAITING_MS;
     const task = normalizeTask({
       id: defaultId(),
       title,
@@ -511,7 +579,12 @@ function pushTransition(events, previous, task) {
       events.push({ type: "done", task: { ...task }, previous: previous.status });
     }
   }
-  const prevBucket = bucketOf(previous.progress, previous.status, previous.stepFinished, previous.activityPulses);
+  const prevBucket = bucketOf(
+    previous.progress,
+    previous.status,
+    previous.stepFinished,
+    previous.activityPulses,
+  );
   const nextBucket = bucketOf(task.progress, task.status, task.stepFinished, task.activityPulses);
   if (task.status === "working" && nextBucket > prevBucket && nextBucket >= 50) {
     events.push({ type: "milestone", task: { ...task }, previous: previous.status });
@@ -532,11 +605,17 @@ export function markStepFinished(ledger, threadIdOrTitle, { now = Date.now } = {
   const events = [];
   for (const task of tasks) {
     if (task.status === "done") continue;
-    if (task.threadId === threadIdOrTitle || titlesMatch(task.title, threadIdOrTitle) || titlesMatch(task.threadTitle, threadIdOrTitle)) {
+    if (
+      task.threadId === threadIdOrTitle ||
+      titlesMatch(task.title, threadIdOrTitle) ||
+      titlesMatch(task.threadTitle, threadIdOrTitle)
+    ) {
       const previous = { ...task };
       task.stepFinished = true;
       task.progress = Math.max(task.progress, 80);
-      task.progressNote = progressLabel(80, task.status === "done" ? "done" : "working", { almost: true });
+      task.progressNote = progressLabel(80, task.status === "done" ? "done" : "working", {
+        almost: true,
+      });
       task.updatedAt = iso(at);
       task.lastActivityAt = iso(at);
       if (previous.progress < 80 && task.status === "working") {
@@ -553,7 +632,11 @@ export function markDone(ledger, threadIdOrTitle, { now = Date.now, outcome } = 
   const events = [];
   for (const task of tasks) {
     if (task.status === "done") continue;
-    if (task.threadId === threadIdOrTitle || titlesMatch(task.title, threadIdOrTitle) || titlesMatch(task.threadTitle, threadIdOrTitle)) {
+    if (
+      task.threadId === threadIdOrTitle ||
+      titlesMatch(task.title, threadIdOrTitle) ||
+      titlesMatch(task.threadTitle, threadIdOrTitle)
+    ) {
       task.status = "done";
       task.progress = 100;
       task.progressNote = "finished";
@@ -603,7 +686,8 @@ export function idleDecisions(tasks, threads, now = Date.now, { idleMs = IDLE_MS
   const byId = new Map((threads ?? []).map((thread) => [thread.threadId, thread]));
   const decisions = [];
   for (const task of tasks ?? []) {
-    if (task.status === "done" || task.status === "waiting_on_shawn" || task.status === "blocked") continue;
+    if (task.status === "done" || task.status === "waiting_on_shawn" || task.status === "blocked")
+      continue;
     const last = Date.parse(task.lastActivityAt || task.updatedAt || task.createdAt || "") || at;
     if (at - last < idleMs) continue;
     const thread = task.threadId ? byId.get(task.threadId) : null;
@@ -616,8 +700,17 @@ export function idleDecisions(tasks, threads, now = Date.now, { idleMs = IDLE_MS
       if (!nudged) decisions.push({ action: "text", reason: "stuck", task });
       continue;
     }
-    if (thread && (thread.status === "idle" || thread.status === "completed" || thread.status === "failed" || !WORK_STATUSES.has(thread.status))) {
-      if ((task.resumeCount ?? 0) === 0 || (lastResume && at - lastResume >= idleMs && (task.resumeCount ?? 0) < 1)) {
+    if (
+      thread &&
+      (thread.status === "idle" ||
+        thread.status === "completed" ||
+        thread.status === "failed" ||
+        !WORK_STATUSES.has(thread.status))
+    ) {
+      if (
+        (task.resumeCount ?? 0) === 0 ||
+        (lastResume && at - lastResume >= idleMs && (task.resumeCount ?? 0) < 1)
+      ) {
         decisions.push({ action: "resume", reason: "idle", task, threadId: thread.threadId });
       } else if (lastResume && at - lastResume >= idleMs && !nudged) {
         decisions.push({ action: "text", reason: "still-idle", task });
@@ -666,7 +759,9 @@ export function recordWaitingNotified(ledger, tasksToMark, { now = Date.now } = 
 export function recordIdleNudges(ledger, nudged, { now = Date.now } = {}) {
   const at = asTime(now);
   const ids = new Set((nudged ?? []).map((item) => item.task?.id ?? item.id));
-  const tasks = (ledger.tasks ?? []).map((task) => (ids.has(task.id) ? { ...task, lastNudgeAt: iso(at) } : task));
+  const tasks = (ledger.tasks ?? []).map((task) =>
+    ids.has(task.id) ? { ...task, lastNudgeAt: iso(at) } : task,
+  );
   return { version: 1, tasks };
 }
 
@@ -689,7 +784,12 @@ export function recordMilestoneSent(ledger, taskId, { now = Date.now } = {}) {
   const at = asTime(now);
   const tasks = (ledger.tasks ?? []).map((task) => {
     if (task.id !== taskId) return task;
-    return { ...task, lastMilestoneAt: iso(at), lastMilestonePct: task.progress, updatedAt: iso(at) };
+    return {
+      ...task,
+      lastMilestoneAt: iso(at),
+      lastMilestonePct: task.progress,
+      updatedAt: iso(at),
+    };
   });
   return { version: 1, tasks };
 }
@@ -724,8 +824,9 @@ export function formatMilestone(task) {
     task.threadTitle && normalizeName(task.threadTitle) !== normalizeName(task.title)
       ? ` That's in the ${humanizeTitle(task.threadTitle)} chat.`
       : "";
-  const note = task.progressNote || progressLabel(task.progress, task.status, { almost: task.stepFinished });
-  if (note === "just getting started" || task.status === "working" && task.progress <= 15) {
+  const note =
+    task.progressNote || progressLabel(task.progress, task.status, { almost: task.stepFinished });
+  if (note === "just getting started" || (task.status === "working" && task.progress <= 15)) {
     return sanitizePlainText(`I started on ${humanizeTitle(task.title)}.${thread}`);
   }
   if (note === "almost there" || task.progress >= 80) {
@@ -803,7 +904,9 @@ export function ledgerStatusTexts(ledger, ideState, { now = Date.now } = {}) {
   const open = tasks.filter((task) => task.status !== "done");
   const workingTasks = open.filter((task) => task.status === "working");
   const queued = open.filter((task) => task.status === "queued");
-  const waitingTasks = open.filter((task) => task.status === "waiting_on_shawn" || task.status === "blocked");
+  const waitingTasks = open.filter(
+    (task) => task.status === "waiting_on_shawn" || task.status === "blocked",
+  );
   const finished = tasks.filter((task) => {
     if (task.status !== "done") return false;
     const when = Date.parse(task.updatedAt || task.lastActivityAt || "") || 0;
@@ -856,12 +959,20 @@ export function ledgerStatusTexts(ledger, ideState, { now = Date.now } = {}) {
     agentCount: ideState?.agentCount,
     waiting: waitingTasks.map((task) => ({
       title: task.title,
-      need: task.blockerNote || (task.status === "blocked" ? "it is stuck" : "it's waiting for you"),
+      need:
+        task.blockerNote || (task.status === "blocked" ? "it is stuck" : "it's waiting for you"),
     })),
     finished: [
       ...(ideState?.finished ?? []),
-      ...finished.map((task) => ({ title: task.title, outcome: `${humanizeTitle(task.title)} finished` })),
-    ].filter((item, index, all) => all.findIndex((other) => normalizeName(other.title) === normalizeName(item.title)) === index),
+      ...finished.map((task) => ({
+        title: task.title,
+        outcome: `${humanizeTitle(task.title)} finished`,
+      })),
+    ].filter(
+      (item, index, all) =>
+        all.findIndex((other) => normalizeName(other.title) === normalizeName(item.title)) ===
+        index,
+    ),
     remaining,
   };
   // Agent count must stay the live running-work count, not the ledger size.
@@ -903,11 +1014,15 @@ export function ledgerTick({
   const at = asTime(now);
   const sync = applySync(ledger, threads, { now: at, assistantIds });
   let next = sync.ledger;
-  const waitingEvents = sync.events.filter((event) => event.type === "waiting" || event.type === "blocked");
+  const waitingEvents = sync.events.filter(
+    (event) => event.type === "waiting" || event.type === "blocked",
+  );
   const freshWaiting = waitingEvents
     .map((event) => next.tasks.find((task) => task.id === event.task.id))
     .filter((task) => task && !task.waitingEpisodeNotified);
-  const milestones = sync.events.filter((event) => event.type === "started" || event.type === "milestone");
+  const milestones = sync.events.filter(
+    (event) => event.type === "started" || event.type === "milestone",
+  );
   const reminders = dueReminders(next.tasks, at, {
     firstMs: firstReminderMs,
     everyMs: reminderEveryMs,
@@ -922,6 +1037,7 @@ export function ledgerTick({
     milestones: holdMilestones ? [] : milestones,
     reminders,
     resumes: idle.filter((item) => item.action === "resume"),
-    idleNudges: isQuietHours(new Date(at)) && quiet ? [] : idle.filter((item) => item.action === "text"),
+    idleNudges:
+      isQuietHours(new Date(at)) && quiet ? [] : idle.filter((item) => item.action === "text"),
   };
 }

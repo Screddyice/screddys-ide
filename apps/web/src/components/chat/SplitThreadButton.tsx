@@ -27,7 +27,13 @@ interface LayoutControl {
 
 export const SplitContext = createContext<LayoutControl | null>(null);
 
-export function SplitThreadButton({ layout }: { readonly layout?: LayoutControl } = {}) {
+export function SplitThreadButton({
+  layout,
+  compact = false,
+}: {
+  readonly layout?: LayoutControl;
+  readonly compact?: boolean;
+} = {}) {
   const workspace = use(SplitContext);
   const split = layout ?? workspace;
   if (!split) return null;
@@ -35,10 +41,17 @@ export function SplitThreadButton({ layout }: { readonly layout?: LayoutControl 
     <Menu>
       <MenuTrigger
         render={
-          <Button size="sm" variant="outline" className="shrink-0 [-webkit-app-region:no-drag]" />
+          <Button
+            size={compact ? "icon-sm" : "sm"}
+            variant="outline"
+            aria-label="Split screen"
+            title="Split screen"
+            className="shrink-0 [-webkit-app-region:no-drag]"
+          />
         }
       >
-        <Columns2Icon aria-hidden="true" /> Split screen
+        <Columns2Icon aria-hidden="true" />
+        {compact ? null : "Split screen"}
       </MenuTrigger>
       <MenuPopup align="end">
         <MenuRadioGroup
