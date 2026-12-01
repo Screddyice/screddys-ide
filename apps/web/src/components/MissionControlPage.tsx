@@ -258,6 +258,8 @@ export function MissionControlPage() {
               title: thread.title,
               projectKey: project ? projectKey(project) : null,
               provider: provider?.displayName ?? instance,
+              environmentId: thread.environmentId,
+              threadId: thread.id,
             }))}
             agents={outsideRunning.map(({ id, title, source }) => ({ id, title, source }))}
             environments={environments.map(({ environmentId, label }) => ({
