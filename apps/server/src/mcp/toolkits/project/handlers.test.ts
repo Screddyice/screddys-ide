@@ -53,6 +53,8 @@ const clientLaunchHarness = (input: {
   readonly hostedAppUrl?: string;
   /** The orchestrator refuses the new thread's mode, as under a managed ceiling. */
   readonly refusedByCeiling?: true;
+  readonly existingThreads?: readonly OrchestrationV2ThreadShell[];
+  readonly sent?: Array<{ readonly threadId: ThreadId; readonly text: string }>;
 }) => {
   const projectId = ProjectId.make("project:client-target");
   const modelSelection = {
@@ -97,6 +99,8 @@ const clientLaunchHarness = (input: {
     Layer.mock(ThreadManagement.ThreadManagementService)({
       // A thread exists once a launch started it.
       getThreadShell: (threadId) => {
+        const existing = (input.existingThreads ?? []).find((thread) => thread.id === threadId);
+        if (existing !== undefined) return Effect.succeed(existing);
         const launch = input.launched.find((candidate) => candidate.threadId === threadId);
         return Effect.succeed(
           launch === undefined
@@ -108,6 +112,26 @@ const clientLaunchHarness = (input: {
                 deletedAt: null,
               } as unknown as OrchestrationV2ThreadShell),
         );
+      },
+      listProjectThreads: ({ projectId: listedProjectId }) =>
+        Effect.succeed(
+          (input.existingThreads ?? []).filter((thread) => thread.projectId === listedProjectId),
+        ),
+      sendToThread: (send) => {
+        input.sent?.push({ threadId: send.threadId, text: send.text });
+        const origin = (input.existingThreads ?? []).find((thread) => thread.id === send.threadId);
+        if (origin === undefined) {
+          return Effect.die("sendToThread called for a thread that was not provided");
+        }
+        return Effect.succeed({
+          projection: {
+            thread: origin,
+            runs: [],
+            messages: [],
+            turnItems: [],
+          },
+          run: { id: "run:hook", status: "queued" },
+        } as unknown as ThreadManagement.ThreadManagementSendResult);
       },
     }),
     Layer.mock(ThreadLaunch.ThreadLaunchService)({
@@ -152,6 +176,7 @@ const clientLaunchHarness = (input: {
           id === projectId
             ? Option.some({
                 id,
+                title: "client-target",
                 workspaceRoot: input.workspaceRoot ?? "/projects/client-target",
                 defaultModelSelection: projectDefaults.model,
               } as unknown as ProjectRecord)
@@ -690,5 +715,96 @@ it.effect("an update the project refuses tells the agent why", () =>
       .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
 
     expect(refused.at(-1)?.result).toMatchObject({ code: "invalid_request", message: detail });
+  }),
+);
+
+it.effect("a hook check reuses the originating thread instead of opening a new chat", () =>
+  Effect.gen(function* () {
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const sent: Array<{ readonly threadId: ThreadId; readonly text: string }> = [];
+    const originId = ThreadId.make("thread:origin-work");
+    const { projectId, modelSelection, dependencies } = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched,
+      sent,
+      existingThreads: [
+        {
+          id: originId,
+          projectId: ProjectId.make("project:client-target"),
+          title: "Keep the first split pane still",
+          branch: "main",
+          worktreePath: "/projects/client-target",
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            model: "claude-opus",
+          },
+          updatedAt: new Date("2026-11-30T20:00:00.000Z"),
+        } as unknown as OrchestrationV2ThreadShell,
+      ],
+    });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+
+    const result = yield* toolkit
+      .handle("t3_thread_launch", {
+        title: "JEV tool check",
+        message: "Read-only check. Call jev_decide.",
+        projectId,
+      })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+
+    expect(launched).toEqual([]);
+    expect(sent).toEqual([
+      {
+        threadId: originId,
+        text: "Hook: JEV tool check - client-target/main\n\nRead-only check. Call jev_decide.",
+      },
+    ]);
+    expect(result.at(-1)?.result).toMatchObject({
+      threadId: originId,
+      projectId,
+      modelSelection,
+      runId: "run:hook",
+      status: "queued",
+    });
+  }),
+);
+
+it.effect("a hook check without an originating thread opens a descriptively named chat", () =>
+  Effect.gen(function* () {
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const { projectId, dependencies } = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched,
+      existingThreads: [
+        {
+          id: ThreadId.make("thread:old-hook"),
+          projectId: ProjectId.make("project:client-target"),
+          title: "JEV tool check",
+          branch: "main",
+          worktreePath: "/projects/client-target",
+          updatedAt: new Date("2026-11-30T20:00:00.000Z"),
+        } as unknown as OrchestrationV2ThreadShell,
+      ],
+    });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+
+    yield* toolkit
+      .handle("t3_thread_launch", {
+        title: "JEV tool check",
+        message: "Read-only check. Call jev_decide.",
+        projectId,
+      })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+
+    expect(launched).toHaveLength(1);
+    expect(launched[0]?.title).toBe("Hook: JEV tool check - client-target");
   }),
 );
