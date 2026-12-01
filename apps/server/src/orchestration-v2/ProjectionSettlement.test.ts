@@ -351,6 +351,9 @@ it.effect(
             thread: {
               ...expected,
               latestUserAuthoredMessageAt: candidate.latestUserAuthoredMessageAt,
+              // Shell rows omit reply text, so undefined means "not loaded". The
+              // settlement query did load it; null means the run has no reply.
+              latestRunFinalAssistantText: candidate.latestRunFinalAssistantText,
             },
           }),
         );
