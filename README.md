@@ -196,6 +196,8 @@ The first pane's thread chooser sits in that pane's own header. The eye button b
 
 A thread that is setting up or working shows a spinning blue ring in the sidebar, in the same blue the working icon used before. Threads waiting on you or on another thread keep their own icons.
 
+A thread that is truly done settles on its own. That means its latest run completed without an error or a stop, nothing waits on you (no question, approval, tool call or proposed plan, and its last reply does not end by asking you a question in plain text), and it opened no pull request or every pull request it has is merged with passing checks. A failed, stopped or waiting run, an open pull request, a merge with failing or pending checks, or a GitHub lookup that fails keeps the thread active. The server logs `thread auto-settled` with the thread id and the reason each time. **Un-settle** works the same as after a manual settle, and turns off automatic settling for that thread until new activity. Turn the behavior off with **Auto-settle finished threads** in **Settings → Threads** (`sidebarAutoSettleWhenDone`, on by default).
+
 A project whose folder has been deleted or moved shows the default project icon. Screddy no longer logs a "Failed to normalize the workspace root" error for it each time the app loads.
 
 ## Appearance
