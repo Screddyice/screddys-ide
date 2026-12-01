@@ -91,6 +91,24 @@ describe("agentSessions", () => {
     ]);
   });
 
+  it("hides peer reviews and marks sessions that run Screddy's own threads", () => {
+    const sessions = agentSessions(
+      [
+        event("review", "promptSubmit", 1, { cwd: "/var/folders/T/agent-peer-si9b5aya" }),
+        event("mine", "promptSubmit", 2, { cwd: "/repo/a" }),
+        event("screddy", "promptSubmit", 3, { provider: "codex", cwd: "/repo/b" }),
+        event("agent-peer-like", "stop", 4, { cwd: "/repo/agent-peer-notes/src" }),
+      ],
+      NOW,
+      new Set(["screddy"]),
+    );
+    expect(sessions.map(({ sessionId, screddyThread }) => [sessionId, screddyThread])).toEqual([
+      ["mine", undefined],
+      ["screddy", true],
+      ["agent-peer-like", undefined],
+    ]);
+  });
+
   it("keeps a Claude and a Cursor session with the same id apart", () => {
     const sessions = agentSessions(
       [event("same", "stop", 1), event("same", "stop", 2, { provider: "cursor" })],
