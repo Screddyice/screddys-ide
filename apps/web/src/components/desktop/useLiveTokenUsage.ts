@@ -3,7 +3,7 @@ import { useEffect, useEffectEvent } from "react";
 
 import { useUsage } from "../../state/usage";
 import { buildDesktopUsageSnapshot } from "./desktopUsageSnapshot";
-import { observeTokenThroughput } from "./observeTokenThroughput";
+import { useTokenThroughput } from "./observeTokenThroughput";
 import { useUsageRange } from "./useUsageRange";
 
 const REFRESH_MS = 60_000;
@@ -18,7 +18,7 @@ export function useLiveTokenUsage(plans?: ReadonlyMap<UsageProviderKind, string>
     range.weekStart,
     plans,
   );
-  const rate = observeTokenThroughput(environments, snapshot?.today.totalTokens ?? null);
+  const rate = useTokenThroughput(environments, snapshot?.today.totalTokens ?? null);
   const requestRefresh = useEffectEvent(() => {
     // Midnight or a time zone change moves "today", even while nothing can be read.
     const next = rollOver();
