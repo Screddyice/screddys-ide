@@ -96,6 +96,34 @@ describe("localPromptSuggestion", () => {
     );
   });
 
+  it("reads the reply from the timeline, since structure items carry no streamed text", () => {
+    const runId = RunId.make("run-1");
+    const suggestion = localPromptSuggestion(
+      runId,
+      [
+        {
+          id: "m-1",
+          kind: "message",
+          createdAt: "2026-11-30T00:00:00.000Z",
+          message: {
+            role: "assistant",
+            runId,
+            streaming: false,
+            text: "The CLI is signed in. Next I'll store the API key in the Keychain.",
+          },
+        } as never,
+      ],
+      [{ item: { type: "assistant_message", runId, streaming: false } } as never],
+      {
+        title: "Unlock Bitwarden",
+        goal: { objective: "Unlock Bitwarden on this Mac", status: "active" },
+      },
+    );
+    expect(suggestion).toBe(
+      "Continue toward this goal: Unlock Bitwarden on this Mac. Next, store the API key in the Keychain.",
+    );
+  });
+
   it("offers no suggestion when the assistant is asking the user a question", () => {
     const runId = RunId.make("run-1");
     expect(

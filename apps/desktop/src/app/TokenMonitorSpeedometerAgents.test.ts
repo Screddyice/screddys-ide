@@ -1,5 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Reads plugin fixtures from disk in a plain test.
 import * as NodePath from "node:path";
-import * as NodeUrl from "node:url";
+import * as NodeURL from "node:url";
 
 import { describe, expect, it } from "vite-plus/test";
 
@@ -17,7 +18,7 @@ interface AgentSummary {
 
 // The speedometer ships as plain ES modules inside Token Monitor; load it by URL so the
 // plug-in stays outside this package's TypeScript project.
-const speedometer = NodeUrl.pathToFileURL(
+const speedometer = NodeURL.pathToFileURL(
   NodePath.resolve(
     import.meta.dirname,
     "../../../../integrations/token-monitor-speedometer/speedometer.mjs",
@@ -43,7 +44,12 @@ describe("Token Speedometer active agents", () => {
     });
     expect(summary?.label).toBe("5 agents");
     expect(summary?.groups).toEqual([
-      { mark: "claude", name: "Claude Code", count: 3, models: ["claude-opus-5-5", "claude-fable-5-2"] },
+      {
+        mark: "claude",
+        name: "Claude Code",
+        count: 3,
+        models: ["claude-opus-5-5", "claude-fable-5-2"],
+      },
       { mark: "codex", name: "Codex", count: 1, models: ["gpt-6"] },
       { mark: "grok", name: "Grok Bot", count: 1, models: ["grok-bot-4"] },
     ]);
@@ -51,14 +57,18 @@ describe("Token Speedometer active agents", () => {
 
   it("uses the generic mark for tools Token Monitor has no logo rule for", async () => {
     const { agentGroups } = await load();
-    expect(agentGroups({ activeAgents: 1, agents: [{ client: "Unheard", model: null }] })?.groups).toEqual([
-      { mark: "thirdparty", name: "unheard", count: 1, models: [] },
-    ]);
+    expect(
+      agentGroups({ activeAgents: 1, agents: [{ client: "Unheard", model: null }] })?.groups,
+    ).toEqual([{ mark: "thirdparty", name: "unheard", count: 1, models: [] }]);
   });
 
   it("reports zero agents, and nothing at all from a Token Monitor without the count", async () => {
     const { agentGroups } = await load();
-    expect(agentGroups({ activeAgents: 0, agents: [] })).toEqual({ count: 0, groups: [], label: "0 agents" });
+    expect(agentGroups({ activeAgents: 0, agents: [] })).toEqual({
+      count: 0,
+      groups: [],
+      label: "0 agents",
+    });
     expect(agentGroups({ activeAgents: 1, agents: [] })?.label).toBe("1 agent");
     expect(agentGroups({ state: "live", speed: 12 })).toBeNull();
     expect(agentGroups(null)).toBeNull();

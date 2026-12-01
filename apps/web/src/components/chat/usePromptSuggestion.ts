@@ -81,18 +81,28 @@ export function localPromptSuggestion(
       changedFiles = true;
     }
   }
-  const lastAssistant = [...visibleTurnItems]
-    .reverse()
-    .find(
-      ({ item }) => item.runId === runId && item.type === "assistant_message" && !item.streaming,
-    );
+  // Structure items drop streamed text, so the timeline's message is the reply's source of truth.
+  const lastAssistantMessage = timeline.findLast(
+    (entry) =>
+      entry.kind === "message" &&
+      entry.message.role === "assistant" &&
+      entry.message.runId === runId &&
+      !entry.message.streaming,
+  );
+  const lastAssistantItem = visibleTurnItems.findLast(
+    ({ item }) => item.runId === runId && item.type === "assistant_message" && !item.streaming,
+  )?.item;
   const lastAssistantText =
-    lastAssistant && lastAssistant.item.type === "assistant_message"
-      ? lastAssistant.item.text
-      : null;
+    lastAssistantMessage?.kind === "message"
+      ? lastAssistantMessage.message.text
+      : lastAssistantItem &&
+          "text" in lastAssistantItem &&
+          typeof lastAssistantItem.text === "string"
+        ? lastAssistantItem.text
+        : null;
   return followUpSuggestion({
     goal: thread?.goal?.objective ?? null,
-    title: thread?.title,
+    title: thread?.title ?? null,
     lastAssistant: lastAssistantText,
     hasActivePlan,
     changedFiles,
