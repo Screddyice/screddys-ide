@@ -2,6 +2,7 @@
 // bridge.mjs does the I/O.
 import * as NodePath from "node:path";
 
+import { capParts } from "./guard.mjs";
 import { isProviderSessionFailure } from "./providers.mjs";
 
 const MAX_REPLY_CHARS = 4000;
@@ -957,7 +958,7 @@ export function outgoingParts(text, { allowHelp = false } = {}) {
   const parts = splitPlainTexts(text)
     .map((part) => sanitizePlainText(part))
     .filter(Boolean);
-  return allowHelp ? parts : parts.filter((part) => !looksLikeHelpMenu(part));
+  return capParts(allowHelp ? parts : parts.filter((part) => !looksLikeHelpMenu(part)));
 }
 
 const NUMBER_WORDS = {

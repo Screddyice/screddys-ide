@@ -62,6 +62,7 @@ import {
   SWITCHABLE_FAILURES,
   redactLogText,
 } from "./core.mjs";
+import { sendGuard } from "./guard.mjs";
 import { notifyHandler } from "./notify.mjs";
 import {
   RESUME_MESSAGE,
@@ -93,10 +94,30 @@ const OFFER_TTL_MS = 30 * 60 * 1000;
 const log = (line) => console.log(`[imessage-bridge] ${redactLogText(line)}`);
 
 /** The bridge's only ways out: the t3 CLI and BlueBubbles. Tests swap these for fakes. */
+const guard = sendGuard();
+
 export const bridgeIo = {
   runT3: (...args) => spawnT3(...args),
-  sendText: (...args) => sendBlueBubblesText(...args),
+  sendText: (...args) => guardedSend(...args),
 };
+
+async function guardedSend(config, password, chatGuid, message, outbound) {
+  const verdict = guard.check(config.replyTo || chatGuid, message);
+  if (!verdict.ok) {
+    log(`held back a text: ${verdict.reason}`);
+    return false;
+  }
+  let ok = false;
+  try {
+    ok = await sendBlueBubblesText(config, password, chatGuid, message, outbound);
+  } finally {
+    guard.record(ok);
+    if (!ok && guard.pausedFor() > 0) {
+      log(`sends keep failing; pausing texts for ${Math.round(guard.pausedFor() / 60000)} minutes`);
+    }
+  }
+  return ok;
+}
 
 function readConfig() {
   const home = NodeOS.homedir();
@@ -445,7 +466,7 @@ async function sendBlueBubblesText(config, password, incomingChatGuid, message, 
     // delivered, and forgetting it lets the echo get read as a new command.
     // The URL holds the password, so only the status is logged.
     log(`BlueBubbles refused a reply: HTTP ${response.status}`);
-    return;
+    return false;
   }
   try {
     const payload = await response.json();
@@ -454,6 +475,7 @@ async function sendBlueBubblesText(config, password, incomingChatGuid, message, 
   } catch {
     // The reply already went out; a missing guid only weakens loop detection.
   }
+  return true;
 }
 
 async function replyParts(context, incomingChatGuid, memoryKey, text, options) {
