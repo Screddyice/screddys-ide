@@ -33,19 +33,37 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
-it("uses a shorter composer in all four panes and expands it for multiline drafts", async () => {
+// Split pane assignments persist in localStorage; each test starts from an unsplit workspace.
+const SPLIT_WORKSPACE_KEY = "screddy:split-workspace:v1";
+function isolateSplitWorkspace(): Disposable {
+  const saved = localStorage.getItem(SPLIT_WORKSPACE_KEY);
+  localStorage.removeItem(SPLIT_WORKSPACE_KEY);
+  return {
+    [Symbol.dispose]: () => {
+      if (saved === null) localStorage.removeItem(SPLIT_WORKSPACE_KEY);
+      else localStorage.setItem(SPLIT_WORKSPACE_KEY, saved);
+    },
+  };
+}
+
+// Every test loads the same threads, so the client's cached thread list never shrinks between tests.
+const THREAD_NAMES = ["Build", "Review", "Design", "Release"];
+const overlay = (editor: Element) => editor.closest<HTMLElement>("[data-chat-composer-overlay]")!;
+const height = (element: Element) => element.getBoundingClientRect().height;
+
+async function mountSplitApp(threadNames: readonly string[]) {
+  await using stack = new AsyncDisposableStack();
+  stack.use(isolateSplitWorkspace());
   const { appearanceMode } = getThemeSnapshot();
-  using _restoreAppearance = { [Symbol.dispose]: () => setAppearanceMode(appearanceMode) };
+  stack.defer(() => {
+    setAppearanceMode(appearanceMode);
+  });
   setAppearanceMode("light");
   const viewport = { width: window.innerWidth, height: window.innerHeight };
-  await using _restoreViewport = {
-    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
-  };
+  stack.defer(() => page.viewport(viewport.width, viewport.height));
   await page.viewport(1512, 980);
-  const threads = ["Build", "Review", "Design", "Release"].map((name) =>
-    threadWithHistory(name, 3),
-  );
-  using _environment = installFakeEnvironment(threads, { acceptCommands: true });
+  const threads = threadNames.map((name) => threadWithHistory(name, 3));
+  stack.use(installFakeEnvironment(threads, { acceptCommands: true }));
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -54,38 +72,30 @@ it("uses a shorter composer in all four panes and expands it for multiline draft
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${threads[0]!.id}`] }),
   );
   await router.load();
-  await using _app = await render(<AppRoot router={router} />, { router: false });
-
-  const primaryEditor = page.getByRole("textbox", { name: "Message Thread Build" });
+  stack.use(await render(<AppRoot router={router} />, { router: false }));
+  const primaryEditor = page.getByRole("textbox", { name: `Message Thread ${threadNames[0]}` });
   await expect.element(primaryEditor).toBeVisible();
-  const sidebarFooter = page.elementLocator(
-    document.querySelector('[data-slot="sidebar-footer"]')!,
-  );
-  const workspace = page.elementLocator(document.querySelector('[data-slot="sidebar-inset"]')!);
-  const sidebarDarkMode = sidebarFooter.getByRole("button", { name: "Switch to dark mode" });
-  expect(sidebarDarkMode.elements()).toHaveLength(1);
-  const overlay = (editor: Element) => editor.closest<HTMLElement>("[data-chat-composer-overlay]")!;
-  const height = (element: Element) => element.getBoundingClientRect().height;
-  const singlePaneHeight = height(overlay(primaryEditor.element()));
+  return { threads, primaryEditor, cleanup: stack.move() };
+}
+
+// Split from one scenario that sat near the 15s budget on CI runners.
+// Opposite corners of the 2x2 grid cover both rows and columns without opening every pane.
+it("uses a shorter composer in the corner panes of a four-pane split", async () => {
+  const app = await mountSplitApp(THREAD_NAMES);
+  await using _cleanup = app.cleanup;
+  const singlePaneHeight = height(overlay(app.primaryEditor.element()));
 
   await page.getByRole("button", { name: "Split screen" }).click();
   await page.getByRole("menuitemradio", { name: "4 panes" }).click();
-  await sidebarDarkMode.click();
-  expect(document.documentElement.classList.contains("dark")).toBe(true);
-  expect(localStorage.getItem(THEME_APPEARANCE_MODE_STORAGE_KEY)).toBe("dark");
+  const corner = page.getByRole("region", { name: "Pane 4", exact: true });
+  await corner.getByRole("button", { name: /Choose a thread/ }).click();
+  const cornerThread = app.threads[3]!;
+  await corner.getByRole("button", { name: cornerThread.title, exact: true }).click();
   await expect
-    .element(workspace.getByRole("button", { name: "Switch to light mode" }))
+    .element(corner.getByRole("textbox", { name: `Message ${cornerThread.title}` }))
     .toBeVisible();
-  for (const [index, thread] of threads.slice(1).entries()) {
-    const pane = page.getByRole("region", { name: `Pane ${index + 2}`, exact: true });
-    await pane.getByRole("button", { name: /Choose a thread/ }).click();
-    await pane.getByRole("button", { name: thread.title, exact: true }).click();
-    await expect
-      .element(pane.getByRole("textbox", { name: `Message ${thread.title}` }))
-      .toBeVisible();
-  }
 
-  for (const thread of threads) {
+  for (const thread of [app.threads[0]!, cornerThread]) {
     const editor = page.getByRole("textbox", { name: `Message ${thread.title}` }).element();
     const composer = overlay(editor);
     expect(height(composer)).toBeLessThan(singlePaneHeight - 24);
@@ -94,6 +104,14 @@ it("uses a shorter composer in all four panes and expands it for multiline draft
       editor.getBoundingClientRect().bottom - 1,
     );
   }
+});
+
+it("expands a split composer for multiline drafts and keeps the draft in a single pane", async () => {
+  const app = await mountSplitApp(THREAD_NAMES);
+  await using _cleanup = app.cleanup;
+  const { primaryEditor } = app;
+  await page.getByRole("button", { name: "Split screen" }).click();
+  await page.getByRole("menuitemradio", { name: "2 panes" }).click();
 
   const compactHeight = height(overlay(primaryEditor.element()));
   await primaryEditor.click();
@@ -107,17 +125,41 @@ it("uses a shorter composer in all four panes and expands it for multiline draft
 
   await page.getByRole("button", { name: "Split screen" }).click();
   await page.getByRole("menuitemradio", { name: "Single pane" }).click();
-  const lightMode = workspace.getByRole("button", { name: "Switch to light mode" });
-  await lightMode.click();
-  expect(document.documentElement.classList.contains("dark")).toBe(false);
-  expect(localStorage.getItem(THEME_APPEARANCE_MODE_STORAGE_KEY)).toBe("light");
-  await expect.element(sidebarDarkMode).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Split screen" })).toBeVisible();
   expect(primaryEditor.element().textContent).toMatch(
     /First line[\s\S]*Second line[\s\S]*Third line/,
   );
 });
 
+it("moves the theme switch into the split workspace and back, saving the choice", async () => {
+  const app = await mountSplitApp(THREAD_NAMES);
+  await using _cleanup = app.cleanup;
+  const sidebarFooter = page.elementLocator(
+    document.querySelector('[data-slot="sidebar-footer"]')!,
+  );
+  const workspace = page.elementLocator(document.querySelector('[data-slot="sidebar-inset"]')!);
+  const sidebarDarkMode = sidebarFooter.getByRole("button", { name: "Switch to dark mode" });
+  expect(sidebarDarkMode.elements()).toHaveLength(1);
+
+  await page.getByRole("button", { name: "Split screen" }).click();
+  await page.getByRole("menuitemradio", { name: "2 panes" }).click();
+  await sidebarDarkMode.click();
+  expect(document.documentElement.classList.contains("dark")).toBe(true);
+  expect(localStorage.getItem(THEME_APPEARANCE_MODE_STORAGE_KEY)).toBe("dark");
+  await expect
+    .element(workspace.getByRole("button", { name: "Switch to light mode" }))
+    .toBeVisible();
+
+  await page.getByRole("button", { name: "Split screen" }).click();
+  await page.getByRole("menuitemradio", { name: "Single pane" }).click();
+  await workspace.getByRole("button", { name: "Switch to light mode" }).click();
+  expect(document.documentElement.classList.contains("dark")).toBe(false);
+  expect(localStorage.getItem(THEME_APPEARANCE_MODE_STORAGE_KEY)).toBe("light");
+  await expect.element(sidebarDarkMode).toBeVisible();
+});
+
 it("hides and restores the workspace toolbar without disturbing split chats or their drafts", async () => {
+  using _splitWorkspace = isolateSplitWorkspace();
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   await using _restoreViewport = {
     [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),

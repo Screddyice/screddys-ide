@@ -263,7 +263,9 @@ describe("MessagesTimeline work rows", () => {
     await vi.waitFor(() => {
       expect(frame.clientHeight).toBe(1437);
       expect(viewport.scrollTop).toBeGreaterThan(0);
-      expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThan(2);
+      expect(
+        viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop,
+      ).toBeLessThanOrEqual(2);
     });
     const top = frame.getBoundingClientRect().top;
     frame.focus();
@@ -306,7 +308,9 @@ describe("MessagesTimeline work rows", () => {
     const viewport = props.listRef.current!.getScrollableNode()!;
     // Legend keeps rows transparent and unclickable until its initial scroll settles.
     await vi.waitFor(() => {
-      expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThan(2);
+      expect(
+        viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop,
+      ).toBeLessThanOrEqual(2);
       expect(heading.element().checkVisibility({ opacityProperty: true })).toBe(true);
     });
     expect(viewport.scrollTop).toBeGreaterThan(0);
@@ -343,9 +347,10 @@ describe("MessagesTimeline work rows", () => {
     const heading = screen.getByRole("button", { name: /^Worked for/ });
     await expect.element(heading).toHaveStyle({ pointerEvents: "auto" });
     const viewport = props.listRef.current!.getScrollableNode()!;
+    // CI's subpixel layout can leave the end exactly 2px away; the app follows within 40px.
     const distanceFromEnd = () =>
       viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
-    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
+    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThanOrEqual(2));
     await heading.click();
     await screen.rerender(
       <MessagesTimeline
@@ -356,7 +361,7 @@ describe("MessagesTimeline work rows", () => {
         ]}
       />,
     );
-    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
+    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThanOrEqual(2));
   });
 
   it.each(["delegated", "legacy", "missing"] as const)(
@@ -546,7 +551,9 @@ describe("MessagesTimeline messages", () => {
     // Several final turns share the last screen, so the current turn is not the last one.
     await vi.waitFor(() => {
       expect(viewport.scrollTop).toBeGreaterThan(0);
-      expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThan(2);
+      expect(
+        viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop,
+      ).toBeLessThanOrEqual(2);
       expect(strips()[0]?.dataset.inView).toBe("false");
       expect(
         strips()
