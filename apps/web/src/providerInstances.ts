@@ -215,7 +215,7 @@ export function getDefaultProviderInstanceModel(
 }
 
 const isSelectableProviderInstanceEntry = (entry: ProviderInstanceEntry): boolean =>
-  entry.enabled && entry.isAvailable && !isRetiredModelPickerDriver(entry.driverKind);
+  entry.enabled && entry.isAvailable;
 
 function retiredProviderReplacement(
   entries: ReadonlyArray<ProviderInstanceEntry>,
@@ -238,9 +238,6 @@ export function resolveSelectableProviderInstanceEntry(
     if (requested && isSelectableProviderInstanceEntry(requested)) {
       return requested;
     }
-    if (requested && isRetiredModelPickerDriver(requested.driverKind)) {
-      return retiredProviderReplacement(entries);
-    }
   }
   return (
     entries.find(isProviderInstancePickerReady) ??
@@ -260,7 +257,21 @@ export function resolveDefaultProviderModelSelection(
   providers: ReadonlyArray<ServerProvider>,
   selection: ModelSelection | null | undefined,
 ): ModelSelection | null {
-  const instanceId = resolveSelectableProviderInstance(providers, selection?.instanceId);
+  const entries = deriveProviderInstanceEntries(providers);
+  const requested = selection
+    ? entries.find((entry) => entry.instanceId === selection.instanceId)
+    : undefined;
+  if (requested && isRetiredModelPickerDriver(requested.driverKind)) {
+    const replacement = retiredProviderReplacement(entries);
+    const model = replacement
+      ? getDefaultProviderInstanceModel(providers, replacement.instanceId)
+      : undefined;
+    return replacement && model ? { instanceId: replacement.instanceId, model } : null;
+  }
+  const instanceId = resolveSelectableProviderInstanceEntry(
+    entries,
+    selection?.instanceId,
+  )?.instanceId;
   if (instanceId === undefined) return null;
   if (selection?.instanceId === instanceId) return selection;
   const model = getDefaultProviderInstanceModel(providers, instanceId);
@@ -272,7 +283,9 @@ export function resolveProjectDefaultProviderModelSelection(
   settings: ServerSettings,
   projectId: ProjectId | null,
 ): ModelSelection | null {
-  const entries = providerInstanceEntriesFor(providers, settings, projectId);
+  const entries = providerInstanceEntriesFor(providers, settings, projectId).filter(
+    (entry) => !isRetiredModelPickerDriver(entry.driverKind),
+  );
   // Matches resolveComposerProviderSelection: the first driver group wins before any other.
   const entry =
     resolveSelectableProviderInstanceEntry(
