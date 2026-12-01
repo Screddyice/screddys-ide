@@ -1,4 +1,4 @@
-import { workspaceAreaProps } from "../../lib/workspaceFocus";
+import { EyeOffIcon, SquareMenuIcon } from "lucide-react";
 import {
   useLayoutEffect,
   useState,
@@ -9,7 +9,9 @@ import {
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { ScrollArea } from "../ui/scroll-area";
 import { cn } from "../../lib/utils";
+import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverCreateHandle } from "../ui/popover";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore";
 import { useChatCanvas } from "./ChatCanvasContext";
 import {
@@ -17,13 +19,18 @@ import {
   resolveThreadDetailsCardDensity,
 } from "./threadDetailsCardLayout";
 import { observeResize } from "../../lib/observeResize";
-import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
+import {
+  requestWorkspaceContentFocus,
+  requestWorkspaceFocus,
+  workspaceAreaProps,
+} from "../../lib/workspaceFocus";
 
 export function ThreadDetailsCard({
   threadRef,
   anchor,
   handle,
   contentKey,
+  shortcutLabel = null,
   onContextMenu,
   children,
 }: {
@@ -32,6 +39,7 @@ export function ThreadDetailsCard({
   handle: ReturnType<typeof PopoverCreateHandle>;
   /** Changes when the set of rendered items changes, so cached heights are measured again. */
   contentKey: string;
+  shortcutLabel?: string | null;
   onContextMenu?: MouseEventHandler<HTMLDivElement>;
   children: (density: "full" | "compact" | "essential") => ReactNode;
 }) {
@@ -112,10 +120,15 @@ export function ThreadDetailsCard({
     environmentId,
     threadId,
   ]);
+  const hideDetails = () => {
+    useRightPanelStore.getState().setThreadPanelOpen(threadRef, mode, false);
+    if (document.activeElement?.closest('[data-workspace-area="details"]'))
+      requestWorkspaceContentFocus();
+  };
   const card = (
     <div
       className={cn(
-        "dropdown-glass isolate contain-paint grid max-h-full grid-rows-[minmax(0,1fr)] overflow-hidden rounded-2xl",
+        "dropdown-glass isolate contain-paint relative grid max-h-full grid-rows-[minmax(0,1fr)] overflow-hidden rounded-2xl [&_[data-composer-context-control]]:pr-8",
         mode === "popover" &&
           "max-h-[min(calc(100dvh-6.5rem),calc(var(--available-height,100dvh)-1rem))]",
       )}
@@ -123,6 +136,21 @@ export function ThreadDetailsCard({
       onContextMenu={onContextMenu}
       data-thread-details-card
     >
+      <div className="absolute top-1 right-1 z-10 [-webkit-app-region:no-drag]">
+        <Tooltip>
+          <TooltipTrigger
+            render={<Button variant="glass" size="icon-xs" />}
+            aria-label="Hide thread details"
+            onClick={hideDetails}
+          >
+            <EyeOffIcon aria-hidden />
+          </TooltipTrigger>
+          <TooltipPopup side="bottom">
+            Hide thread details
+            {shortcutLabel ? ` (${shortcutLabel})` : ""}
+          </TooltipPopup>
+        </Tooltip>
+      </div>
       <ScrollArea scrollFade className="min-h-0">
         <div ref={setContentElement}>{children(density)}</div>
       </ScrollArea>
@@ -195,5 +223,40 @@ export function ThreadDetailsCard({
         ) : null}
       </PopoverPopup>
     </Popover>
+  );
+}
+
+/** Stays in the chat corner while the toolbar is hidden, so the card can come back. */
+export function ThreadDetailsRevealButton({
+  shortcutLabel,
+  onShow,
+}: {
+  readonly shortcutLabel: string | null;
+  readonly onShow: () => void;
+}) {
+  return (
+    <div
+      className="pointer-events-none absolute top-3 right-14 z-30 [-webkit-app-region:no-drag]"
+      data-thread-details-reveal=""
+    >
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <button
+              type="button"
+              className="chrome-glass-button pointer-events-auto flex size-8 items-center justify-center rounded-full text-foreground"
+            />
+          }
+          aria-label="Show thread details"
+          onClick={onShow}
+        >
+          <SquareMenuIcon className="size-4" aria-hidden />
+        </TooltipTrigger>
+        <TooltipPopup side="bottom">
+          Show thread details
+          {shortcutLabel ? ` (${shortcutLabel})` : ""}
+        </TooltipPopup>
+      </Tooltip>
+    </div>
   );
 }

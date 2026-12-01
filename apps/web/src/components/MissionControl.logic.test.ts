@@ -9,6 +9,7 @@ import {
   retainedThroughputSamples,
   throughputFromSamples,
   missionControlThreadView,
+  outsideAgentRows,
   summarizeRunningAgents,
   tokensPerMinute,
 } from "./MissionControl.logic";
@@ -93,6 +94,54 @@ describe("throughputFromSamples", () => {
   it("starts over at midnight and drops reads older than five minutes", () => {
     expect(throughputFromSamples(reads([0, 9_000], [60, 100]))).toBeNull();
     expect(reads([0, 1], [200, 2], [400, 3]).map(({ tokens }) => tokens)).toEqual([2, 3]);
+  });
+});
+
+describe("outsideAgentRows", () => {
+  it("takes Claude, Codex and Cursor from Agent Sync and keeps only uncovered desktop feeds", () => {
+    const desktop = (id: string, source: string) => ({
+      id,
+      provider: "grok" as const,
+      source,
+      title: id,
+      detail: "",
+      status: "running" as const,
+      updatedAt: null,
+      url: null,
+    });
+    const session = (sessionId: string, extra: object = {}) => ({
+      provider: "codex" as const,
+      sessionId,
+      cwd: "/repo/app",
+      model: "gpt-5",
+      state: "working" as const,
+      startedAt: "2026-11-30T10:00:00.000Z",
+      lastEventAt: "2026-11-30T11:00:00.000Z",
+      turns: 2,
+      ...extra,
+    });
+    const rows = outsideAgentRows(
+      [
+        desktop("codex-local:a", "Codex on this Mac"),
+        desktop("claude:personal:b", "Claude Code · personal"),
+        desktop("grok-local:c", "Grok Build on this Mac"),
+        desktop("nebos:d", "NEBOS workstreams"),
+      ],
+      [
+        {
+          label: "Mac",
+          summary: {
+            readAt: "2026-11-30T11:00:00.000Z",
+            agentSessions: [session("mine"), session("screddy", { screddyThread: true })],
+          },
+        },
+      ],
+    );
+    expect(rows.map(({ id, provider, status, title }) => [id, provider, status, title])).toEqual([
+      ["grok-local:c", "grok", "running", "grok-local:c"],
+      ["nebos:d", "grok", "running", "nebos:d"],
+      ["agent-sync:Mac\0codex\0mine", "openai", "running", "app"],
+    ]);
   });
 });
 

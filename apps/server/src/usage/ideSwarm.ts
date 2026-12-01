@@ -102,6 +102,26 @@ function rowToTurn(row: Record<string, unknown>): IdeSwarmTurn | null {
   };
 }
 
+const NATIVE_SESSIONS_SQL = `
+SELECT json_extract(payload_json, '$.nativeThreadRef.nativeId') AS native_id
+FROM orchestration_v2_projection_provider_threads
+WHERE updated_at >= ?
+`;
+
+/** Provider session ids of Screddy's own threads active since `sinceIso`; none when unreadable. */
+export function readIdeNativeSessionIds(dbPath: string, sinceIso: string): Set<string> {
+  let database: NodeSqlite.DatabaseSync | undefined;
+  try {
+    database = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
+    const rows = database.prepare(NATIVE_SESSIONS_SQL).all(sinceIso) as Record<string, unknown>[];
+    return new Set(rows.flatMap((row) => text(row["native_id"]) ?? []));
+  } catch {
+    return new Set();
+  } finally {
+    database?.close();
+  }
+}
+
 /** Running IDE turns. A missing or locked database reads as no turns. */
 export function readIdeSwarmTurns(dbPath: string): IdeSwarmTurn[] {
   let database: NodeSqlite.DatabaseSync | undefined;

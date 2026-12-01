@@ -38,6 +38,7 @@ describe("workingSwarmSessions", () => {
         event({ sessionId: "opened", event: "sessionStart", at: NOW - 5_000 }),
         event({ sessionId: "old", event: "promptSubmit", at: NOW - 90_000 }),
         event({ sessionId: "old", event: "stop", at: NOW - 45_000 }),
+        event({ sessionId: "review", event: "promptSubmit", cwd: "/tmp/agent-peer-x1" }),
       ],
       NOW,
     );

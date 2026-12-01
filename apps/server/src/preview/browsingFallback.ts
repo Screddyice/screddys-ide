@@ -66,41 +66,45 @@ export interface TaggedErrorLike {
 }
 
 export interface PageHint {
-  readonly url?: string | null;
-  readonly title?: string | null;
-  readonly text?: string | null;
+  readonly url?: string | null | undefined;
+  readonly title?: string | null | undefined;
+  readonly text?: string | null | undefined;
 }
 
-export type ChromeOutcome<T = unknown> =
+export type ChromeOutcome<T = unknown, E extends TaggedErrorLike = TaggedErrorLike> =
   | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly error: TaggedErrorLike };
+  | { readonly ok: false; readonly error: E };
 
 export type HypercrawlOutcome =
   | {
       readonly ok: true;
-      readonly url?: string;
-      readonly title?: string;
-      readonly markdown?: string;
+      readonly url?: string | undefined;
+      readonly title?: string | undefined;
+      readonly markdown?: string | undefined;
       readonly data?: unknown;
     }
   | {
       readonly ok: false;
       readonly stuck: StuckReason;
-      readonly error?: TaggedErrorLike;
-      readonly blocked?: boolean;
+      readonly error?: TaggedErrorLike | undefined;
+      readonly blocked?: boolean | undefined;
     };
 
 export type GrokBotOutcome =
   | {
       readonly ok: true;
-      readonly url?: string;
-      readonly title?: string;
-      readonly markdown?: string;
+      readonly url?: string | undefined;
+      readonly title?: string | undefined;
+      readonly markdown?: string | undefined;
       readonly data?: unknown;
-      readonly summary?: string;
-      readonly handedOff?: boolean;
+      readonly summary?: string | undefined;
+      readonly handedOff?: boolean | undefined;
     }
-  | { readonly ok: false; readonly stuck: StuckReason; readonly error?: TaggedErrorLike };
+  | {
+      readonly ok: false;
+      readonly stuck: StuckReason;
+      readonly error?: TaggedErrorLike | undefined;
+    };
 
 export interface BrowseRequest {
   readonly operation: string;
@@ -129,19 +133,19 @@ export interface BrowseChainResult<T = unknown> {
   readonly via: BrowseStep;
   readonly steps: readonly BrowseStep[];
   readonly stuckReasons: readonly StuckReason[];
-  readonly value?: T;
+  readonly value?: T | undefined;
   readonly fallback?: {
-    readonly url?: string;
-    readonly title?: string;
-    readonly markdown?: string;
+    readonly url?: string | undefined;
+    readonly title?: string | undefined;
+    readonly markdown?: string | undefined;
     readonly data?: unknown;
-    readonly summary?: string;
+    readonly summary?: string | undefined;
     readonly note: string;
-    readonly handedOff?: boolean;
+    readonly handedOff?: boolean | undefined;
   };
-  readonly error?: TaggedErrorLike;
-  readonly notified?: boolean;
-  readonly grokBotConfigured?: boolean;
+  readonly error?: TaggedErrorLike | undefined;
+  readonly notified?: boolean | undefined;
+  readonly grokBotConfigured?: boolean | undefined;
 }
 
 export interface BrowsingFallbackDeps<T = unknown> {

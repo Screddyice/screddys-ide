@@ -1,4 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reads the iMessage task ledger and POSTs loopback notify texts.
+// @effect-diagnostics nodeBuiltinImport:off -- Reads the iMessage task ledger.
+// @effect-diagnostics globalFetch:off -- Loopback notify POST shared with browsingFallbackLive.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -15,9 +16,11 @@ import {
   extractMentionedFiles,
   isGenericFollowUp,
 } from "@t3tools/shared/followUpSuggestion";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
@@ -42,7 +45,9 @@ import {
 const LEDGER_NAME = "imessage-task-ledger.json";
 const TERMINAL = new Set(["completed", "failed", "waiting", "interrupted"]);
 
-const affectsContinuation = (event: OrchestrationV2DomainEvent) =>
+const affectsContinuation = (
+  event: OrchestrationV2DomainEvent,
+): event is Extract<OrchestrationV2DomainEvent, { readonly type: "run.updated" }> =>
   event.type === "run.updated" && TERMINAL.has(event.payload.status);
 
 let ledgerCache: { readonly mtimeMs: number; readonly origins: ImessageLedgerOrigin } | null = null;
@@ -79,6 +84,11 @@ async function postPlainNotify(notifyUrl: string, text: string, urgent = false):
   }
 }
 
+class SelfPromptNotifyError extends Schema.TaggedError<SelfPromptNotifyError>()(
+  "SelfPromptNotifyError",
+  { cause: Schema.Defect() },
+) {}
+
 const actedRuns = new Set<string>();
 
 interface TerminalRun {
@@ -112,7 +122,8 @@ const considerRun = Effect.fn("ThreadSelfPromptWorker.consider")(function* (run:
     shell.goal?.objective ??
     selfPromptGoal(shell.title, userMessages[0]?.text);
   const snoozed =
-    shell.snoozedUntil != null && DateTime.toEpochMillis(shell.snoozedUntil) > Date.now();
+    shell.snoozedUntil != null &&
+    DateTime.toEpochMillis(shell.snoozedUntil) > (yield* Clock.currentTimeMillis);
   const pending = shell.pendingRuntimeRequest;
   const waitingOnUser =
     (pending != null && pending.blocking !== false) || shell.status === "waiting";
@@ -162,9 +173,11 @@ const considerRun = Effect.fn("ThreadSelfPromptWorker.consider")(function* (run:
     if (notifyUrl && decision.notify) {
       yield* Effect.tryPromise({
         try: () => postPlainNotify(notifyUrl, decision.notify ?? "", decision.action === "blocked"),
-        catch: (cause) => cause,
+        catch: (cause) => new SelfPromptNotifyError({ cause }),
       }).pipe(
-        Effect.catchAll((cause) => Effect.logWarning("self-prompt.notify-failed", { cause })),
+        Effect.catch((error) =>
+          Effect.logWarning("self-prompt.notify-failed", { cause: error.cause }),
+        ),
       );
     }
     return;

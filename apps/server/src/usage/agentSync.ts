@@ -68,12 +68,17 @@ export function transcriptRoots(
 }
 
 const iso = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
+/** Peer reviews run in throwaway `agent-peer-*` folders: checks on your work, not your agents. */
+export const isPeerReviewFolder = (cwd: string | null | undefined) =>
+  cwd != null && /[\\/]agent-peer-[^\\/]*[\\/]?$/u.test(cwd);
+
 const nonEmpty = (value: string | undefined) => (value?.trim() ? value.trim() : undefined);
 
 /** Sessions still open: working ones for a few hours, idle ones for an hour, newest first. */
 export function agentSessions(
   events: readonly AgentSyncEvent[],
   nowMs: number,
+  screddySessions: ReadonlySet<string> = new Set(),
 ): UsageAgentSession[] {
   const bySession = new Map<string, AgentSyncEvent[]>();
   for (const event of events) {
@@ -99,6 +104,7 @@ export function agentSessions(
       model = nonEmpty(event.model) ?? model;
       if (event.event === "promptSubmit") turns++;
     }
+    if (isPeerReviewFolder(cwd)) continue;
     sessions.push({
       provider: first.provider,
       sessionId: first.sessionId,
@@ -108,6 +114,7 @@ export function agentSessions(
       startedAt: iso(first.at),
       lastEventAt: iso(last.at),
       turns,
+      ...(screddySessions.has(first.sessionId) ? { screddyThread: true } : {}),
       lastMs: last.at,
     });
   }

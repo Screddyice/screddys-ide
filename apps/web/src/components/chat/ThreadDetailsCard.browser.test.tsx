@@ -1,13 +1,14 @@
 import { StrictMode } from "react";
 import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
-import { expect, it } from "vite-plus/test";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
 import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore";
 import { PopoverCreateHandle } from "../ui/popover";
 import { ChatCanvasContext } from "./ChatCanvasContext";
 import { resolveChatCanvasLayout } from "./chatCanvasLayout";
-import { ThreadDetailsCard } from "./ThreadDetailsCard";
+import { ThreadDetailsCard, ThreadDetailsRevealButton } from "./ThreadDetailsCard";
 
 const threadA: ScopedThreadRef = {
   environmentId: EnvironmentId.make("environment"),
@@ -99,6 +100,60 @@ function Card({
     </StrictMode>
   );
 }
+
+it("hides the inline card and remembers that choice", async () => {
+  using fixture = setup();
+  await using screen = await render(<Card threadRef={threadB} inline fixture={fixture} />);
+  await expect.element(page.getByRole("region", { name: "Thread details" })).toBeVisible();
+
+  await screen.getByRole("button", { name: "Hide thread details" }).click();
+
+  await expect
+    .element(page.getByRole("region", { name: "Thread details" }))
+    .not.toBeInTheDocument();
+  expect(
+    selectThreadPanelOpen(
+      useRightPanelStore.getState().threadPanelVisibilityByThreadKey,
+      threadB,
+      "inline",
+    ),
+  ).toBe(false);
+  const saved = JSON.parse(localStorage.getItem("t3code:right-panel-state:v2") ?? "{}") as {
+    state?: {
+      threadPanelVisibilityByThreadKey?: Record<
+        string,
+        { inlineOpen: boolean; popoverOpen: boolean }
+      >;
+    };
+  };
+  expect(saved.state?.threadPanelVisibilityByThreadKey?.[scopedThreadKey(threadB)]).toEqual({
+    inlineOpen: false,
+    popoverOpen: false,
+  });
+});
+
+it("hides an open details popover from the card", async () => {
+  using fixture = setup();
+  await using _screen = await render(<Card threadRef={threadB} inline={false} fixture={fixture} />);
+  await act(() => useRightPanelStore.getState().setThreadPanelOpen(threadB, "popover", true));
+  await expect.element(page.getByText("Details for thread-b")).toBeVisible();
+
+  await page.getByRole("button", { name: "Hide thread details" }).click();
+
+  await expect.element(page.getByText("Details for thread-b")).not.toBeInTheDocument();
+  expect(popoverOpen(threadB)).toBe(false);
+});
+
+it("brings the details card back from the corner button", async () => {
+  const onShow = vi.fn();
+  await using screen = await render(
+    <ThreadDetailsRevealButton shortcutLabel="⌘⇧B" onShow={onShow} />,
+  );
+
+  await screen.getByRole("button", { name: "Show thread details" }).click();
+
+  expect(onShow).toHaveBeenCalledOnce();
+});
 
 it("stays open once opened", async () => {
   using fixture = setup();

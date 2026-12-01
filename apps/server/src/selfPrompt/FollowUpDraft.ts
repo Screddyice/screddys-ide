@@ -7,6 +7,7 @@ import {
   chooseFollowUp,
   type FollowUpSuggestionInput,
 } from "@t3tools/shared/followUpSuggestion";
+import { TextGenerationError } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -37,7 +38,11 @@ const make = Effect.gen(function* () {
     if (input.waitingOnUser) return fallback;
     return yield* Effect.gen(function* () {
       const current = yield* settings.getSettings;
-      yield* Effect.sync(() => NodeFS.mkdirSync(scratch, { recursive: true }));
+      yield* Effect.try({
+        try: () => NodeFS.mkdirSync(scratch, { recursive: true }),
+        catch: (cause) =>
+          new TextGenerationError({ operation: "followUp", detail: "scratch folder", cause }),
+      });
       const reply = yield* textGeneration.generateTranscriptionPostProcessing({
         cwd: scratch,
         prompt: buildFollowUpDraftPrompt(input),
@@ -46,7 +51,7 @@ const make = Effect.gen(function* () {
       return chooseFollowUp(input, reply.transcription);
     }).pipe(
       Effect.timeout("12 seconds"),
-      Effect.catchAll(() => Effect.succeed(fallback)),
+      Effect.orElseSucceed(() => fallback),
     );
   });
   return { suggest } satisfies FollowUpDraftShape;

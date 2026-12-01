@@ -39,10 +39,13 @@ import { formatDayAwareTimestamp } from "../timestampFormat";
 import { SplitThreadButton } from "./chat/SplitThreadButton";
 import { ProviderInstanceIcon } from "./chat/ProviderInstanceIcon";
 import {
+  outsideAgentRows,
   resolveMissionControlThreadStatus,
   type MissionControlThreadStatus,
   missionControlThreadView,
 } from "./MissionControl.logic";
+import { useUsage } from "../state/usage";
+import { useUsageRange } from "./desktop/useUsageRange";
 import { MissionControlAgentActivity } from "./MissionControlAgentActivity.tsx";
 import { MissionControlContextGraph } from "./MissionControlContextGraph.tsx";
 import { MissionControlPriorities } from "./MissionControlPriorities.tsx";
@@ -123,7 +126,12 @@ export function MissionControlPage() {
     typeof window === "undefined"
       ? undefined
       : window.desktopBridge?.getMissionControlAgentActivity;
-  const [outsideRunning, setOutsideRunning] = useState<readonly MissionControlAgentRow[]>([]);
+  const [desktopAgents, setDesktopAgents] = useState<readonly MissionControlAgentRow[]>([]);
+  const { range: usageRange } = useUsageRange();
+  const usage = useUsage(usageRange.month);
+  const outsideRunning = outsideAgentRows(desktopAgents, usage.environments).filter(
+    (row) => row.status === "running",
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Polls the desktop's cached agent feed so the Running tile counts agents working outside Screddy.
   useEffect(() => {
     if (!readAgentActivity) return;
@@ -131,7 +139,7 @@ export function MissionControlPage() {
     const read = () =>
       void readAgentActivity(false).then(
         ({ rows }) => {
-          if (active) setOutsideRunning(rows.filter((row) => row.status === "running"));
+          if (active) setDesktopAgents(rows);
         },
         () => {},
       );

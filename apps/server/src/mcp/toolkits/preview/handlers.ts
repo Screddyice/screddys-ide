@@ -1,3 +1,4 @@
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as FileSystem from "effect/FileSystem";
@@ -70,14 +71,13 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
 ): Effect.fn.Return<
   { result: A; toolIcon?: ToolActivityIcon },
   import("@t3tools/contracts").PreviewAutomationError | OrchestratorMcpFailure,
-  | McpInvocationContext.McpInvocationContext
-  | PreviewAutomationBroker.PreviewAutomationBroker
-  | ServerConfig.ServerConfig
+  McpInvocationContext.McpInvocationContext | PreviewAutomationBroker.PreviewAutomationBroker
 > {
   const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
   const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
   let targetTabId = tabId;
-  const chromeOutcome: ChromeOutcome<A> = yield* broker
+  type InvokeError = import("@t3tools/contracts").PreviewAutomationError | OrchestratorMcpFailure;
+  const chromeOutcome: ChromeOutcome<A, InvokeError> = yield* broker
     .invoke<A>({
       onTargetTab: (resolvedTabId) => {
         targetTabId = resolvedTabId;
@@ -90,8 +90,8 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
     })
     .pipe(
       Effect.match({
-        onSuccess: (value): ChromeOutcome<A> => ({ ok: true, value }),
-        onFailure: (error): ChromeOutcome<A> => ({ ok: false, error }),
+        onSuccess: (value): ChromeOutcome<A, InvokeError> => ({ ok: true, value }),
+        onFailure: (error): ChromeOutcome<A, InvokeError> => ({ ok: false, error }),
       }),
     );
 
@@ -123,21 +123,22 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
   };
 
   if (!isFallbackOperation(operation)) {
-    if (!chromeOutcome.ok) return yield* Effect.fail(chromeOutcome.error);
+    if (!chromeOutcome.ok) return yield* chromeOutcome.error;
     return yield* decorate(chromeOutcome.value);
   }
 
   const url = urlFromInput(input);
   const threadKey = String(scope.thread.threadId);
   const history = getBrowsingFailureHistory();
-  const stuck = chromeStuckReason(chromeOutcome, history, threadKey, Date.now());
+  const nowMs = yield* Clock.currentTimeMillis;
+  const stuck = chromeStuckReason(chromeOutcome, history, threadKey, nowMs);
   if (!stuck) {
     if (chromeOutcome.ok) {
       history.clear(threadKey);
       return yield* decorate(chromeOutcome.value);
     }
-    history.record(threadKey, Date.now());
-    return yield* Effect.fail(chromeOutcome.error);
+    history.record(threadKey, nowMs);
+    return yield* chromeOutcome.error;
   }
 
   const baseDir = yield* Effect.serviceOption(ServerConfig.ServerConfig).pipe(
@@ -158,7 +159,7 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
     catch: (cause) =>
       !chromeOutcome.ok
         ? chromeOutcome.error
-        : new OrchestratorMcpFailure({ code: "internal", message: String(cause) }),
+        : new OrchestratorMcpFailure({ code: "orchestration_error", message: String(cause) }),
   });
 
   if (chain.ok && chain.via === "chrome" && chromeOutcome.ok) {
@@ -177,23 +178,16 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
       ...(chain.fallback.markdown ? { fallbackMarkdown: chain.fallback.markdown } : {}),
       ...(chain.fallback.data !== undefined ? { fallbackData: chain.fallback.data } : {}),
       ...(chain.fallback.handedOff !== undefined ? { handedOff: chain.fallback.handedOff } : {}),
-    } as A;
+    };
+    const pageUrl = fallbackResult.url;
     return {
-      result: fallbackResult,
-      ...(typeof fallbackResult === "object" &&
-      fallbackResult !== null &&
-      typeof (fallbackResult as { url?: unknown }).url === "string" &&
-      /^https?:\/\//i.test((fallbackResult as { url: string }).url)
-        ? {
-            toolIcon: {
-              _tag: "website" as const,
-              pageUrl: (fallbackResult as { url: string }).url,
-            },
-          }
+      result: fallbackResult as unknown as A,
+      ...(typeof pageUrl === "string" && /^https?:\/\//i.test(pageUrl)
+        ? { toolIcon: { _tag: "website" as const, pageUrl } }
         : {}),
     };
   }
-  if (!chromeOutcome.ok) return yield* Effect.fail(chromeOutcome.error);
+  if (!chromeOutcome.ok) return yield* chromeOutcome.error;
   return yield* decorate(chromeOutcome.value);
 });
 

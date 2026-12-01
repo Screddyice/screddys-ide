@@ -4,6 +4,8 @@ import type {
   UsageProviderKind,
 } from "@t3tools/contracts";
 
+import { agentSessionList } from "@t3tools/shared/usageAgentSessions";
+
 import { resolveSidebarThreadStatus } from "./Sidebar.logic";
 
 export type MissionControlThreadStatus =
@@ -119,6 +121,51 @@ export function throughputFromSamples(samples: readonly TokenSample[]): number |
   if (current === undefined) return null;
   const baseline = samples.findLast(({ atMs }) => current.atMs - atMs >= MIN_THROUGHPUT_GAP_MS);
   return tokensPerMinute(baseline ?? null, current);
+}
+
+// Desktop feeds for tools the Agent Sync hooks already report; their sessions come from the hooks.
+const AGENT_SYNC_COVERED = ["claude:", "codex-local:", "cursor-local:"];
+const agentSyncProviders: Partial<
+  Record<UsageProviderKind, readonly [MissionControlAgentProvider, string]>
+> = {
+  claude: ["claude", "Claude Code"],
+  codex: ["openai", "Codex"],
+  cursor: ["cursor", "Cursor"],
+};
+
+/**
+ * Agents working outside Screddy. Claude Code, Codex and Cursor are the Agent Sync sessions the
+ * Usage page lists, minus those running Screddy's own threads; the desktop feeds add only the
+ * sources no hook covers (Grok Build, the cloud accounts and NEBOS).
+ */
+export function outsideAgentRows(
+  desktopRows: readonly MissionControlAgentRow[],
+  environments: Parameters<typeof agentSessionList>[0],
+): MissionControlAgentRow[] {
+  const synced = (agentSessionList(environments)?.rows ?? []).flatMap(
+    (row): MissionControlAgentRow[] => {
+      const provider = agentSyncProviders[row.provider];
+      if (!provider || row.screddyThread) return [];
+      return [
+        {
+          id: `agent-sync:${row.key}`,
+          provider: provider[0],
+          source: `${provider[1]} · ${row.environment}`,
+          title: row.project,
+          detail: [row.model, `${row.turns} ${row.turns === 1 ? "turn" : "turns"}`]
+            .filter(Boolean)
+            .join(" · "),
+          status: row.state === "working" ? "running" : "recent",
+          updatedAt: row.lastEventAt,
+          url: null,
+        },
+      ];
+    },
+  );
+  const uncovered = desktopRows.filter(
+    (row) => !AGENT_SYNC_COVERED.some((prefix) => row.id.startsWith(prefix)),
+  );
+  return [...uncovered, ...synced];
 }
 
 export type ThroughputActivity = "working" | "idle" | "unknown";

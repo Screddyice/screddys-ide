@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Reads a local config and token files, then POSTs to configured endpoints.
+// @effect-diagnostics globalFetch:off globalTimers:off -- Promise-based browsing chain outside Effect.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -168,7 +169,7 @@ export async function callHypercrawl(
     }
     const body = (await response.json()) as Record<string, unknown>;
     const result = unwrapMcpResult(body);
-    if (result.blocked) return { ok: false, stuck: "blocked-page", blocked: true };
+    if (!result.ok && result.blocked) return { ok: false, stuck: "blocked-page", blocked: true };
     if (!result.ok) return { ok: false, stuck: result.stuck ?? "timeout" };
     return result;
   } catch (error) {

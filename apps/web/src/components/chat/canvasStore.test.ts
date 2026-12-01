@@ -69,6 +69,60 @@ describe("chat canvas model", () => {
     expect(model.detailsCardMode).toBe("inline");
   });
 
+  it("returns the chat lane to its full width when the details card is hidden", () => {
+    const width = 1100;
+    const measured = { threadRef, width: 280, fullContentHeight: 320 };
+    const open = resolveChatCanvasModel({
+      measurements: measurements(width),
+      detailsCardMeasurement: measured,
+      threadRef,
+      preview: null,
+      detailsCardInlineOpen: true,
+    });
+    const hidden = resolveChatCanvasModel({
+      measurements: measurements(width),
+      detailsCardMeasurement: measured,
+      threadRef,
+      preview: null,
+      detailsCardInlineOpen: false,
+    });
+    const clear = resolveChatCanvasModel({
+      measurements: measurements(width),
+      detailsCardMeasurement: null,
+      threadRef,
+      preview: null,
+      detailsCardInlineOpen: true,
+    });
+    expect(open.layout.chat.width).toBeLessThan(clear.layout.chat.width);
+    expect(hidden.layout.chat).toEqual(clear.layout.chat);
+  });
+
+  it("keeps the details card below a reserved top inset", () => {
+    const model = resolveChatCanvasModel({
+      measurements: measurements(1400),
+      detailsCardMeasurement: null,
+      threadRef,
+      preview: null,
+      detailsCardInlineOpen: true,
+      minimumTopInset: 40,
+    });
+    expect(model.detailsCardTopInset).toBe(40);
+    expect(model.detailsCardPlacement?.y).toBe(52);
+
+    const belowFindBar = resolveChatCanvasModel({
+      measurements: {
+        ...measurements(1400),
+        findBar: { left: 0, right: 280, bottom: 80 },
+      },
+      detailsCardMeasurement: null,
+      threadRef,
+      preview: null,
+      detailsCardInlineOpen: true,
+      minimumTopInset: 40,
+    });
+    expect(belowFindBar.detailsCardTopInset).toBe(80);
+  });
+
   it("keeps state identity when a measurement repeats", () => {
     const store = createChatCanvasStore();
     store.getState().setMeasurements(measurements(1400));
