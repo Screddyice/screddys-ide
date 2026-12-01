@@ -43,7 +43,12 @@ vi.mock("../../state/entities", () => ({
   useAnyEnvironmentHiding: () => false,
   useHiddenThreadKeys: () => new Set(),
   useProjects: () => [
-    { id: projectRef.projectId, environmentId: projectRef.environmentId, title: "Workspace" },
+    {
+      id: projectRef.projectId,
+      environmentId: projectRef.environmentId,
+      title: "Workspace",
+      workspaceRoot: "/Users/test/workspace",
+    },
   ],
 }));
 vi.mock("../../state/shell", () => ({
@@ -60,6 +65,9 @@ vi.mock("../../state/environments", () => ({
 }));
 vi.mock("../../state/session", () => ({
   useEnvironmentsWithScope: () => new Set([projectRef.environmentId]),
+}));
+vi.mock("../../hooks/useEnsureProjectFolder", () => ({
+  useEnsureProjectFolder: () => async () => projectRef.projectId,
 }));
 vi.mock("../../hooks/useHandleNewThread", () => ({
   useNewThreadHandler: () => async () => {
