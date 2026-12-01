@@ -401,6 +401,61 @@ it.effect("routes full projection reads to readers and retains uncommitted write
   }).pipe(Effect.provide(ProjectionStore.layer.pipe(Layer.provideMerge(layerReaderDatabase)))),
 );
 
+it.effect("shells total the tokens every provider turn used", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* addRolledBackRecoveryCandidate("token-total");
+    const now = yield* DateTime.now;
+    const usages = [
+      {
+        usageScope: "main_agent" as const,
+        usageStatus: "complete" as const,
+        inputTokens: 100,
+        outputTokens: 20,
+        hasSubagents: true,
+        otherUsage: { inputTokens: 5, outputTokens: 1 },
+      },
+      {
+        usageScope: "main_agent" as const,
+        usageStatus: "partial" as const,
+        outputTokens: 7,
+        hasSubagents: false,
+      },
+    ];
+    for (const [index, turnTokenUsage] of usages.entries()) {
+      yield* store.apply({
+        id: EventId.make(`event:token-total:${index}`),
+        type: "provider-turn.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: ProviderTurnId.make(`turn:token-total:${index}`),
+          providerThreadId: ProviderThreadId.make("provider-thread:token-total"),
+          nodeId: NodeId.make("node:token-total"),
+          runAttemptId: null,
+          nativeTurnRef: null,
+          ordinal: index + 1,
+          status: "completed",
+          startedAt: now,
+          completedAt: now,
+          turnTokenUsage,
+        },
+      });
+    }
+    const snapshotShell = (yield* store.getShellSnapshot()).threads.find(
+      (thread) => thread.id === threadId,
+    );
+    const threadShell = yield* store.getThreadShell(threadId);
+    const memoryShell = ProjectionStore.threadShellFromProjection(
+      yield* store.getThreadProjection(threadId),
+    );
+    assert.deepEqual(
+      [snapshotShell?.totalTokens, threadShell?.totalTokens, memoryShell.totalTokens],
+      [133, 133, 133],
+    );
+  }).pipe(Effect.provide(ProjectionStore.layer.pipe(Layer.provideMerge(layerReaderDatabase)))),
+);
+
 it.effect("record reads restrict provider histories to delivery identities", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;

@@ -2165,6 +2165,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   goal: Schema.optional(Schema.NullOr(OrchestrationV2ProviderGoal)),
   itemCount: NonNegativeInt,
   visibleItemCount: NonNegativeInt,
+  /** Tokens the thread's provider turns used, input (with cache) plus output; absent when unknown. */
+  totalTokens: Schema.optional(NonNegativeInt),
   createdAt: Schema.DateTimeUtc,
   updatedAt: Schema.DateTimeUtc,
   archivedAt: Schema.NullOr(Schema.DateTimeUtc),

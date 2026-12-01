@@ -3455,6 +3455,7 @@ export default function ChatView(props: ChatViewProps) {
               isServerThread={isServerThread}
               activeThreadTitle={activeThread.title}
               activeThreadLinkOrigin={activeThreadShell?.linkOrigin?.label ?? null}
+              activeThreadTotalTokens={activeThreadShell?.totalTokens}
               activeProject={activeProject ?? null}
               parentThreadLink={headerParentThreadLink}
               splitPaneControls={

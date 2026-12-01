@@ -22,6 +22,7 @@ import {
   type ReactNode,
 } from "react";
 import { isTrailingDoubleClick } from "../Sidebar.logic";
+import { formatCount, formatTokens } from "@t3tools/shared/usageFormat";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -55,6 +56,7 @@ interface ChatHeaderProps {
   activeThreadId: ThreadId;
   activeThreadTitle: string;
   activeThreadLinkOrigin?: string | null | undefined;
+  activeThreadTotalTokens?: number | undefined;
   isServerThread: boolean;
   activeProject: EnvironmentProject | null;
   parentThreadLink: { threadId: ThreadId; title: string } | null;
@@ -76,11 +78,29 @@ function resolveRenameCommit(input: {
   return { action: "commit", title: trimmed };
 }
 
+function ThreadTokenTotal({ tokens }: { readonly tokens: number }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span className="shrink-0 whitespace-nowrap text-muted-foreground text-xs tabular-nums" />
+        }
+      >
+        {formatTokens(tokens)} tokens
+      </TooltipTrigger>
+      <TooltipPopup side="top">
+        {formatCount(tokens)} tokens used in this thread, input (including cache) plus output.
+      </TooltipPopup>
+    </Tooltip>
+  );
+}
+
 export const ChatHeader = memo(function ChatHeader({
   activeThreadEnvironmentId,
   activeThreadId,
   activeThreadTitle,
   activeThreadLinkOrigin,
+  activeThreadTotalTokens,
   isServerThread,
   activeProject,
   parentThreadLink,
@@ -437,6 +457,9 @@ export const ChatHeader = memo(function ChatHeader({
                 Started by an agent on {activeThreadLinkOrigin} through a linked environment.
               </TooltipPopup>
             </Tooltip>
+          ) : null}
+          {renamingTitle === null && activeThreadTotalTokens ? (
+            <ThreadTokenTotal tokens={activeThreadTotalTokens} />
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
