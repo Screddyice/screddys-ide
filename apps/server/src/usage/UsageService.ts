@@ -1303,7 +1303,7 @@ export const make = Effect.gen(function* () {
         }
       }
       // A finished session matters only for the tokens its last reply adds to the window.
-      if (finishing && !(rates !== null && rates.burnTokensPerSecond > 0)) continue;
+      if (finishing && !(rates !== null && (rates.burnTokensPerSecond ?? 0) > 0)) continue;
       if (
         format !== undefined &&
         rates === null &&

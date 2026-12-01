@@ -42,7 +42,10 @@ function withBranch(
   return `${labeled}/${namedBranch}`;
 }
 
-function hookNameOf(input: { hookName?: string | null; title?: string | null }): string {
+function hookNameOf(input: {
+  hookName?: string | null | undefined;
+  title?: string | null | undefined;
+}): string {
   return trimOrEmpty(input.hookName) || trimOrEmpty(input.title) || "hook";
 }
 

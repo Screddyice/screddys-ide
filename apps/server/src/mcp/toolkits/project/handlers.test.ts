@@ -15,6 +15,7 @@ import {
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -738,7 +739,7 @@ it.effect("a hook check reuses the originating thread instead of opening a new c
             instanceId: ProviderInstanceId.make("claudeAgent"),
             model: "claude-opus",
           },
-          updatedAt: new Date("2026-11-30T20:00:00.000Z"),
+          updatedAt: DateTime.makeUnsafe("2026-11-30T20:00:00.000Z"),
         } as unknown as OrchestrationV2ThreadShell,
       ],
     });
@@ -786,7 +787,7 @@ it.effect("a hook check without an originating thread opens a descriptively name
           title: "JEV tool check",
           branch: "main",
           worktreePath: "/projects/client-target",
-          updatedAt: new Date("2026-11-30T20:00:00.000Z"),
+          updatedAt: DateTime.makeUnsafe("2026-11-30T20:00:00.000Z"),
         } as unknown as OrchestrationV2ThreadShell,
       ],
     });

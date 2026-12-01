@@ -235,7 +235,7 @@ export type ProjectionSettlementCandidate = Pick<
   Pick<OrchestrationV2AppThread, "lastSnoozeWakeAt"> & {
     readonly latestUserAuthoredMessageAt: DateTime.Utc | null;
     /** Text of the latest run's last assistant message; absent when not loaded. */
-    readonly latestRunFinalAssistantText?: string | null;
+    readonly latestRunFinalAssistantText?: string | null | undefined;
   };
 
 const ProjectionCheckpointContext = Schema.Struct({

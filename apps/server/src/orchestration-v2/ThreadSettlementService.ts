@@ -247,7 +247,7 @@ export function resolveDoneReason(input: {
   if (
     threadNeedsYou({
       lastAssistantText: thread.latestRunFinalAssistantText,
-      hasActionableProposedPlan: thread.hasActionableProposedPlan === true,
+      hasActionableProposedPlan: false,
       status: thread.status,
       runFinished: true,
     })

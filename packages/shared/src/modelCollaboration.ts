@@ -42,9 +42,9 @@ function isGenericThreadTitle(title: string): boolean {
 
 /** A person-facing name for one side of a handoff: "Codex" or "Supervisor (Opus)". */
 export function collaborationPartyName(input: {
-  readonly modelSlug?: string | null;
-  readonly modelLabel?: string | null;
-  readonly threadTitle?: string | null;
+  readonly modelSlug?: string | null | undefined;
+  readonly modelLabel?: string | null | undefined;
+  readonly threadTitle?: string | null | undefined;
 }): string {
   const model =
     input.modelLabel?.trim() || collaborationModelName(input.modelSlug) || "Another model";
@@ -86,17 +86,17 @@ export function firstMeaningfulLine(text: string, maxLength = 160): string {
 export interface CollaborationHandoffInput {
   readonly kind: CollaborationHandoffKind;
   readonly preview: string;
-  readonly reason?: string | null;
+  readonly reason?: string | null | undefined;
   readonly sender?: {
-    readonly modelSlug?: string | null;
-    readonly modelLabel?: string | null;
-    readonly threadTitle?: string | null;
-    readonly checkRole?: Exclude<CollaborationCheckRole, "primary"> | null;
+    readonly modelSlug?: string | null | undefined;
+    readonly modelLabel?: string | null | undefined;
+    readonly threadTitle?: string | null | undefined;
+    readonly checkRole?: Exclude<CollaborationCheckRole, "primary"> | null | undefined;
   };
   readonly receiver?: {
-    readonly modelSlug?: string | null;
-    readonly modelLabel?: string | null;
-    readonly threadTitle?: string | null;
+    readonly modelSlug?: string | null | undefined;
+    readonly modelLabel?: string | null | undefined;
+    readonly threadTitle?: string | null | undefined;
   };
 }
 

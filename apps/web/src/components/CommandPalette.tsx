@@ -831,7 +831,7 @@ function OpenCommandPaletteDialog(props: {
 
   const openingOrderThreadItems = useOrderWhileOpen(
     (() => {
-      const isScratch = (project: CommandPaletteProject) =>
+      const isScratch = (project: Pick<CommandPaletteProject, "environmentId" | "workspaceRoot">) =>
         isScratchProject(project, scratchWorkspaceRootFor(project.environmentId));
       const currentEntry =
         currentProjectId === null

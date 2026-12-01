@@ -680,7 +680,14 @@ type ThreadStatusInput = Pick<
   lastVisitedAt?: string | null | undefined;
   pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"] | undefined;
   blockedOnThreadWait?: boolean | undefined;
-  source?: Pick<SidebarThreadSummary["source"], "latestVisibleMessage">;
+  source?:
+    | {
+        readonly latestVisibleMessage: Pick<
+          NonNullable<SidebarThreadSummary["source"]["latestVisibleMessage"]>,
+          "role" | "text"
+        > | null;
+      }
+    | undefined;
 };
 
 // Read at event time: subscribing Sidebar to terminal or modifier state re-renders every row.
@@ -948,15 +955,23 @@ export function shouldRecedeSidebarThread(input: {
 
 type SidebarThreadStatusInput = Pick<
   SidebarThreadSummary,
-  | "hasPendingApprovals"
-  | "hasPendingUserInput"
-  | "pendingSubagentRequest"
-  | "pendingGuestMessageCount"
-  | "runtime"
-  | "blockedOnThreadWait"
-  | "latestRun"
+  "hasPendingApprovals" | "hasPendingUserInput" | "runtime"
 > & {
-  readonly source?: Pick<SidebarThreadSummary["source"], "latestVisibleMessage">;
+  readonly pendingSubagentRequest?: SidebarThreadSummary["pendingSubagentRequest"] | undefined;
+  readonly pendingGuestMessageCount?: number | undefined;
+  readonly blockedOnThreadWait?: boolean | undefined;
+  readonly latestRun?:
+    | Pick<NonNullable<SidebarThreadSummary["latestRun"]>, "status">
+    | null
+    | undefined;
+  readonly source?:
+    | {
+        readonly latestVisibleMessage: Pick<
+          NonNullable<SidebarThreadSummary["source"]["latestVisibleMessage"]>,
+          "role" | "text"
+        > | null;
+      }
+    | undefined;
 };
 
 function threadNeedsYouFromReply(thread: SidebarThreadStatusInput): boolean {
