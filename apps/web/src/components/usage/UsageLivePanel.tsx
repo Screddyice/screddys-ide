@@ -1,3 +1,4 @@
+import { agentSessionList } from "@t3tools/shared/usageAgentSessions";
 import { formatCount, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
 
 import { useEnvironmentProviders } from "../../state/environments";
@@ -28,6 +29,8 @@ export function UsageLivePanel() {
   const { snapshot, rate, environments } = useLiveTokenUsage(usagePlans(useEnvironmentProviders()));
   if (!snapshot) return null;
   const { today, topModel } = snapshot;
+  const sessions = agentSessionList(environments);
+  const nothingRunning = rate === 0 && sessions !== null && sessions.working === 0;
   return (
     <section aria-label="Usage right now" className="flex flex-col gap-3">
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
@@ -45,7 +48,13 @@ export function UsageLivePanel() {
         <Figure
           label="Throughput"
           value={rate === null ? "Measuring…" : `${formatTokens(rate)}/min`}
-          detail={rate === null ? "Ready after a minute" : "Over the last minute"}
+          detail={
+            rate === null
+              ? "Ready after a minute"
+              : nothingRunning
+                ? "Nothing running"
+                : "Over the last minute"
+          }
         />
         <Figure label="This week" value={formatTokens(snapshot.week.totalTokens)} />
         <Figure

@@ -3,12 +3,12 @@ import { useEffect, useEffectEvent } from "react";
 
 import { useUsage } from "../../state/usage";
 import { buildDesktopUsageSnapshot } from "./desktopUsageSnapshot";
-import { useTokenThroughput } from "./useTokenThroughput";
+import { observeTokenThroughput } from "./observeTokenThroughput";
 import { useUsageRange } from "./useUsageRange";
 
 const REFRESH_MS = 60_000;
 
-/** The menu bar's usage report, throughput and the reads behind them, re-read every minute while mounted. */
+/** The menu bar's usage totals, re-read every minute while mounted. Throughput shares that series. */
 export function useLiveTokenUsage(plans?: ReadonlyMap<UsageProviderKind, string>) {
   const { range, rollOver } = useUsageRange();
   const { environments, refresh } = useUsage(range.month);
@@ -18,7 +18,7 @@ export function useLiveTokenUsage(plans?: ReadonlyMap<UsageProviderKind, string>
     range.weekStart,
     plans,
   );
-  const rate = useTokenThroughput(environments, snapshot?.today.totalTokens ?? null);
+  const rate = observeTokenThroughput(environments, snapshot?.today.totalTokens ?? null);
   const requestRefresh = useEffectEvent(() => {
     // Midnight or a time zone change moves "today", even while nothing can be read.
     const next = rollOver();
