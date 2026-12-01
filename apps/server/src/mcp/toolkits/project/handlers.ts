@@ -14,6 +14,10 @@ import * as Schema from "effect/Schema";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
+import {
+  decideHookThreadLaunch,
+  hookTargetLabel,
+} from "../../../orchestration-v2/hookThreadLaunch.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
@@ -225,15 +229,92 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             )?.supportedRuntimeModes,
           });
         }
+        const workspaceStrategy = input.workspaceStrategy ?? { type: "root" };
+        const hookBranch = workspaceStrategy.branch ?? caller?.branch ?? null;
+        const hookWorktreePath =
+          workspaceStrategy.type === "existing_worktree"
+            ? workspaceStrategy.worktreePath
+            : (caller?.worktreePath ?? null);
+        let launchTitle = input.title;
+        if (!replaying && (input.attachments ?? []).length === 0) {
+          const project = yield* readProject;
+          const shells = yield* context.threads
+            .listProjectThreads({ projectId, includeSubagents: false })
+            .pipe(Effect.mapError(unavailable));
+          const decision = decideHookThreadLaunch({
+            hookName: input.hookName,
+            title: input.title,
+            message: input.message ?? "",
+            projectId,
+            branch: hookBranch,
+            worktreePath: hookWorktreePath,
+            target:
+              input.hookTarget ??
+              hookTargetLabel({
+                projectTitle: project?.title,
+                workspaceRoot: project?.workspaceRoot,
+                branch: hookBranch,
+              }),
+            callerThreadId: caller?.id,
+            candidates: shells.map((shell) => ({
+              id: shell.id,
+              projectId: shell.projectId,
+              title: shell.title,
+              branch: shell.branch,
+              worktreePath: shell.worktreePath,
+              updatedAtMs: DateTime.toEpochMillis(shell.updatedAt),
+            })),
+          });
+          if (decision.action === "reuse") {
+            const sent = yield* context.threads
+              .sendToThread({
+                projectId,
+                commandId,
+                threadId: ThreadId.make(decision.threadId),
+                messageId,
+                text: decision.text,
+                attachments: [],
+                mode: "queue",
+                createdBy: "agent",
+                creationSource: "mcp",
+                ...(caller === undefined ? {} : { senderThreadId: caller.id }),
+              })
+              .pipe(
+                Effect.mapError((error) =>
+                  error._tag === "ThreadManagementProviderInstanceDisabledError"
+                    ? new OrchestratorMcpFailure({
+                        code: "invalid_request",
+                        message: error.message,
+                      })
+                    : unavailable(),
+                ),
+              );
+            return {
+              threadId: sent.projection.thread.id,
+              link: McpInvocationContext.threadLinkFor(
+                scope,
+                sent.projection.thread.id,
+                sent.projection.thread.title,
+              ),
+              projectId: sent.projection.thread.projectId,
+              modelSelection: sent.projection.thread.modelSelection,
+              runId: sent.run.id,
+              status: sent.run.status,
+            };
+          }
+          if (decision.action === "create") {
+            launchTitle = decision.title;
+          }
+        }
         const result = yield* ThreadMessageIntake.launchThread({
           commandId,
           threadId,
           projectId,
-          title: input.title,
+          title: launchTitle,
           modelSelection,
           runtimeMode: startedRuntimeMode,
           interactionMode,
-          workspaceStrategy: input.workspaceStrategy ?? { type: "root" },
+          workspaceStrategy,
           ...(input.message === undefined && attachments.length === 0
             ? {}
             : {
