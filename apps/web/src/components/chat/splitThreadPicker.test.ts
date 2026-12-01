@@ -107,3 +107,11 @@ it("files only settled threads under Settled and keeps ones that need you out", 
   expect(isSplitPickerThreadSettled(done)).toBe(true);
   expect(isSplitPickerThreadSettled(approval)).toBe(false);
 });
+
+it("leaves the iMessage texting chat out of every group", () => {
+  const texting = thread("Texting assistant", { settledOverride: "settled" });
+  const textingActive = thread("texting assistant ");
+  const work = thread("Texting assistant onboarding copy");
+  const groups = groupSplitPickerThreads([texting, textingActive, work]);
+  expect([...groups.working, ...groups.active, ...groups.settled]).toEqual([work]);
+});
