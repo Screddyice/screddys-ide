@@ -2274,6 +2274,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     enabled: canOperateThread && settings.composerPromptSuggestionsEnabled,
     environmentId,
     thread: activeThread,
+    threadRef: routeThreadRef,
     latestRun: activeThread?.latestRun ?? activeLatestRun,
     runs: activeThreadRuns,
     timeline: promptHistoryEntries,

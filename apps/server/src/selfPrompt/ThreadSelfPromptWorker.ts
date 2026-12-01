@@ -9,6 +9,12 @@ import {
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
+import {
+  chooseFollowUp,
+  extractErrorLines,
+  extractMentionedFiles,
+  isGenericFollowUp,
+} from "@t3tools/shared/followUpSuggestion";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -21,6 +27,7 @@ import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as FollowUpDraft from "./FollowUpDraft.ts";
 import * as SelfPromptJudge from "./SelfPromptJudge.ts";
 import { selfPromptGoal, sha } from "./SelfPromptCore.ts";
 import {
@@ -97,6 +104,9 @@ const considerRun = Effect.fn("ThreadSelfPromptWorker.consider")(function* (run:
     .filter((message) => isSelfPromptMessageId(message.id))
     .slice(-4)
     .map((message) => sha(message.text));
+  const lastUser = userMessages.at(-1)?.text ?? null;
+  const files = [...extractMentionedFiles(lastAssistant), ...extractMentionedFiles(lastUser)];
+  const errors = extractErrorLines(lastAssistant ?? "");
   const goal =
     origins.goals.get(run.threadId) ??
     shell.goal?.objective ??
@@ -104,6 +114,19 @@ const considerRun = Effect.fn("ThreadSelfPromptWorker.consider")(function* (run:
   const snoozed =
     shell.snoozedUntil != null && DateTime.toEpochMillis(shell.snoozedUntil) > Date.now();
   const pending = shell.pendingRuntimeRequest;
+  const waitingOnUser =
+    (pending != null && pending.blocking !== false) || shell.status === "waiting";
+  const draftInput = {
+    goal,
+    title: shell.title,
+    lastAssistant,
+    lastUserPrompt: lastUser,
+    hasActivePlan: shell.hasActionableProposedPlan,
+    files,
+    errors,
+    waitingOnUser,
+    runFailed: run.status === "failed" || run.status === "interrupted",
+  };
   const decision = decideContinuation({
     title: shell.title,
     goal,
@@ -117,9 +140,13 @@ const considerRun = Effect.fn("ThreadSelfPromptWorker.consider")(function* (run:
     providerGoalComplete: shell.goal?.status === "complete",
     lastAssistantText: lastAssistant,
     previousAssistantText: previousAssistant,
+    lastUserPrompt: lastUser,
     consecutiveSelfPrompts: countTrailingSelfPrompts(userMessages.map((message) => message.id)),
     recentSelfPromptShas: recentShas,
     hasActivePlan: shell.hasActionableProposedPlan,
+    files,
+    errors,
+    changedFiles: files.length > 0,
   });
   if (decision.action === "skip" || decision.action === "done") {
     actedRuns.add(run.id);
@@ -143,12 +170,16 @@ const considerRun = Effect.fn("ThreadSelfPromptWorker.consider")(function* (run:
     return;
   }
   if (decision.action !== "continue" || !decision.baseline) return;
+  const followUpDraft = yield* FollowUpDraft.FollowUpDraft;
+  const suggested = yield* followUpDraft.suggest(draftInput);
+  const baseline = suggested ?? decision.baseline;
+  if (!baseline || recentShas.includes(sha(baseline))) return;
   const selfPrompt = yield* SelfPromptJudge.SelfPromptJudge;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const choice = yield* selfPrompt.choose({
     site: "thread_continuation",
     goal,
-    baseline: decision.baseline,
+    baseline,
     route: {
       instanceId: shell.providerInstanceId,
       model: shell.modelSelection.model,
@@ -156,6 +187,8 @@ const considerRun = Effect.fn("ThreadSelfPromptWorker.consider")(function* (run:
     },
     threadId: run.threadId,
   });
+  const text = chooseFollowUp(draftInput, choice.text) ?? baseline;
+  if (!text || isGenericFollowUp(text)) return;
   const identity = selfPromptCommandId(run.threadId, run.id);
   actedRuns.add(run.id);
   yield* threads.dispatch({
@@ -163,7 +196,7 @@ const considerRun = Effect.fn("ThreadSelfPromptWorker.consider")(function* (run:
     commandId: CommandId.make(identity),
     messageId: MessageId.make(identity),
     threadId: run.threadId,
-    text: choice.text,
+    text,
     attachments: [],
     dispatchMode: { type: "start_immediately" },
     createdBy: "agent",
