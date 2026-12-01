@@ -33,8 +33,7 @@ describe("decideContinuation", () => {
   it("continues an iMessage-origin chat toward the stated goal", () => {
     const decision = decideContinuation(base());
     expect(decision.action).toBe("continue");
-    expect(decision.baseline).toContain("Unlock Bitwarden on this Mac");
-    expect(decision.baseline).toContain("store the API key in the Keychain");
+    expect(decision.baseline).toBe("Store the Bitwarden API key in the Keychain.");
   });
 
   it("never auto-sends a manual IDE thread", () => {
@@ -105,6 +104,34 @@ describe("decideContinuation", () => {
     expect(decideContinuation(base({ settled: true })).action).toBe("skip");
     expect(decideContinuation(base({ snoozed: true })).action).toBe("skip");
     expect(decideContinuation(base({ status: "idle" })).action).toBe("skip");
+  });
+
+  it("sends a concrete billing action instead of a generic continue", () => {
+    const decision = decideContinuation(
+      base({
+        title: "Billing date parsing",
+        goal: "Fix the November invoice totals",
+        lastAssistantText:
+          "The billing suite is red. `src/billing/date.ts` throws when parsing 29 Feb in a non-leap year, and `src/billing/billing.test.ts` fails with `Expected 2024-02-29, received Invalid Date`. I have not changed the parser yet.",
+        files: ["src/billing/date.ts", "src/billing/billing.test.ts"],
+        errors: ["Expected 2024-02-29, received Invalid Date"],
+      }),
+    );
+    expect(decision.action).toBe("continue");
+    expect(decision.baseline).toBe("Run the failing billing tests and fix the date parsing.");
+    expect(decision.baseline).not.toMatch(/continue|keep going/i);
+  });
+
+  it("does not invent a generic follow-up when there is no concrete next action", () => {
+    const decision = decideContinuation(
+      base({
+        goal: null,
+        title: "Thread notes",
+        lastAssistantText: "Here is a summary of the options.",
+      }),
+    );
+    expect(decision.action).toBe("skip");
+    expect(decision.baseline).toBeUndefined();
   });
 });
 
