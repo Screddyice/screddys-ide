@@ -117,9 +117,7 @@ describe("localPromptSuggestion", () => {
         goal: { objective: "Unlock Bitwarden on this Mac", status: "active" },
       },
     );
-    expect(suggestion).toBe(
-      "Continue toward this goal: Unlock Bitwarden on this Mac. Next, store the API key in the Keychain.",
-    );
+    expect(suggestion).toBe("Store the Bitwarden API key in the Keychain.");
   });
 
   it("offers no suggestion when the assistant is asking the user a question", () => {
