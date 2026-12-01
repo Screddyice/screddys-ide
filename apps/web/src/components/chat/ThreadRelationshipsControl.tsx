@@ -534,11 +534,16 @@ export function ThreadRelationshipsPanel(props: {
   // Omitted and archived threads remain reachable; only a settled lookup proves one is gone.
   const visibleRelationships = relationshipRows.filter(
     ({ threadId, edge }) =>
-      edge.kind === "subagent" ||
-      !unlistedThreadIds.includes(threadId) ||
-      !threadTitles.isSuccess ||
-      threadTitles.isPending ||
-      Object.hasOwn(resolvedThreadTitles, threadId),
+      graph.nodes.get(threadId)?.thread?.lineage.checkRole === undefined &&
+      (edge.kind === "subagent"
+        ? (projection?.subagents ?? []).find((agent) => agent.childThreadId === threadId)
+            ?.checkRole === undefined
+        : true) &&
+      (edge.kind === "subagent" ||
+        !unlistedThreadIds.includes(threadId) ||
+        !threadTitles.isSuccess ||
+        threadTitles.isPending ||
+        Object.hasOwn(resolvedThreadTitles, threadId)),
   );
   const canDetach = projection ? canDetachThreadProviderSession(projection) : false;
 
@@ -556,6 +561,7 @@ export function ThreadRelationshipsPanel(props: {
   });
   const { remoteActive = [], remotePrevious = [] } = groupBy(
     (projection?.subagents ?? [])
+      .filter((agent) => agent.checkRole === undefined)
       .filter((agent): agent is RemoteSubagent => agent.remoteChild !== undefined)
       .map((remote) => ({ remote })),
     ({ remote }) => (isFinishedAgentStatus(remote.status) ? "remotePrevious" : "remoteActive"),

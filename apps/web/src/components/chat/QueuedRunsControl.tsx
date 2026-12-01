@@ -10,6 +10,11 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import {
+  QUEUED_HANDOFF_ACTION_TOOLTIPS,
+  collaborationHandoffPresentation,
+} from "@t3tools/shared/modelCollaboration";
+
+import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
@@ -329,6 +334,7 @@ export function QueuedRunsControl({
             >
               <QueuedMessage
                 environmentId={props.environmentId}
+                threadId={props.threadId}
                 message={item.message}
                 previewText={previewText}
                 thumbnails={item.thumbnails}
@@ -354,7 +360,12 @@ export function QueuedRunsControl({
                       </Button>
                     </TooltipTrigger>
                     <TooltipPopup>
-                      {`${sendHint}${item.serverIndex === 0 && props.steerShortcutLabel ? ` (${props.steerShortcutLabel})` : ""}`}
+                      {item.message &&
+                      resolveUserMessagePresentation(item.message).attribution === "agent"
+                        ? action === "stop-and-send"
+                          ? QUEUED_HANDOFF_ACTION_TOOLTIPS.stopAndSend
+                          : QUEUED_HANDOFF_ACTION_TOOLTIPS.sendNow
+                        : `${sendHint}${item.serverIndex === 0 && props.steerShortcutLabel ? ` (${props.steerShortcutLabel})` : ""}`}
                     </TooltipPopup>
                   </Tooltip>
                 )}
@@ -407,7 +418,10 @@ export function QueuedRunsControl({
                       </TooltipTrigger>
                       <TooltipPopup>
                         {props.editBlockedReason ??
-                          `Edit in the composer${item.serverIndex === queued.length - 1 && props.editShortcutLabel ? ` (${props.editShortcutLabel})` : ""}`}
+                          (item.message &&
+                          resolveUserMessagePresentation(item.message).attribution === "agent"
+                            ? QUEUED_HANDOFF_ACTION_TOOLTIPS.edit
+                            : `Edit in the composer${item.serverIndex === queued.length - 1 && props.editShortcutLabel ? ` (${props.editShortcutLabel})` : ""}`)}
                       </TooltipPopup>
                     </Tooltip>
                     <Tooltip>
@@ -426,7 +440,12 @@ export function QueuedRunsControl({
                       >
                         <XIcon />
                       </TooltipTrigger>
-                      <TooltipPopup>Remove from queue</TooltipPopup>
+                      <TooltipPopup>
+                        {item.message &&
+                        resolveUserMessagePresentation(item.message).attribution === "agent"
+                          ? QUEUED_HANDOFF_ACTION_TOOLTIPS.dismiss
+                          : "Remove from queue"}
+                      </TooltipPopup>
                     </Tooltip>
                   </>
                 )}
@@ -465,6 +484,7 @@ type QueuedRunMessage = NonNullable<ThreadQueueProjection["messages"][number]>;
 /** A queued turn wears its sent form's attribution; only the dashed edge and controls differ. */
 function QueuedMessage(props: {
   readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
   readonly message: QueuedRunMessage | undefined;
   readonly previewText: string;
   readonly thumbnails: ReadonlyArray<QueuedRowThumbnail>;
@@ -484,18 +504,42 @@ function QueuedMessage(props: {
       ? { environmentId: props.environmentId, threadId: senderThreadId }
       : null,
   );
+  const receiverShell = useQuietThreadShell(
+    attribution === "agent"
+      ? { environmentId: props.environmentId, threadId: props.threadId }
+      : null,
+  );
+  const handoff =
+    attribution === "agent"
+      ? collaborationHandoffPresentation({
+          kind: senderShell?.lineage?.checkRole !== undefined ? "check-result" : "queued",
+          preview: props.previewText,
+          sender: {
+            modelSlug: senderShell?.modelSelection?.model,
+            threadTitle: senderShell?.title,
+            checkRole: senderShell?.lineage?.checkRole,
+          },
+          receiver: {
+            modelSlug: receiverShell?.modelSelection?.model,
+            threadTitle: receiverShell?.title,
+          },
+        })
+      : null;
+  const isHiddenCheck = senderShell?.lineage?.checkRole !== undefined;
   const fold =
     attribution === "automation"
       ? {
           icon: CalendarClockIcon,
           label: "Automation",
           summary: taskTitle ?? props.previewText.split(/\r?\n/, 1)[0] ?? "",
+          badge: undefined as string | undefined,
         }
-      : attribution === "agent"
+      : attribution === "agent" && handoff !== null
         ? {
             icon: MessagesSquareIcon,
-            label: senderShell?.title.trim() || "Agent",
-            summary: props.previewText.split(/\r?\n/).find((line) => line.trim()) ?? "",
+            label: handoff.label,
+            summary: handoff.summary,
+            badge: handoff.badge,
           }
         : null;
   const bodyVisible = fold === null || expanded;
@@ -525,6 +569,7 @@ function QueuedMessage(props: {
           <FoldedMessageHeader
             icon={fold.icon}
             label={fold.label}
+            badge={fold.badge}
             summary={fold.summary}
             expanded={expanded}
             onToggle={() => setExpanded((value) => !value)}
@@ -567,7 +612,7 @@ function QueuedMessage(props: {
       <div className="flex items-center gap-0.5 pe-1 text-xs text-muted-foreground">
         {props.message ? (
           <span className="me-1 flex items-center gap-2 px-1 opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/queued:opacity-100">
-            {attribution === "agent" && senderThreadId ? (
+            {attribution === "agent" && senderThreadId && !isHiddenCheck ? (
               <InlineButton tone="muted" onClick={() => props.onOpenThread(senderThreadId)}>
                 Open thread
               </InlineButton>

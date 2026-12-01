@@ -1,5 +1,6 @@
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
+import { collaborationHandoffPresentation } from "@t3tools/shared/modelCollaboration";
 import { remarkEnableOrderedListNumbers } from "@t3tools/shared/markdownPipeline";
 import { findRevealRef } from "./markdownFindContext";
 import {
@@ -384,17 +385,28 @@ export function FoldedMessageHeader(props: {
   summary: string;
   expanded: boolean;
   onToggle: () => void;
+  badge?: string;
 }) {
   const Icon = props.icon;
   return (
     <button
       type="button"
       aria-expanded={props.expanded}
+      aria-label={
+        props.summary
+          ? `${props.badge ? `${props.badge}: ` : ""}${props.label}: ${props.summary}`
+          : props.label
+      }
       data-scroll-anchor-ignore
       onClick={props.onToggle}
       className="flex w-full min-w-0 items-center gap-1.5 rounded-2xl px-3 py-2 text-left text-sm focus-visible:outline-2 focus-visible:outline-ring"
     >
       <Icon className="size-4 shrink-0 stroke-2 text-muted-foreground" />
+      {props.badge ? (
+        <span className="shrink-0 rounded-full border border-muted-foreground/25 px-1.5 py-0.5 text-3xs font-medium text-muted-foreground">
+          {props.badge}
+        </span>
+      ) : null}
       <span className="max-w-1/2 shrink-0 truncate text-muted-foreground">{props.label}</span>
       <span className="min-w-0 flex-1 truncate">{props.summary}</span>
       <ChevronDownIcon
@@ -464,7 +476,24 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
       ? { environmentId: ctx.activeThreadEnvironmentId, threadId: senderThreadId }
       : null,
   );
-  const senderLabel = senderShell?.title.trim() || "Agent";
+  const receiverShell = useQuietThreadShell(folded ? ctx.threadRef : null);
+  const handoff = folded
+    ? collaborationHandoffPresentation({
+        kind: senderShell?.lineage?.checkRole !== undefined ? "check-result" : "transcript",
+        preview: userMessage.text,
+        sender: {
+          modelSlug: senderShell?.modelSelection?.model,
+          threadTitle: senderShell?.title,
+          checkRole: senderShell?.lineage?.checkRole,
+        },
+        receiver: {
+          modelSlug: receiverShell?.modelSelection?.model,
+          threadTitle: receiverShell?.title,
+        },
+      })
+    : null;
+  const senderLabel = handoff?.label ?? "Another model";
+  const isHiddenCheck = senderShell?.lineage?.checkRole !== undefined;
   const resolvedContext = resolveUserMessageContext({ ...row.message, text: userMessage.text });
   const previewImages = userImages.filter((image) => image.name.startsWith("preview-annotation-"));
   const revertTurnCount = row.revertTurnCount;
@@ -786,7 +815,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         floatActions ? "flex-wrap" : "shrink-0",
       )}
     >
-      {folded && senderThreadId ? (
+      {folded && senderThreadId && !isHiddenCheck ? (
         <InlineButton onClick={() => ctx.onOpenThread(senderThreadId)} tone="muted">
           Open thread
         </InlineButton>
@@ -888,6 +917,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           <FoldedMessageHeader
             icon={MessagesSquareIcon}
             label={senderLabel}
+            badge={handoff?.badge}
             summary={foldSummary}
             expanded={expanded}
             onToggle={() => setExpanded((value) => !value)}

@@ -2510,6 +2510,11 @@ const make = Effect.gen(function* () {
           runtimeMode,
           interactionMode,
           ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
+          ...(input.checkRole !== undefined
+            ? { checkRole: input.checkRole }
+            : input.role === "review"
+              ? { checkRole: "secondary" as const }
+              : {}),
           // Async delegations wake the parent on every child terminal; wait
           // delegations deliver through the blocking tool call, so a wake is
           // only needed if the parent settled first (timeout, disconnect).

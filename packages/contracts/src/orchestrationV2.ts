@@ -151,17 +151,28 @@ export const OrchestrationV2ProviderRef = Schema.Struct({
 });
 export type OrchestrationV2ProviderRef = typeof OrchestrationV2ProviderRef.Type;
 
+export const OrchestrationV2CheckRole = Schema.Literals(["secondary", "third"]);
+export type OrchestrationV2CheckRole = typeof OrchestrationV2CheckRole.Type;
+
 export const OrchestrationV2AppThreadLineage = Schema.Struct({
   parentThreadId: Schema.NullOr(ThreadId),
   relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent"])),
   rootThreadId: ThreadId,
   sideChat: Schema.optional(Schema.Boolean),
+  /** A hidden Secondary or Third model check. Results post back to the parent chat. */
+  checkRole: Schema.optional(OrchestrationV2CheckRole),
 });
 export type OrchestrationV2AppThreadLineage = typeof OrchestrationV2AppThreadLineage.Type;
 
-/** Subagents and side chats live inside their parent's view, never in thread lists. */
+export const isHiddenCheckThreadLineage = (
+  lineage: Pick<OrchestrationV2AppThreadLineage, "checkRole">,
+): boolean => lineage.checkRole !== undefined;
+
+/** Subagents, side chats, and hidden model checks live inside their parent's view, never in thread lists. */
 export const isListedThreadLineage = (lineage: OrchestrationV2AppThreadLineage): boolean =>
-  lineage.relationshipToParent !== "subagent" && lineage.sideChat !== true;
+  lineage.relationshipToParent !== "subagent" &&
+  lineage.sideChat !== true &&
+  !isHiddenCheckThreadLineage(lineage);
 
 export const OrchestrationV2ContextTransferType = Schema.Literals([
   "fork",
@@ -911,6 +922,7 @@ export const OrchestrationV2Subagent = Schema.Struct({
   title: Schema.NullOr(Schema.String),
   model: Schema.NullOr(Schema.String),
   modelSelection: Schema.optional(ModelSelection),
+  checkRole: Schema.optional(OrchestrationV2CheckRole),
   completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
   completionDelivery: Schema.optional(OrchestrationV2DelegatedCompletionTaskDelivery),
   status: Schema.Literals([
@@ -3373,6 +3385,7 @@ export const OrchestrationV2Command = Schema.Union([
     workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
     // Defaults to settled_only; fire-and-forget wakes require always.
     completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
+    checkRole: Schema.optional(OrchestrationV2CheckRole),
     createdAt: Schema.optional(Schema.DateTimeUtc),
   }),
   Schema.Struct({
