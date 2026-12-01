@@ -38,8 +38,9 @@ import {
   saveDesktopSplitWorkspace,
 } from "../../desktopSplitWorkspace";
 import { isElectron } from "../../env";
-import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../../workspaceTitlebar";
+import { useEnsureProjectFolder } from "../../hooks/useEnsureProjectFolder";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
+import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../../workspaceTitlebar";
 import {
   readThreadShell,
   useAnyEnvironmentHiding,
@@ -70,6 +71,7 @@ import {
   splitPaneChromeClass,
   splitPaneHeaderClass,
 } from "./SplitPaneThreadSelector";
+import { buildProjectPickerChoices, type ProjectPickerChoice } from "./projectPickerChoices";
 import { SplitContext, SplitThreadButton, type SplitPaneCount } from "./SplitThreadButton";
 import {
   threadContextDropTargetProps,
@@ -777,7 +779,7 @@ function SplitPane({
       </div>
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div
-          className="flex min-h-0 flex-1 flex-col"
+          className={cn("flex min-h-0 flex-1 flex-col", pickerOpen && "invisible")}
           data-split-pane-content={blank ? "blank" : "thread"}
           inert={pickerOpen}
         >
@@ -874,7 +876,7 @@ function SplitThreadPicker({
       id={id}
       role="group"
       aria-label={`Threads for pane ${paneNumber}`}
-      className="split-thread-picker absolute inset-0 z-10 flex flex-col bg-background px-2 pb-2"
+      className="split-thread-picker absolute inset-0 z-30 flex flex-col bg-background px-2 pb-2"
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           event.stopPropagation();
@@ -940,6 +942,7 @@ function SplitDraftProjectPicker({
   const { environments } = useEnvironments();
   const operable = useEnvironmentsWithScope(environments, AuthOrchestrationOperateScope);
   const createDraft = useNewThreadHandler();
+  const ensureProjectFolder = useEnsureProjectFolder();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(false);
   const request = useRef<AbortController | null>(null);
@@ -950,26 +953,34 @@ function SplitDraftProjectPicker({
       .filter(({ connection }) => connection.phase === "connected")
       .map(({ environmentId }) => environmentId),
   );
-  const choices = projects
-    .filter(
-      (project) =>
-        project.archivedAt == null &&
-        !project.isScratch &&
-        connected.has(project.environmentId) &&
-        operable.has(project.environmentId),
-    )
-    .sort((a, b) => a.title.localeCompare(b.title));
+  const choices = buildProjectPickerChoices(
+    projects.filter(
+      (project) => connected.has(project.environmentId) && operable.has(project.environmentId),
+    ),
+  );
 
-  async function chooseProject(project: EnvironmentProject) {
+  async function chooseProject(choice: ProjectPickerChoice<EnvironmentProject>) {
     if (request.current) return;
     const controller = new AbortController();
     request.current = controller;
     setPending(true);
     setError(false);
-    const projectRef = scopeProjectRef(project.environmentId, project.id);
-    const result = await createDraft(projectRef, { pane: { signal: controller.signal } }).catch(
-      () => null,
-    );
+    const projectId =
+      choice.kind === "project"
+        ? choice.project.id
+        : await ensureProjectFolder(choice.environmentId, choice.workspaceRoot);
+    if (controller.signal.aborted) return;
+    if (!projectId) {
+      request.current = null;
+      setPending(false);
+      setError(true);
+      return;
+    }
+    const environmentId =
+      choice.kind === "project" ? choice.project.environmentId : choice.environmentId;
+    const result = await createDraft(scopeProjectRef(environmentId, projectId), {
+      pane: { signal: controller.signal },
+    }).catch(() => null);
     request.current = null;
     if (controller.signal.aborted) return;
     setPending(false);
@@ -988,27 +999,34 @@ function SplitDraftProjectPicker({
         </Button>
       </div>
       <div className="min-h-0 overflow-y-auto">
-        {choices.map((project) => (
-          <Button
-            key={scopedProjectKey(scopeProjectRef(project.environmentId, project.id))}
-            variant="ghost"
-            size="sm"
-            disabled={pending}
-            className="w-full justify-start"
-            onClick={() => void chooseProject(project)}
-          >
-            <span className="min-w-0 truncate">{project.title}</span>
-            {environments.length > 1 ? (
-              <span className="min-w-0 truncate text-xs text-muted-foreground">
-                {
-                  environments.find(
-                    (environment) => environment.environmentId === project.environmentId,
-                  )?.label
-                }
-              </span>
-            ) : null}
-          </Button>
-        ))}
+        {choices.map((choice) => {
+          const environmentId =
+            choice.kind === "project" ? choice.project.environmentId : choice.environmentId;
+          const key =
+            choice.kind === "project"
+              ? scopedProjectKey(scopeProjectRef(choice.project.environmentId, choice.project.id))
+              : `folder:${choice.workspaceRoot}`;
+          return (
+            <Button
+              key={key}
+              variant="ghost"
+              size="sm"
+              disabled={pending}
+              className="w-full justify-start"
+              onClick={() => void chooseProject(choice)}
+            >
+              <span className="min-w-0 truncate">{choice.label}</span>
+              {environments.length > 1 ? (
+                <span className="min-w-0 truncate text-xs text-muted-foreground">
+                  {
+                    environments.find((environment) => environment.environmentId === environmentId)
+                      ?.label
+                  }
+                </span>
+              ) : null}
+            </Button>
+          );
+        })}
         {error ? (
           <p role="alert" className="px-2 py-2 text-sm text-error-foreground">
             Couldn’t open the draft. Try again.

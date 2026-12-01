@@ -86,17 +86,23 @@ export function localPromptSuggestion(
     .find(
       ({ item }) => item.runId === runId && item.type === "assistant_message" && !item.streaming,
     );
-  const lastAssistantText =
-    lastAssistant && lastAssistant.item.type === "assistant_message"
-      ? lastAssistant.item.text
-      : null;
   return followUpSuggestion({
     goal: thread?.goal?.objective ?? null,
-    title: thread?.title,
-    lastAssistant: lastAssistantText,
+    title: thread?.title ?? null,
+    lastAssistant: assistantMessageText(lastAssistant?.item),
     hasActivePlan,
     changedFiles,
   });
+}
+
+// The structure snapshot drops assistant text so a streaming reply does not
+// invalidate every reader. Rows that still carry it, including the unit
+// fixtures, can fill the local fallback.
+function assistantMessageText(
+  item: ThreadStructureVisibleTurnItem["item"] | undefined,
+): string | null {
+  if (item?.type !== "assistant_message" || !("text" in item)) return null;
+  return typeof item.text === "string" ? item.text : null;
 }
 
 /**
