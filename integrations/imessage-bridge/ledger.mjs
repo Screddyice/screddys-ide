@@ -528,6 +528,8 @@ export function applySync(ledger, threads, { now = Date.now, assistantIds = [] }
       thread,
       WORK_STATUSES.has(thread.status) ? "working" : "queued",
     );
+    // A finished thread has nothing left to track; ingesting it as done repeats on every tick.
+    if (status === "done") continue;
     if (
       status === "queued" &&
       !WORK_STATUSES.has(thread.status) &&
