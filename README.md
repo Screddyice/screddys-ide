@@ -2,6 +2,8 @@
 
 A macOS coding-agent workspace based on [T3 Code v0.1.9](https://github.com/pingdotgg/t3code/releases/tag/v0.1.9). Use your existing Codex, Claude Code, or other supported agents to work across projects, terminals, Git worktrees, and diffs. The upstream [MIT license](./LICENSE) applies.
 
+Choosing a project follows the `projects` folder. The main folders under it are TMN, SRC, and R2H, and a main folder that is not registered yet can still be opened from the chooser. Scratch session directories, observer sessions, and temporary workspaces stay out of that list. In a split pane, the chooser covers the draft, so the names stay readable while you pick one.
+
 ## Download for Apple Silicon
 
 Get the DMG or ZIP from [Screddy Releases](https://github.com/Screddyice/screddys-ide/releases/latest). Download new versions from the same page.
