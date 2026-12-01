@@ -80,6 +80,7 @@ import {
   UserPlusIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
+import { newThreadChooserProjects } from "./chat/projectPickerChoices";
 import { tryOpenThreadInSplitWorkspace } from "./chat/splitWorkspaceOpen";
 import {
   useDeferredValue,
@@ -836,8 +837,18 @@ function OpenCommandPaletteDialog(props: {
         currentProjectId === null
           ? undefined
           : projectPickerEntries.find((entry) => entry.isPreferred);
+      const chooserProjects = newThreadChooserProjects(pickerProjects, {
+        isScratch,
+        isCurrent: (project) =>
+          currentEntry !== undefined &&
+          currentEntry.targetProject.environmentId === project.environmentId &&
+          currentEntry.targetProject.id === project.id,
+      });
+      const chooserKeys = new Set(
+        chooserProjects.map((project) => `${project.environmentId}:${project.id}`),
+      );
       const projectItems = buildNewThreadInProjectItems({
-        projects: pickerProjects.filter((project) => !isScratch(project)),
+        projects: chooserProjects,
         currentProjectKey: currentEntry
           ? `${currentEntry.targetProject.environmentId}:${currentEntry.targetProject.id}`
           : null,
@@ -862,15 +873,22 @@ function OpenCommandPaletteDialog(props: {
       });
       if (scratchTargetEnvironmentId === null) return projectItems;
 
+      // Count only rows the chooser shows, so hidden workspaces don't shift "No project".
       const noProjectIndex = newThreadNoProjectIndex(
-        projectPickerEntries.map(({ group, targetProject, isPreferred }) => ({
-          isScratch: isScratchProject(
-            targetProject,
-            scratchWorkspaceRootFor(targetProject.environmentId),
-          ),
-          pinned: group.pinned,
-          isPreferred,
-        })),
+        projectPickerEntries
+          .filter(
+            ({ targetProject }) =>
+              isScratch(targetProject) ||
+              chooserKeys.has(`${targetProject.environmentId}:${targetProject.id}`),
+          )
+          .map(({ group, targetProject, isPreferred }) => ({
+            isScratch: isScratchProject(
+              targetProject,
+              scratchWorkspaceRootFor(targetProject.environmentId),
+            ),
+            pinned: group.pinned,
+            isPreferred,
+          })),
       );
       return [
         ...projectItems.slice(0, noProjectIndex),

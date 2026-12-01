@@ -307,8 +307,30 @@ export function recentTextLog({ windowMs = 30_000, now = Date.now } = {}) {
   };
 }
 
-const MODELS_COMMAND =
-  /^(?:models|list models|what models(?: can i use| are there)?|which models(?: can i use)?)$/u;
+// Short questions asking which models exist, in any common phrasing. A longer message that
+// mentions models ("what models should I use for the essay") is a task, not this command.
+const MODELS_QUERIES = [
+  /^(?:(?:the|all|your) )?(?:available )?models(?: available| list)?$/u,
+  /^(?:list|show|show me|give me|send me|tell me)(?: the| all| all the| your| all your)?(?: available)? models$/u,
+  /^(?:what|which)(?: other)? models(?: (?:do|can) (?:you|i|we) (?:have|use|pick|choose|switch to)| (?:are|is) (?:there|available|on|installed)| can (?:i|you|we) (?:use|pick|switch to)| do i have| you got| (?:are|is) available)?(?: available)?(?: (?:right )?now| here| today)?$/u,
+  /^(?:what|which) are (?:the|your|my)?\s?(?:available )?models$/u,
+  /^(?:what|which) models are (?:there|available)(?: to use)?$/u,
+];
+const POLITE_PREFIX =
+  /^(?:hey|hi|ok|okay|so|um|yo)?[, ]*(?:please |pls |can you |could you |would you )?/u;
+
+/** True when the text only asks which models are available. */
+export function isModelsQuery(text) {
+  const q = String(text ?? "")
+    .toLowerCase()
+    .replace(/[?.!,]+/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .replace(POLITE_PREFIX, "")
+    .replace(/ please$/u, "")
+    .trim();
+  return MODELS_QUERIES.some((pattern) => pattern.test(q));
+}
 const USE_COMMAND = /^(?:use|switch to)\s+(.+)$/iu;
 // "use the staging db for this" is a task, not a model name.
 const USE_MAX_WORDS = 4;
@@ -318,7 +340,7 @@ export function parseCommand(text) {
   if (lower === "help" || lower === "?") return { kind: "help" };
   if (lower === "status" || isStatusQuestion(text)) return { kind: "status" };
   if (lower === "forget") return { kind: "forget" };
-  if (MODELS_COMMAND.test(lower.replace(/[?.!]+$/u, ""))) return { kind: "models" };
+  if (isModelsQuery(lower)) return { kind: "models" };
   const use = USE_COMMAND.exec(text.trim().replace(/[?.!]+$/u, ""));
   if (use && use[1].trim().split(/\s+/u).length <= USE_MAX_WORDS) {
     return { kind: "use", query: use[1].trim() };
@@ -880,6 +902,14 @@ export const INTERNAL_TITLE_PATTERNS = [
   /^\s*texting assistant\s*$/iu,
   /texting assistant check\s*$/iu,
   /^\s*SCR-\d+\s*$/iu,
+  // Throwaway and harness chats, by how they are named rather than one-off titles.
+  /\bthrow[ -]?away\b/iu,
+  /\((?:test|testing|scratch|temp|tmp|dry run|auto test|auth check)\)/iu,
+  /\b(?:auth|login|sign[ -]?in|connectivity|readiness|diagnostics?) checks?\b/iu,
+  /\b(?:loop|routing|connection|wiring|harness|e2e) tests?\b/iu,
+  /\btest (?:thread|chat|run|ping|message)s?\b/iu,
+  /\bsmoke\b/iu,
+  /^\s*(?:test|testing|ping|hello world)\s*$/iu,
 ];
 
 /** Phrases in a title or its text that only internal checks produce. */
@@ -1073,7 +1103,9 @@ const describeWork = (thread) => {
   const goal = sanitizePlainText(raw).replace(/\.$/u, "");
   const howClose = sanitizePlainText(thread.progressNote ?? "").replace(/\.$/u, "");
   if (goal && goal.toLowerCase() !== title.toLowerCase()) {
-    return howClose ? `${title}${project} is ${goal}, ${howClose}.` : `${title}${project} is ${goal}.`;
+    return howClose
+      ? `${title}${project} is ${goal}, ${howClose}.`
+      : `${title}${project} is ${goal}.`;
   }
   if (howClose) return `${title}${project} is ${howClose}.`;
   return `${title}${project} is still running.`;

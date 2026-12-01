@@ -291,14 +291,20 @@ describe("sentMessageLog", () => {
 
   it("treats the same words as an echo even when the webhook's chat GUID differs", () => {
     const log = sentMessageLog({ ttlMs: 50, now: () => 1000 });
-    log.remember("any;-;+15555550123", "Sample status check, not a real update: the task tracker is on.");
+    log.remember(
+      "any;-;+15555550123",
+      "Sample status check, not a real update: the task tracker is on.",
+    );
     expect(
       log.has(
         "iMessage;-;+15555550123",
         "Sample status check, not a real update: the task tracker is on.",
       ),
     ).toBe(true);
-    log.forget("any;-;+15555550123", "Sample status check, not a real update: the task tracker is on.");
+    log.forget(
+      "any;-;+15555550123",
+      "Sample status check, not a real update: the task tracker is on.",
+    );
     expect(
       log.has(
         "iMessage;-;+15555550123",
@@ -330,6 +336,24 @@ describe("parseCommand", () => {
     ["newsletter idea: x", { kind: "send", message: "newsletter idea: x" }],
     ["models", { kind: "models" }],
     ["What models can I use?", { kind: "models" }],
+    ["what models do you have", { kind: "models" }],
+    ["Which models?", { kind: "models" }],
+    ["list models", { kind: "models" }],
+    ["What models are available?", { kind: "models" }],
+    ["can you list the available models", { kind: "models" }],
+    ["show me all models please", { kind: "models" }],
+    ["which models are there right now?", { kind: "models" }],
+    ["what are the available models", { kind: "models" }],
+    ["available models", { kind: "models" }],
+    [
+      "what models should I use for the essay",
+      { kind: "send", message: "what models should I use for the essay" },
+    ],
+    ["which model are you on?", { kind: "send", message: "which model are you on?" }],
+    [
+      "the models in the report look off",
+      { kind: "send", message: "the models in the report look off" },
+    ],
     ["Use Claude", { kind: "use", query: "Claude" }],
     ["use grok.", { kind: "use", query: "grok" }],
     ["switch to claude sonnet", { kind: "use", query: "claude sonnet" }],
@@ -1335,6 +1359,15 @@ describe("meaningful proactive events", () => {
     "texting assistant",
     "Grok texting assistant check",
     "SCR-41",
+    "Grok auth check (throwaway)",
+    "Autopilot loop test",
+    "Throwaway: bridge restart",
+    "Model routing test",
+    "Bridge reply (test)",
+    "Login check for Cursor",
+    "Smoke run after deploy",
+    "test",
+    "Cloud deploy-readiness check",
   ])("treats %s as internal work", (title) => {
     expect(isInternalWork(title)).toBe(true);
     expect(isMeaningfulProactiveEvent({ kind: "completed", title, text: "All done." })).toBe(false);
@@ -1344,6 +1377,13 @@ describe("meaningful proactive events", () => {
     "SCR-41 Add model switching to the iMessage bridge",
     "Fix the billing page",
     "Texting assistant onboarding copy",
+    "Fix the failing billing tests",
+    "Add tests for the auth flow",
+    "Run the test suite and fix flaky specs",
+    "Test the new checkout page on mobile",
+    "Write the A/B test plan for pricing",
+    "Auth: rotate the session keys",
+    "Loop in Ian on the launch plan",
   ])("keeps %s as real work", (title) => {
     expect(isInternalWork(title, "Shipped the PR.")).toBe(false);
   });

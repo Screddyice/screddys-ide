@@ -1,6 +1,7 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 
 import { resolveSidebarThreadStatus } from "../Sidebar.logic";
+import { isTextingAssistantThread } from "../voice/jarvisVoice.logic";
 
 export type SplitPickerWorkingLabel = "Setting up" | "Goal" | "Working";
 
@@ -45,6 +46,8 @@ export function groupSplitPickerThreads<T extends EnvironmentThreadShell>(
   const active: T[] = [];
   const settled: T[] = [];
   for (const thread of threads) {
+    // Shawn's iMessage chat is private, not work: it stays out of the picker like Mission Control.
+    if (isTextingAssistantThread(thread)) continue;
     if (isSplitPickerThreadSettled(thread)) settled.push(thread);
     else if (splitPickerWorkingLabel(thread) !== null) working.push(thread);
     else active.push(thread);

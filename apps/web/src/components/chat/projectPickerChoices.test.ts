@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   buildProjectPickerChoices,
   isIncidentalProjectWorkspace,
+  newThreadChooserProjects,
   type ProjectPickerSource,
 } from "./projectPickerChoices";
 
@@ -85,5 +86,41 @@ describe("buildProjectPickerChoices", () => {
       "folder:SRC",
       "folder:R2H",
     ]);
+  });
+});
+
+describe("newThreadChooserProjects", () => {
+  const screddy = project({
+    title: "screddys-ide",
+    workspaceRoot: "/Users/screddy/projects/SRC/screddys-ide",
+  });
+  const scratch = project({ title: "scratch", workspaceRoot: "/Users/screddy/.t3/scratch" });
+  const observer = project({
+    title: "observer-sessions",
+    workspaceRoot: "/Users/screddy/.claude-mem/observer-sessions",
+  });
+  const temporary = project({
+    title: "model-routing-verify (temporary)",
+    workspaceRoot: "/Users/screddy/projects/_workspace/model-routing-verify",
+  });
+  const noProject = project({
+    title: "No project",
+    workspaceRoot: "/Users/screddy/.screddys-ide/home",
+  });
+
+  it("hides scratch, observer, and temporary workspaces", () => {
+    const chosen = newThreadChooserProjects([screddy, scratch, observer, temporary, noProject], {
+      isScratch: (candidate) => candidate === noProject,
+      isCurrent: () => false,
+    });
+    expect(chosen).toEqual([screddy]);
+  });
+
+  it("keeps the project you are in, even when it is temporary", () => {
+    const chosen = newThreadChooserProjects([screddy, temporary], {
+      isScratch: () => false,
+      isCurrent: (candidate) => candidate === temporary,
+    });
+    expect(chosen).toEqual([screddy, temporary]);
   });
 });

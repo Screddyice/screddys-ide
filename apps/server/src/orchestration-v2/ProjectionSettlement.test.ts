@@ -348,13 +348,32 @@ it.effect(
           resolveAutoSettlementAt({ ...settings, thread: candidate }),
           resolveAutoSettlementAt({
             ...settings,
+            // Shell rows leave message bodies out (latestVisibleMessage is always null), so they
+            // cannot tell "no answer" (null) from "not loaded" (undefined). Settlement reads the
+            // candidate row, which loads the reply; give the shell row the same body fields.
             thread: {
               ...expected,
               latestUserAuthoredMessageAt: candidate.latestUserAuthoredMessageAt,
+              latestRunFinalAssistantText: candidate.latestRunFinalAssistantText,
             },
           }),
         );
       }
+      // A finished run that never produced an answer is known to have none on the candidate
+      // row (null, not undefined), so it stays open even when "settle when done" is on.
+      const unanswered = candidates.find((thread) => thread.id === completed)!;
+      assert.equal(unanswered.latestRunFinalAssistantText, null);
+      assert.equal(
+        resolveAutoSettlementAt({
+          thread: unanswered,
+          pullRequest: null,
+          nowMs: DateTime.toEpochMillis(now),
+          autoSettleAfterDays: 7,
+          autoSettleOnMerge: false,
+          autoSettleWhenDone: true,
+        }),
+        null,
+      );
       assert.equal(
         DateTime.formatIso((yield* store.getThread(completed)).createdAt),
         DateTime.formatIso(old),
