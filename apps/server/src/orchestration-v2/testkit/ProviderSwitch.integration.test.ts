@@ -1897,6 +1897,142 @@ describe("orchestration v2 provider switching", () => {
     ),
   );
 
+  it.live("stops a running Claude turn and hands its context to a queued Grok message", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const cwd = yield* checkpointWorkspace("stop-and-send-grok");
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const switchThreadId = ThreadId.make("thread:stop-and-send-grok");
+        const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilitiesV2,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: { 1: "Claude looked at the release marker." },
+            capturedTurns,
+            holdRunOrdinal: 1,
+            holdFirstTurn: started,
+            releaseFirstTurn: release,
+          }),
+          makeTestAdapter({
+            instanceId: GROK_MODEL_SELECTION.instanceId,
+            driver: GROK_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            modelSelection: GROK_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+          }),
+        ]);
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const dispatch = (
+            key: string,
+            text: string,
+            modelSelection: ModelSelection,
+            queue = false,
+          ) =>
+            orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`command:stop-and-send:${key}`),
+              threadId: switchThreadId,
+              messageId: MessageId.make(`message:stop-and-send:${key}`),
+              createdBy: "user",
+              creationSource: "web",
+              text,
+              attachments: [],
+              modelSelection,
+              dispatchMode: { type: queue ? "queue_after_active" : "start_immediately" },
+            });
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make("command:stop-and-send:create"),
+            threadId: switchThreadId,
+            projectId: ProjectId.make("project:stop-and-send-grok"),
+            title: "Stop and send",
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+          });
+          yield* dispatch("claude", "Check the release marker.", CLAUDE_MODEL_SELECTION);
+          yield* Deferred.await(started);
+          yield* worker.drain();
+          yield* dispatch("grok", "Switch to Grok and continue.", GROK_MODEL_SELECTION, true);
+          const waiting = yield* orchestrator.getThreadProjection(switchThreadId);
+          const active = waiting.runs.find((run) => run.status === "running");
+          const queued = waiting.runs.find((run) => run.status === "queued");
+          assert.isDefined(active);
+          assert.isDefined(queued);
+          yield* orchestrator.dispatch({
+            type: "queued-message.promote-to-steer",
+            commandId: CommandId.make("command:stop-and-send:promote"),
+            threadId: switchThreadId,
+            queuedRunId: queued.id,
+            targetRunId: active.id,
+          });
+          const stopping = yield* orchestrator.getThreadProjection(switchThreadId);
+          assert.isTrue(
+            stopping.turnItems.some(
+              (item) => item.type === "run_interrupt_request" && item.runId === active.id,
+            ),
+          );
+          assert.equal(stopping.runs.find((run) => run.id === queued.id)?.status, "queued");
+          const grokStarted = yield* orchestrator.streamStoredEvents.pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "run.updated" &&
+                event.threadId === switchThreadId &&
+                event.payload.id === queued.id &&
+                event.payload.status !== "queued",
+            ),
+            Stream.runHead,
+            Effect.forkScoped,
+          );
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(grokStarted);
+          yield* worker.drain();
+          yield* waitForIdle(switchThreadId);
+          const projection = yield* orchestrator.getThreadProjection(switchThreadId);
+          const grokRun = projection.runs.find((run) => run.id === queued.id);
+          assert.isNotNull(grokRun?.contextHandoffId ?? null);
+          assert.notEqual(grokRun?.status, "queued");
+          const grokTurn = (yield* Ref.get(capturedTurns)).find(
+            (turn) => turn.driver === GROK_DRIVER,
+          );
+          assert.isDefined(grokTurn);
+          assert.include(grokTurn.text, "Switch to Grok and continue.");
+          assert.include(grokTurn.text, "Check the release marker.");
+          assert.equal(grokTurn.modelSelection.instanceId, GROK_MODEL_SELECTION.instanceId);
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry(
+              {
+                name: "stop-and-send-grok",
+                runtimePolicyOverride: {
+                  cwd,
+                  approvalPolicy: "never",
+                  sandboxPolicy: {
+                    type: "readOnly",
+                    access: { type: "fullAccess" },
+                    networkAccess: false,
+                  },
+                },
+              },
+              layerRegistry,
+            ),
+          ),
+        );
+      }),
+    ),
+  );
+
   it.live("hands completed Grok steering context to earlier queued Codex and later Claude", () =>
     Effect.scoped(
       Effect.gen(function* () {

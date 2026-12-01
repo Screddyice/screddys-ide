@@ -174,6 +174,27 @@ it("shows who sent a queued message and folds automation and agent prompts", asy
   await expect.element(page.getByText("Continue where you left off.")).toBeVisible();
 });
 
+it("labels a provider switch as stop and send", async () => {
+  setup();
+  state.projection = { projection: { messages: [] } };
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: true,
+    queuedRuns: [
+      {
+        run: { id: "run:grok", userMessageId: "message:grok", freshContext: false },
+        text: "Continue on Grok",
+        attachments: [],
+        sendAction: "stop-and-send",
+      },
+    ],
+  };
+  await using _screen = await renderQueue();
+
+  await expect.element(page.getByRole("button", { name: "Stop and send" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Send now" })).not.toBeInTheDocument();
+});
+
 it("stays inside the timeline scroller instead of growing the chat column", async () => {
   setup();
   state.projection = { projection: { messages: [] } };
