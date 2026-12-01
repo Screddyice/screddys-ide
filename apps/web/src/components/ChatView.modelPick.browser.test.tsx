@@ -58,8 +58,11 @@ it("saves an existing thread's model pick and keeps the picker usable in a narro
   });
   await expect.element(page.getByText("Answer 0 for thread-model-pick.")).toBeVisible();
 
-  const followUp = "What should I do next based on this?";
-  const ghost = page.getByText(/What should I do next based on this\?\s*⇥ Tab/);
+  const followUp =
+    "Continue toward this goal: Thread thread-model-pick. Take the next concrete step based on your last reply, and say when the goal is done.";
+  const ghost = page.getByText(
+    /Continue toward this goal: Thread thread-model-pick\. Take the next concrete step based on your last reply, and say when the goal is done\.\s*⇥ Tab/,
+  );
   const editorLocator = page.getByTestId("composer-editor");
   await vi.waitFor(() =>
     expect(editorLocator.element().closest("[data-chat-composer-body]")?.textContent).toContain(
