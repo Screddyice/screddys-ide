@@ -391,6 +391,10 @@
       "types": "./src/agentSwarm.ts",
       "import": "./src/agentSwarm.ts"
     },
+    "./tokenMonitorSnapshot": {
+      "types": "./src/tokenMonitorSnapshot.ts",
+      "import": "./src/tokenMonitorSnapshot.ts"
+    },
     "./usageAgentSessions": {
       "types": "./src/usageAgentSessions.ts",
       "import": "./src/usageAgentSessions.ts"

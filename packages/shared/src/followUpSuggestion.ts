@@ -13,8 +13,33 @@ export interface FollowUpSuggestionInput {
 const DONE_SIGNAL =
   /\b(?:the (?:goal|task|request|work) is (?:done|complete|finished)|i(?:'ve| have) completed the (?:goal|task|request)|all (?:done|set)(?:\.|$)|this (?:completes|finishes) the (?:goal|task|request))\b/iu;
 
-const USER_QUESTION =
-  /(?:\?|should i|do you want|can you confirm|which (?:one|option)|please (?:confirm|approve|sign in)|need(?:s)? you|waiting on you|your (?:password|approval|decision|ok))\b/iu;
+/** Phrase cues that the assistant is blocked on the user, even without a trailing "?". */
+const USER_QUESTION_PHRASE =
+  /(?:should i|do you want|can you confirm|which (?:one|option)|please (?:confirm|approve|sign in)|need(?:s)? you|waiting on you|your (?:password|approval|decision|ok))\b/iu;
+
+const FENCED_CODE = /(```|~~~)[\s\S]*?(?:\1|$)/g;
+const INLINE_CODE = /`[^`\n]*`?/g;
+const MARKDOWN_LINK = /\[([^\]]*)\]\([^)]*\)/g;
+const TRAILING_MARKDOWN = /[\s*_~)\]>"'\u201d\u2019]+$/u;
+
+const FINISHED_RUN_STATUSES = new Set([
+  "completed",
+  "failed",
+  "interrupted",
+  "cancelled",
+  "rolled_back",
+]);
+
+/** Drop fenced/inline code and unwrap links so a "?" in code is not a question to the user. */
+function assistantProse(text: string): string {
+  return text
+    .replace(FENCED_CODE, "\n")
+    .replace(INLINE_CODE, " ")
+    .replace(MARKDOWN_LINK, "$1")
+    .replace(TRAILING_MARKDOWN, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 export function looksLikeGoalComplete(text: string | null | undefined): boolean {
   if (!text) return false;
@@ -23,9 +48,51 @@ export function looksLikeGoalComplete(text: string | null | undefined): boolean 
 
 export function looksLikeUserQuestion(text: string | null | undefined): boolean {
   if (!text) return false;
-  const trimmed = text.replace(/\s+/g, " ").trim();
-  if (trimmed.endsWith("?")) return true;
-  return USER_QUESTION.test(trimmed);
+  const prose = assistantProse(text);
+  if (!prose) return false;
+  if (prose.endsWith("?") || prose.endsWith("\uff1f")) return true;
+  return USER_QUESTION_PHRASE.test(prose);
+}
+
+export function threadHasAssistantAnswer(text: string | null | undefined): boolean {
+  return Boolean(text?.replace(/\s+/g, " ").trim());
+}
+
+export function isFinishedRunStatus(status: string | null | undefined): boolean {
+  return status != null && FINISHED_RUN_STATUSES.has(status);
+}
+
+export interface ThreadNeedsYouInput {
+  readonly lastAssistantText?: string | null;
+  readonly pendingBlockingRequest?: boolean;
+  readonly status?: string | null;
+  readonly hasActionableProposedPlan?: boolean;
+  /** A turn finished (completed, failed, interrupted, cancelled, or rolled back). */
+  readonly runFinished?: boolean;
+  readonly providerGoalBlocked?: boolean;
+}
+
+/**
+ * The chat is waiting on the user: a question, a blocking request, a plan to approve,
+ * a blocked goal, or a finished turn that never produced an answer.
+ * Goal-done and waiting-on-user detection live here so settlement, the thread list,
+ * and iMessage self-prompting share one rule.
+ */
+export function threadNeedsYou(input: ThreadNeedsYouInput): boolean {
+  if (input.pendingBlockingRequest === true) return true;
+  if (input.status === "waiting") return true;
+  if (input.hasActionableProposedPlan === true) return true;
+  if (input.providerGoalBlocked === true) return true;
+  if (looksLikeUserQuestion(input.lastAssistantText)) return true;
+  // `undefined` means the last reply was not loaded, so it cannot count as "no answer".
+  if (
+    input.runFinished === true &&
+    input.lastAssistantText !== undefined &&
+    !threadHasAssistantAnswer(input.lastAssistantText)
+  ) {
+    return true;
+  }
+  return false;
 }
 
 function clip(text: string, max: number): string {

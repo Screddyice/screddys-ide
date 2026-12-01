@@ -5,6 +5,8 @@ import {
   followUpSuggestion,
   looksLikeGoalComplete,
   looksLikeUserQuestion,
+  threadHasAssistantAnswer,
+  threadNeedsYou,
 } from "./followUpSuggestion.ts";
 
 describe("followUpSuggestion", () => {
@@ -74,5 +76,45 @@ describe("extractNextAction", () => {
     expect(extractNextAction("All set for now.\nNext step: run the desktop install.")).toBe(
       "run the desktop install",
     );
+  });
+});
+
+describe("looksLikeUserQuestion", () => {
+  it("treats a trailing question or a request for approval as waiting on the user", () => {
+    expect(looksLikeUserQuestion("Want me to merge it?")).toBe(true);
+    expect(looksLikeUserQuestion("Please approve the deploy.")).toBe(true);
+    expect(looksLikeUserQuestion("This is waiting on you to sign in.")).toBe(true);
+    expect(looksLikeUserQuestion("Need you to paste the token.")).toBe(true);
+  });
+
+  it("ignores a question mark that only appears in code, and an earlier question followed by a statement", () => {
+    expect(looksLikeUserQuestion("Done.\n```ts\nx ?? y\n```")).toBe(false);
+    expect(looksLikeUserQuestion("Use `a?.b` now.")).toBe(false);
+    expect(looksLikeUserQuestion("Why did it fail? A stale lockfile. Fixed.")).toBe(false);
+    expect(looksLikeUserQuestion("All checks pass. The PR is merged.")).toBe(false);
+  });
+});
+
+describe("threadNeedsYou", () => {
+  it("is true when the last reply asks a question or is blocked on the user", () => {
+    expect(threadNeedsYou({ lastAssistantText: "Should I open a PR?" })).toBe(true);
+    expect(threadNeedsYou({ lastAssistantText: "Please sign in so I can continue." })).toBe(true);
+    expect(threadNeedsYou({ pendingBlockingRequest: true, lastAssistantText: "Working." })).toBe(
+      true,
+    );
+    expect(threadNeedsYou({ status: "waiting", lastAssistantText: "Working." })).toBe(true);
+    expect(
+      threadNeedsYou({ hasActionableProposedPlan: true, lastAssistantText: "Here is a plan." }),
+    ).toBe(true);
+  });
+
+  it("is true when a finished turn never produced an answer, and false when work is still running or the goal is done", () => {
+    expect(threadNeedsYou({ runFinished: true, lastAssistantText: null })).toBe(true);
+    expect(threadNeedsYou({ runFinished: true, lastAssistantText: "   " })).toBe(true);
+    expect(threadNeedsYou({ runFinished: true })).toBe(false);
+    expect(threadNeedsYou({ runFinished: false, lastAssistantText: null })).toBe(false);
+    expect(threadHasAssistantAnswer("The task is done.")).toBe(true);
+    expect(threadNeedsYou({ lastAssistantText: "The task is done." })).toBe(false);
+    expect(looksLikeGoalComplete("The task is done.")).toBe(true);
   });
 });
