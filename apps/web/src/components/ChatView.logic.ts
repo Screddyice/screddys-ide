@@ -97,7 +97,9 @@ import { derivePhase, type TimelineEntry } from "../session-logic";
 import type { PreviewMiniPlayerSource } from "../previewMiniPlayerStore";
 import type { DesktopPreviewOverlay } from "../previewStateStore";
 import type { RightPanelSurface } from "../rightPanelStore";
+import { isRetiredModelPickerDriver } from "@t3tools/shared/modelPicker";
 import {
+  isProviderInstancePickerReady,
   NO_PROVIDER_MODEL_SELECTION,
   resolveSelectableProviderInstanceEntry,
   type ProviderInstanceEntry,
@@ -513,10 +515,19 @@ export function resolveComposerProviderSelection(input: {
     input.candidateInstanceIds
       .map((candidate) =>
         compatibleEntries.find(
-          (entry) => entry.instanceId === candidate && entry.enabled && entry.isAvailable,
+          (entry) =>
+            entry.instanceId === candidate &&
+            entry.enabled &&
+            entry.isAvailable &&
+            !isRetiredModelPickerDriver(entry.driverKind),
         ),
       )
       .find((entry) => entry !== undefined) ??
+    (isRetiredModelPickerDriver(requestedDriverKind)
+      ? compatibleEntries.find(
+          (entry) => entry.driverKind === "cursor" && isProviderInstancePickerReady(entry),
+        )
+      : undefined) ??
     resolveSelectableProviderInstanceEntry(
       compatibleEntries.filter((entry) => entry.driverKind === requestedDriverKind),
       undefined,
@@ -851,7 +862,7 @@ export function deriveLockedProvider(input: {
   }
   const sessionProvider = input.thread?.runtime?.providerName ?? null;
   if (sessionProvider && isProviderDriverKind(sessionProvider)) {
-    return sessionProvider;
+    return isRetiredModelPickerDriver(sessionProvider) ? null : sessionProvider;
   }
   // Missing catalog entries must not switch a started thread's driver.
   const threadProvider =
@@ -864,7 +875,8 @@ export function deriveLockedProvider(input: {
     threadProvider && isProviderDriverKind(threadProvider) ? threadProvider : null;
   const narrowedSelectedProvider =
     selectedProvider && isProviderDriverKind(selectedProvider) ? selectedProvider : null;
-  return narrowedThreadProvider ?? narrowedSelectedProvider ?? null;
+  const locked = narrowedThreadProvider ?? narrowedSelectedProvider ?? null;
+  return isRetiredModelPickerDriver(locked) ? null : locked;
 }
 
 export function getStartedThreadModelChangeBlockReason(input: {

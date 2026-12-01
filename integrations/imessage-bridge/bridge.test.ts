@@ -4,8 +4,9 @@ import * as NodePath from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { bridgeIo, bridgeState, handle } from "./bridge.mjs";
+import { bridgeIo, bridgeState, flushHeldTexts, handle } from "./bridge.mjs";
 import { loadConfig, sentMessageLog } from "./core.mjs";
+import { heldTexts } from "./guard.mjs";
 
 const realIo = { ...bridgeIo };
 afterEach(() => Object.assign(bridgeIo, realIo));
@@ -84,7 +85,7 @@ function setup({ threads, sendFails }: { threads: object[]; sendFails?: string }
   };
   const text = (message: string) =>
     handle(context, { guid: message, text: message, sender: "+15555550123", chatGuid: chat });
-  return { calls, texts, state, text, statePath: NodePath.join(dir, "state.json") };
+  return { calls, texts, state, text, context, statePath: NodePath.join(dir, "state.json") };
 }
 
 const grokChat = {
@@ -222,5 +223,52 @@ describe("model switching over iMessage", () => {
     expect(all).toContain("One agent is running. Billing page is still running.");
     expect(all).toContain("Nothing needs you right now.");
     expect(all).not.toMatch(/texting assistant|untitled/i);
+  });
+});
+
+describe("chat memory only keeps texts that went out", () => {
+  const assistantTurns = (bridge: ReturnType<typeof setup>) =>
+    bridge.state
+      .conversation(chat)
+      .turns.filter((turn: { role: string }) => turn.role === "assistant")
+      .map((turn: { text: string }) => turn.text);
+
+  it("does not remember a reply the guard held or dropped", async () => {
+    const bridge = setup({ threads: [grokChat] });
+    bridge.state.set(chat, "op-grok");
+    bridgeIo.sendText = async () => false;
+    await bridge.text("models");
+    expect(assistantTurns(bridge)).toEqual([]);
+  });
+
+  it("remembers a reply that was sent", async () => {
+    const bridge = setup({ threads: [grokChat] });
+    bridge.state.set(chat, "op-grok");
+    await bridge.text("models");
+    expect(assistantTurns(bridge)).toEqual([expect.stringContaining("You're on Grok 4.")]);
+  });
+
+  it("remembers held texts once, when the combined text is sent", async () => {
+    const bridge = setup({ threads: [grokChat] });
+    const box = heldTexts();
+    box.add(chat, "Login page is almost there.", chat);
+    box.add(chat, "Nothing needs you.", chat);
+    const guard = { check: () => ({ ok: true }), record: () => {} };
+    let sendOk = false;
+    const sends: string[] = [];
+    const send = async (_c: unknown, _p: unknown, _chat: unknown, text: string) => {
+      sends.push(text);
+      return sendOk;
+    };
+    await flushHeldTexts(bridge.context, { box, check: guard, send });
+    expect(sends).toHaveLength(1);
+    expect(assistantTurns(bridge)).toEqual([]);
+    expect(box.size(chat)).toBe(2);
+    sendOk = true;
+    await flushHeldTexts(bridge.context, { box, check: guard, send });
+    expect(assistantTurns(bridge)).toEqual([
+      "Catching up on 2 updates:\n\nLogin page is almost there.\n\nNothing needs you.",
+    ]);
+    expect(box.chats()).toEqual([]);
   });
 });

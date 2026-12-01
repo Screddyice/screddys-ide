@@ -2,6 +2,8 @@
 
 A macOS coding-agent workspace based on [T3 Code v0.1.9](https://github.com/pingdotgg/t3code/releases/tag/v0.1.9). Use your existing Codex, Claude Code, or other supported agents to work across projects, terminals, Git worktrees, and diffs. The upstream [MIT license](./LICENSE) applies.
 
+Choosing a project follows the `projects` folder. The main folders under it are TMN, SRC, and R2H, and a main folder that is not registered yet can still be opened from the chooser. Scratch session directories, observer sessions, and temporary workspaces stay out of that list. In a split pane, the chooser covers the draft, so the names stay readable while you pick one.
+
 ## Download for Apple Silicon
 
 Get the DMG or ZIP from [Screddy Releases](https://github.com/Screddyice/screddys-ide/releases/latest). Download new versions from the same page.
@@ -57,6 +59,8 @@ node integrations/agent-sync/install.mjs
 Name tools to set up only some (`node integrations/agent-sync/install.mjs claude cursor`), use `status` to see where it is installed and when each tool last reported, and `uninstall` to remove it. It adds its entries beside your own hooks in `~/.claude/settings.json`, `~/.codex/hooks.json` and `~/.cursor/hooks.json`; for another Claude or Codex profile, run it again with `CLAUDE_CONFIG_DIR` or `CODEX_HOME` set to that profile. Codex asks once whether to trust new hooks; approve them there. Restart Cursor after installing. The hooks run the same Node that ran the installer; with Homebrew's Node they use its `/opt/homebrew/opt/node` link, so `brew upgrade node` does not break them.
 
 Each event adds one line to `~/.screddys-ide/userdata/agent-sync/` (or below `T3CODE_HOME`): the tool, session id, folder, model and transcript path, never your prompts or replies. Screddy uses it two ways. Usage counts Claude Code and Codex transcripts in any folder a hook reported, so a profile you never added under Usage accounts is still counted, once. And **Usage › Right now** lists **Agent sessions**: each Claude Code, Codex or Cursor session reported in the last hour (or still working, up to six hours), with its folder, model, turns and when it last reported. Cursor's token counts still come from your Cursor account, since Cursor's hooks do not report tokens. Lines older than 93 days are deleted.
+
+Agent Swarm shows the output rate, burn rate and session tokens for each running thread. A Claude Code thread inside Screddy takes those numbers from the turn that is open. Grok sends its current context size on session updates. That size is the session total, and the rate is how fast the size grows. Screddy also reads that size from the Grok transcript while the turn is open. Cursor does not report token counts, inside Screddy or outside it, because its turns and hooks carry none.
 
 ## Text Screddy over iMessage
 
@@ -119,7 +123,7 @@ Those unsolicited texts use the same four-part status format, and only go out fo
 
 There is no step limit; a chat stops only when it needs you or is done. The ask-first and merging rules in `operator-brief.md` still apply. Autopilot shares your text chat's queue, so a text you send waits for any autopilot step already in progress. `t3 thread list --all-projects` ships with this change, so until your installed app includes it, point `t3Command` at a build of this repository's CLI.
 
-Every outgoing text also passes a send guard (`integrations/imessage-bridge/guard.mjs`) that no other code can bypass. Updates go out as few, fuller texts: paragraphs are packed into one text of up to about 1,800 characters instead of one text each, and everything one autopilot check has to say goes out together. The guard allows at most 8 texts in any 5 minutes and 30 in an hour, and after 3 failed sends in a row it stops texting for 15 minutes (doubling on each repeat, up to 4 hours). A text over those limits is not lost: it is held and, within a minute of the limits allowing it, sent with everything else held as one "Catching up on N updates" text, keeping the newest when they do not all fit. Only an exact repeat of a text sent to the same chat in the last 10 minutes is dropped. On 2026-11-30 a loop sent about 480 texts in three hours and Apple signed the Mac out of iMessage; the guard keeps any future loop to a handful of combined texts.
+Every outgoing text also passes a send guard (`integrations/imessage-bridge/guard.mjs`) that no other code can bypass. Updates go out as few, fuller texts: paragraphs are packed into one text of up to about 1,800 characters instead of one text each, and everything one autopilot check has to say goes out together. The guard allows at most 8 texts in any 5 minutes and 30 in an hour, and after 3 failed sends in a row it stops texting for 15 minutes (doubling on each repeat, up to 4 hours). A text over those limits is not lost: it is held and, within a minute of the limits allowing it, sent with everything else held as one "Catching up on N updates" text, keeping the newest when they do not all fit. Only an exact repeat to the same chat is dropped: within 10 minutes for longer texts, and within a minute for short replies of 40 characters or less, so a real second "Done." still goes out. The chat's memory only records texts that actually went out; a held text is recorded when its catch-up text is sent. On 2026-11-30 a loop sent about 480 texts in three hours and Apple signed the Mac out of iMessage; the guard keeps any future loop to a handful of combined texts.
 
 The bridge only listens on `127.0.0.1`, so BlueBubbles must run on the same Mac. To keep it running after you log out, start `bridge.mjs` from a launchd agent with `KeepAlive`. That agent must run the script from a checkout of `main`, not from a feature worktree. Use [`integrations/imessage-bridge/imessage-bridge.json.example`](integrations/imessage-bridge/imessage-bridge.json.example) and [`integrations/imessage-bridge/install-launchd.sh`](integrations/imessage-bridge/install-launchd.sh) to render the plist without loading it. A local app can POST plain text to the webhook URL plus `/notify`; the bridge records those texts so their echo is not treated as a command.
 
@@ -181,12 +185,19 @@ Open a thread in a local project or worktree and choose **Open in → Xcode**. T
 
 Keep the IDE running while using its local environment from your phone. Direct pairing works over a shared LAN or a reachable private network such as Tailscale. For the optional hosted route, see the [upstream T3 Connect setup](./docs/user/remote-access.md#t3-connect).
 
-## Use a local model endpoint
+## Models in the picker
 
-- In a coding thread, open the model picker and choose **Add local model**. Enter the URL and exact model ID from your loopback OpenAI-compatible server, then select the saved model. This uses OpenCode on the local environment’s PATH. Enable tool calling only for models that support it.
-- For titles, commit messages, and similar text tasks, choose **Settings → Providers → Text generators → Add generator → Custom (OpenAI-compatible)**. Enter the base URL of a running local model server, such as `http://127.0.0.1:11434/v1` for Ollama.
+Cursor models, including Auto, stay in the picker. They share the Cursor quota. Grok is not offered for a new thread. A thread that already used Grok still opens, and its composer moves to Cursor Auto when Cursor is ready.
 
-The endpoint is relative to the machine running the IDE environment. Setup is opt-in.
+## Use a local model
+
+On the machine running the IDE, the model picker lists chat models from Ollama at `http://127.0.0.1:11434`. It reads `/api/tags` and hides embedding models such as `nomic-embed-text`. If Ollama is not running, the picker says so and can start `ollama serve`. A discovered model costs no quota. Tool calling is turned on only when that model reports it.
+
+Selecting one saves it for the local environment. The turn runs through OpenCode on that machine’s PATH, using Ollama’s OpenAI-compatible `/v1` endpoint.
+
+For any other loopback OpenAI-compatible server, choose **Add local model** and enter its URL and model ID.
+
+For titles, commit messages, and similar text tasks, choose **Settings → Providers → Text generators → Add generator → Custom (OpenAI-compatible)**. Enter the base URL of a running local model server, such as `http://127.0.0.1:11434/v1` for Ollama.
 
 ## Split workspace
 

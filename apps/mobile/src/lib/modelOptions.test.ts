@@ -842,6 +842,55 @@ describe("synchronized mobile model visibility", () => {
       ).toEqual(["codex"]);
     });
 
+    it("leaves Grok out of the picker and moves a Grok thread onto Cursor Auto", () => {
+      const config = {
+        providers: [
+          {
+            instanceId: ProviderInstanceId.make("grok"),
+            driver: "grok",
+            enabled: true,
+            installed: true,
+            status: "ready",
+            auth: { status: "authenticated" },
+            models: [
+              {
+                slug: "grok-4.7",
+                name: "Grok 4.7",
+                isCustom: false,
+                capabilities: null,
+                isDefault: true,
+              },
+            ],
+          },
+          {
+            instanceId: ProviderInstanceId.make("cursor"),
+            driver: "cursor",
+            enabled: true,
+            installed: true,
+            status: "ready",
+            auth: { status: "authenticated" },
+            models: [
+              { slug: "auto", name: "Auto", isCustom: false, capabilities: null, isDefault: true },
+              { slug: "composer-2", name: "Composer 2", isCustom: false, capabilities: null },
+            ],
+          },
+        ],
+      } as unknown as ServerConfig;
+      expect(
+        buildModelOptions(config, null, undefined, null).map((option) => option.selection),
+      ).toEqual([
+        { instanceId: ProviderInstanceId.make("cursor"), model: "auto" },
+        { instanceId: ProviderInstanceId.make("cursor"), model: "composer-2" },
+      ]);
+      expect(
+        resolveSelectableModelSelection(
+          config,
+          { instanceId: ProviderInstanceId.make("grok"), model: "grok-4.7" },
+          null,
+        ),
+      ).toEqual({ instanceId: ProviderInstanceId.make("cursor"), model: "auto" });
+    });
+
     it("marks a thread's selection on a disallowed driver unavailable with the policy reason", () => {
       expect(
         buildModelOptions(config, disallowed, undefined, null).find(

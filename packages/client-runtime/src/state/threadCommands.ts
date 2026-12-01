@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import {
+  ORCHESTRATION_V2_WS_METHODS,
   WS_METHODS,
   type EnvironmentId,
   type OrchestrationV2ShellSnapshot,
@@ -350,6 +351,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     cancelQueuedRun: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:cancel-queued-run",
       execute: cancelQueuedRun,
+      scheduler,
+      concurrency,
+    }),
+    controlContextHandoff: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:commands:thread:control-context-handoff",
+      tag: ORCHESTRATION_V2_WS_METHODS.controlContextHandoff,
       scheduler,
       concurrency,
     }),

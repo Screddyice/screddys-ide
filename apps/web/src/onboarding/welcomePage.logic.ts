@@ -10,6 +10,8 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 
+import { isRetiredModelPickerDriver } from "@t3tools/shared/modelPicker";
+
 import { getOnboardingProviderState } from "./providerReadiness.logic";
 
 type ComputerSettings = Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">;
@@ -57,7 +59,7 @@ export function groupWelcomeAgents(
   let checking = providers == null;
   let readyCount = 0;
   for (const provider of providers ?? []) {
-    if (!isAllowed(provider)) continue;
+    if (!isAllowed(provider) || isRetiredModelPickerDriver(provider.driver)) continue;
     const state = welcomeAgentState(provider, settings);
     if (state === "ready") readyCount += 1;
     if (state === "checking") checking = true;

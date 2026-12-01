@@ -23,6 +23,26 @@ export type HandoffTimelineRun = Pick<
 
 export type HandoffEndpoints = ReturnType<typeof resolveHandoffEndpoints>;
 
+/** Committed handoff rows use this prefix when the transcript was shortened. */
+export const HANDOFF_TRIMMED_SUMMARY_PREFIX = "Trimmed transcript.";
+
+export function pendingHandoffNote(queuedForTarget: boolean): string {
+  return queuedForTarget
+    ? "Preparing a transcript of this thread."
+    : "The next message carries this conversation over.";
+}
+
+/**
+ * An in-flight prepare cancels itself. Otherwise the queued run that would start the handoff
+ * still needs to be cancelled, or the next turn switches models anyway.
+ */
+export function handoffCancelFollowUp<RunId extends string>(
+  accepted: boolean,
+  queuedRunId: RunId | null,
+): RunId | null {
+  return accepted ? null : queuedRunId;
+}
+
 export function resolvePendingHandoff(
   projection: Pick<ThreadStructure, "runs" | "visibleTurnItems"> | null | undefined,
   selection: ModelSelection | null | undefined,

@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema";
 
 import {
   DEFAULT_HANDOFF_TOKEN_CAP,
+  HANDOFF_TRIMMED_TEXT_CAP,
   handoffTokenCapConfig,
   handoffCoverage,
   historicalMessage,
@@ -83,6 +84,9 @@ export interface ContextHandoffServiceV2Shape {
     >;
     readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
     readonly createdAt: DateTime.Utc;
+    /** `trimmed` copies only a short prefix of each item. */
+    readonly transcript?: "full" | "trimmed";
+    readonly transcriptReason?: "complete" | "timed_out" | "skipped";
   }) => Effect.Effect<OrchestrationV2ContextHandoff, ContextHandoffServiceV2Error>;
   /** Parent activity after the fork point, prepended to a side chat's first provider turn. */
   readonly prepareSideChatContext: (input: {
@@ -103,6 +107,43 @@ export class ContextHandoffServiceV2 extends Context.Service<
   ContextHandoffServiceV2,
   ContextHandoffServiceV2Shape
 >()("t3/orchestration-v2/ContextHandoffService/ContextHandoffServiceV2") {}
+
+const TRANSCRIPT_NOTICE = {
+  timed_out:
+    "Trimmed transcript. Preparation took too long, so only the latest messages were copied. Recover older detail with t3_thread_read.",
+  skipped:
+    "Trimmed transcript. The handoff was skipped, so only the latest messages were copied. Recover older detail with t3_thread_read.",
+} as const;
+
+function clipTurnItemForTranscript(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+  switch (item.type) {
+    case "user_message":
+    case "assistant_message":
+      return { ...item, text: compactText(item.text, HANDOFF_TRIMMED_TEXT_CAP) };
+    case "command_execution":
+      return {
+        ...item,
+        input: compactText(item.input, HANDOFF_TRIMMED_TEXT_CAP),
+        ...(item.output === undefined
+          ? {}
+          : { output: compactText(item.output, HANDOFF_TRIMMED_TEXT_CAP) }),
+      };
+    case "error":
+      return {
+        ...item,
+        failure: {
+          ...item.failure,
+          message: compactText(item.failure.message, HANDOFF_TRIMMED_TEXT_CAP),
+        },
+      };
+    case "run_interrupt_result":
+      return { ...item, message: compactText(item.message, HANDOFF_TRIMMED_TEXT_CAP) };
+    case "proposed_plan":
+      return { ...item, markdown: compactText(item.markdown, HANDOFF_TRIMMED_TEXT_CAP) };
+    default:
+      return item;
+  }
+}
 
 function compactText(text: string, maxLength = 240): string {
   const compacted = text.replace(/\s+/g, " ").trim();
@@ -501,6 +542,8 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
       >;
       readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
       readonly createdAt: DateTime.Utc;
+      readonly transcript?: "full" | "trimmed";
+      readonly transcriptReason?: "complete" | "timed_out" | "skipped";
     }) {
       const handoffId = yield* idAllocator.allocate
         .contextHandoff({
@@ -520,10 +563,12 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
               }),
           ),
         );
+      const sourceItems =
+        input.transcript === "trimmed" ? input.items.map(clipTurnItemForTranscript) : input.items;
       const runStatuses = new Map(input.runs?.map((run) => [run.id, run.status]));
-      const coverage = handoffCoverage(input);
+      const coverage = handoffCoverage({ ...input, items: sourceItems });
       const selected = selectHistory({
-        messages: input.items.flatMap((item) => {
+        messages: sourceItems.flatMap((item) => {
           const message = historicalMessage(item);
           return message === null
             ? []
@@ -548,7 +593,10 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         strategy: input.strategy,
         status: "ready",
         summaryMessageId: null,
-        summaryText: renderHistory(selected.messages, selected.context),
+        summaryText:
+          input.transcriptReason === "timed_out" || input.transcriptReason === "skipped"
+            ? `${TRANSCRIPT_NOTICE[input.transcriptReason]}\n\n${renderHistory(selected.messages, selected.context)}`
+            : renderHistory(selected.messages, selected.context),
         history: {
           messages: selected.messages,
           coverage,
