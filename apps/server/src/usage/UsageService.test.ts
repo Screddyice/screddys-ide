@@ -100,8 +100,11 @@ const WINDOW: UsageSummaryInput = {
 };
 
 const setup = Effect.gen(function* () {
+  // The service reports resolved paths, and macOS's temp folder sits behind /var -> /private/var.
   const home = yield* Effect.promise(() =>
-    NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "usage-service-test-")),
+    NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "usage-service-test-")).then((dir) =>
+      NodeFSP.realpath(dir),
+    ),
   );
   yield* Effect.addFinalizer(() =>
     Effect.promise(() => NodeFSP.rm(home, { recursive: true, force: true })),
@@ -197,6 +200,7 @@ const layerService = (input: {
         ),
       ),
     ),
+    Layer.provideMerge(Layer.succeed(HostProcess.HomeDirectory, input.home)),
     Layer.provideMerge(
       Layer.succeed(HostProcess.Environment, {
         HOME: input.home,
@@ -2278,7 +2282,8 @@ describe("UsageService", () => {
           const settingsService = yield* ServerSettings.ServerSettingsService;
           const service = yield* UsageService.make;
           const first = yield* service.readSummary(WINDOW);
-          assert.strictEqual(totalOutputTokens(first), 7);
+          // A dedicated home adds to the instance's environment home (af098cae).
+          assert.strictEqual(totalOutputTokens(first), 7 + 8);
           const configuredProjects = yield* Effect.promise(() =>
             NodeFSP.realpath(NodePath.join(configured, "projects")),
           );
