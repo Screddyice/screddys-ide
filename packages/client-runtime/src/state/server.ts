@@ -11,6 +11,7 @@ import {
   shouldRecommendDatabaseCompaction,
   WS_METHODS,
 } from "@t3tools/contracts";
+import { ACTIVE_THROUGHPUT_REFRESH_MS } from "@t3tools/shared/tokenMonitorSnapshot";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Equal from "effect/Equal";
@@ -1347,12 +1348,12 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:scheduled-tasks:live",
       tag: WS_METHODS.scheduledTasksSubscribe,
     }),
-    // Polled while the swarm HUD is mounted; each read only parses what live transcripts appended.
+    // Same interval as the menu bar's snapshot poll, so both show one throughput.
     swarmSnapshot: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:swarm-snapshot",
       tag: WS_METHODS.serverGetSwarmSnapshot,
-      staleTimeMs: 2_000,
-      refreshIntervalMs: 2_000,
+      staleTimeMs: ACTIVE_THROUGHPUT_REFRESH_MS,
+      refreshIntervalMs: ACTIVE_THROUGHPUT_REFRESH_MS,
       idleTtlMs: 0,
     }),
     // A cold transcript scan is measured in seconds, so keep the result around

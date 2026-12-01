@@ -1,7 +1,24 @@
-import type { DesktopTokenUsagePeriod, DesktopTokenUsageSummary } from "@t3tools/contracts";
+// @effect-diagnostics nodeBuiltinImport:off -- Reads the speedometer's write interval to match the tray.
+import * as NodeFS from "node:fs";
+
+import type {
+  DesktopTokenUsagePeriod,
+  DesktopTokenUsageSummary,
+  SwarmAgent,
+  SwarmSnapshot,
+} from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 vi.mock("electron", () => ({}));
+
+import { formatSwarmRate, buildSwarmView } from "@t3tools/shared/agentSwarm";
+import {
+  ACTIVE_THROUGHPUT_REFRESH_MS,
+  interpretTokenMonitorForSwarm,
+  presentTokenMonitorRate,
+  parseTokenMonitorSnapshot,
+  type PresentedTokenRate,
+} from "@t3tools/shared/tokenMonitorSnapshot";
 
 import {
   TOKEN_MONITOR_OPEN_ARGS,
@@ -32,30 +49,134 @@ const summary = (tokensPerMinute?: number): DesktopTokenUsageSummary => ({
   ...(tokensPerMinute === undefined ? {} : { tokensPerMinute }),
 });
 
+const measured = (tokensPerSecond: number): PresentedTokenRate => ({
+  status: "measured",
+  tokensPerSecond,
+  burnTokensPerSecond: null,
+});
+const sampling: PresentedTokenRate = { status: "sampling" };
+const unavailable: PresentedTokenRate = { status: "unavailable", detail: null };
+
 describe("usageTrayTooltip", () => {
-  it("shows today's tokens and, once measured, the throughput", () => {
-    expect(usageTrayTooltip({ loading: true, summary: null })).toBe("Screddy Token Usage");
-    expect(usageTrayTooltip({ loading: false, summary: summary() })).toBe("2.73B tokens");
-    expect(usageTrayTooltip({ loading: false, summary: summary(1_200_000) })).toBe(
-      "2.73B tokens · 1.20M/min",
+  it("shows today's tokens and the same active throughput as the title", () => {
+    expect(usageTrayTooltip({ loading: true, summary: null }, unavailable)).toBe(
+      "Screddy Token Usage · n/a",
     );
-    expect(usageTrayTooltip({ loading: false, summary: summary(0) })).toBe("2.73B tokens · 0/min");
+    expect(usageTrayTooltip({ loading: false, summary: summary() }, sampling)).toBe(
+      "2.73B tokens · Sampling",
+    );
+    expect(usageTrayTooltip({ loading: false, summary: summary() }, measured(120))).toBe(
+      "2.73B tokens · 120 tok/s",
+    );
+    expect(usageTrayTooltip({ loading: false, summary: summary() }, measured(0))).toBe(
+      "2.73B tokens · 0 tok/s",
+    );
   });
 });
 
 describe("usageTrayTitle", () => {
-  it("shows only the compact throughput beside the logo, once it is measured", () => {
-    expect(usageTrayTitle({ loading: true, summary: null })).toBe("");
-    expect(usageTrayTitle({ loading: false, summary: summary() })).toBe("");
-    expect(usageTrayTitle({ loading: false, summary: summary(4_420_000) })).toBe("4.4M/m");
-    expect(usageTrayTitle({ loading: false, summary: summary(1_200_000) })).toBe("1.2M/m");
-    expect(usageTrayTitle({ loading: false, summary: summary(0) })).toBe("0/m");
+  it("uses tok/s, including a measured zero, and n/a or Sampling when there is no measurement", () => {
+    expect(usageTrayTitle(unavailable)).toBe("n/a");
+    expect(usageTrayTitle(sampling)).toBe("Sampling");
+    expect(usageTrayTitle(measured(0))).toBe("0 tok/s");
+    expect(usageTrayTitle(measured(4.25))).toBe("4.3 tok/s");
+    expect(usageTrayTitle(measured(4_400))).toBe("4.4k tok/s");
+  });
+});
+
+const NOW = 1_800_000_000_000;
+
+const runningAgent = {
+  key: "cursor:c",
+  kind: "session",
+  state: "running",
+  provider: "cursor",
+  sessionId: "c",
+  parentSessionId: null,
+  model: "composer-2.5",
+  cwd: "/work",
+  startedAt: "2026-11-30T07:00:00.000Z",
+  lastActivityAt: "2026-11-30T07:29:50.000Z",
+  outputTokensPerSecond: null,
+  burnTokensPerSecond: null,
+  sessionTokens: null,
+} satisfies SwarmAgent;
+
+describe("menu bar and Agent Swarm", () => {
+  it("re-reads on one interval, the same one the speedometer writes", () => {
+    const plugin = NodeFS.readFileSync(
+      new URL(
+        "../../../../../integrations/token-monitor-speedometer/activity.cjs",
+        import.meta.url,
+      ),
+      "utf8",
+    );
+    expect(plugin).toContain(`const snapshotEveryMs = ${ACTIVE_THROUGHPUT_REFRESH_MS}`);
+    expect(ACTIVE_THROUGHPUT_REFRESH_MS).toBe(2_000);
   });
 
-  it("stays short enough to keep the item out of the menu bar overflow", () => {
-    for (const rate of [0, 7, 999, 9_960, 99_500, 999_600, 4_420_000, 12_345_678, 9.99e11, 5e13]) {
-      expect(usageTrayTitle({ loading: false, summary: summary(rate) }).length).toBeLessThanOrEqual(
-        6,
+  it("render the same active throughput for one snapshot", () => {
+    const raw = {
+      version: 1,
+      writtenAt: NOW - 1_000,
+      trayIcon: true,
+      today: null,
+      limits: [],
+      error: null,
+      liveRate: { state: "live", reason: null, speed: 4_400, burn: 1_200, activeAgents: 4 },
+    };
+    const text = JSON.stringify(raw);
+    const presented = presentTokenMonitorRate(parseTokenMonitorSnapshot(text), NOW);
+    const swarm = buildSwarmView(
+      {
+        readAt: "2026-11-30T07:30:00.000Z",
+        windowMs: 30_000,
+        agents: [runningAgent],
+        routes: [],
+        sources: [],
+        liveRate: interpretTokenMonitorForSwarm(text, NOW).liveRate,
+      } satisfies SwarmSnapshot,
+      [],
+    );
+    const tray = usageTrayTitle(presented);
+    const sidebar = formatSwarmRate(swarm.rateStatus, swarm.outputTokensPerSecond);
+    expect(tray).toBe("4.4k tok/s");
+    expect(sidebar).toBe(tray);
+    expect(swarm.running).toBe(1);
+    expect(presented.status).toBe("measured");
+    expect(presented.tokensPerSecond).toBe(4_400);
+  });
+
+  it("stays identical when the rate is idle, sampling, or missing", () => {
+    const cases: PresentedTokenRate[] = [measured(0), sampling, unavailable];
+    for (const presented of cases) {
+      const swarm = buildSwarmView(
+        {
+          readAt: "2026-11-30T07:30:00.000Z",
+          windowMs: 30_000,
+          agents: [runningAgent],
+          routes: [],
+          sources: [],
+          liveRate:
+            presented.status === "unavailable"
+              ? {
+                  status: "unavailable",
+                  tokensPerSecond: null,
+                  burnTokensPerSecond: null,
+                  reason: null,
+                }
+              : {
+                  status: presented.status,
+                  tokensPerSecond:
+                    presented.status === "measured" ? presented.tokensPerSecond : null,
+                  burnTokensPerSecond: presented.status === "measured" ? 0 : null,
+                  reason: null,
+                },
+        } satisfies SwarmSnapshot,
+        [],
+      );
+      expect(formatSwarmRate(swarm.rateStatus, swarm.outputTokensPerSecond)).toBe(
+        usageTrayTitle(presented),
       );
     }
   });
