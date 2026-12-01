@@ -429,6 +429,8 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
   pullRequests: Schema.optional(Schema.Array(OrchestratorMcpThreadPullRequest)),
   settled: Schema.Boolean,
   settledAt: Schema.NullOr(IsoDateTime),
+  /** Waiting on the user: a question, a block, or a finished turn with no answer. Absent from older servers. */
+  needsYou: Schema.optional(Schema.Boolean),
   snoozed: Schema.Boolean,
   snoozedUntil: Schema.NullOr(IsoDateTime),
   parentThreadId: Schema.NullOr(ThreadId),
@@ -509,6 +511,8 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   archived: Schema.Boolean,
   settled: Schema.Boolean,
   settledAt: Schema.NullOr(IsoDateTime),
+  /** Waiting on the user: a question, a block, or a finished turn with no answer. Absent from older servers. */
+  needsYou: Schema.optional(Schema.Boolean),
   snoozed: Schema.Boolean,
   snoozedUntil: Schema.NullOr(IsoDateTime),
   createdAt: IsoDateTime,
