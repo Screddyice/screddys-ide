@@ -1,5 +1,3 @@
-import { seeded } from "./voice/jarvisCoreGeometry";
-
 type SourcedRecord = { readonly id: string; readonly title: string; readonly source: string };
 
 /** Where a node leads: a Screddy thread to open, or the source page of a priority. */
@@ -53,8 +51,9 @@ export interface ContextGraph {
 export const CONTEXT_LIMITS = { projects: 24, threads: 60, items: 40, agents: 20 } as const;
 const MAX_MACHINES = 8;
 
-const RADIUS = [0, 0.4, 0.72, 0.95] as const;
-const SPREAD = [0, 0, 1.6, 0.9] as const;
+const SHELL = { 1: 0.45, 2: 0.82, 3: 0.97 } as const;
+const MAX_TOPICS = 8;
+const GOLDEN = Math.PI * (3 - Math.sqrt(5));
 
 const sourceLabels: Record<string, string> = {
   nebos: "NEBOS",
@@ -62,35 +61,69 @@ const sourceLabels: Record<string, string> = {
   context: "Team context",
 };
 
-// The four groups sit at the corners of a tetrahedron, as far apart as four points can be.
-type Vector = readonly [number, number, number];
-
-function normalise([x, y, z]: Vector): Vector {
-  const length = Math.hypot(x, y, z) || 1;
-  return [x / length, y / length, z / length];
-}
-
 const groups = {
-  projects: { label: "Projects", direction: normalise([1, 1, 1]) },
-  agents: { label: "Agents", direction: normalise([1, -1, -1]) },
-  priorities: { label: "Priorities", direction: normalise([-1, 1, -1]) },
-  machines: { label: "Machines", direction: normalise([-1, -1, 1]) },
-};
+  topics: "Topics",
+  projects: "Projects",
+  agents: "Agents",
+  priorities: "Priorities",
+  machines: "Machines",
+} as const;
+
+// Words too common in thread and task titles to name a topic.
+const STOPWORDS = new Set(
+  `about after also because been before being check could does done dont each fix from have help here
+into just lets like look make more need only over please root should some still sure than that their
+them then there these they this those thread through update used using want were what when where which
+while will with would your tackle mission control screddy`.split(/\s+/),
+);
 
 function plural(count: number, word: string) {
   return `${count} ${word}${count === 1 ? "" : "s"}`;
 }
 
+/** "2026-11-12-send-ian-a-note" reads as "send ian a note"; a plain name is unchanged. */
+export function readableName(name: string): string {
+  const cleaned = name
+    .replace(/^\d{4}-\d{2}-\d{2}[-_ ]*/u, "")
+    .replace(/[-_]+/gu, " ")
+    .trim();
+  return cleaned || name;
+}
+
+/** The words that recur across titles, as the map's topics: at most a few, each in two or more. */
+export function titleTopics(titles: readonly string[]): string[] {
+  const counts = new Map<string, number>();
+  for (const title of titles) {
+    const words = new Set(title.toLowerCase().match(/[a-z][a-z0-9]{3,}/gu) ?? []);
+    for (const word of words) {
+      if (!STOPWORDS.has(word)) counts.set(word, (counts.get(word) ?? 0) + 1);
+    }
+  }
+  return [...counts]
+    .filter(([, count]) => count >= 2)
+    .toSorted((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, MAX_TOPICS)
+    .map(([word]) => word);
+}
+
+interface Draft {
+  id: string;
+  label: string;
+  kind: string;
+  tier: ContextTier;
+  /** The node it hangs from, for layout order. */
+  parent: number | null;
+  link?: ContextLink;
+}
+
 /**
  * Everything Mission Control knows about you as one connected network: you in the middle, then
- * your projects, agents, priority sources and machines, then each thread, agent run and priority.
- * A thread joins both its project and the agent running it, and a project joins its machine, so
- * the groups knit together instead of sitting apart.
+ * topics, projects, agents, priority sources and machines, then each thread, agent run and
+ * priority. A thread joins its project, the agent running it and its topics, so the groups knit
+ * together instead of sitting apart.
  */
-export function buildContextGraph(input: ContextGraphInput, seed = 11): ContextGraph {
-  const random = seeded(seed);
-  const nodes: ContextNode[] = [];
-  const directions: Vector[] = [];
+export function buildContextGraph(input: ContextGraphInput): ContextGraph {
+  const drafts: Draft[] = [];
   const index = new Map<string, number>();
   const edgeKeys = new Set<string>();
   const edges: Array<readonly [number, number]> = [];
@@ -110,7 +143,6 @@ export function buildContextGraph(input: ContextGraphInput, seed = 11): ContextG
     kind: string,
     tier: ContextTier,
     parent: number | null,
-    towards?: Vector,
     target?: ContextLink,
   ) => {
     const existing = index.get(id);
@@ -118,27 +150,42 @@ export function buildContextGraph(input: ContextGraphInput, seed = 11): ContextG
       if (parent !== null) link(existing, parent);
       return existing;
     }
-    const base = towards ?? (parent === null ? ([0, 0, 0] as const) : directions[parent]!);
-    const jitter = (value: number) => value + (random() - 0.5) * SPREAD[tier];
-    const direction = normalise([jitter(base[0]), jitter(base[1]), jitter(base[2])]);
-    const radius = RADIUS[tier] * (0.93 + random() * 0.07);
-    const [x, y, z] = [direction[0] * radius, direction[1] * radius, direction[2] * radius];
-    const position = nodes.length;
-    nodes.push({ id, label, kind, tier, x, y, z, ...(target ? { link: target } : {}) });
-    directions.push(direction);
+    const position = drafts.length;
+    drafts.push({ id, label, kind, tier, parent, ...(target ? { link: target } : {}) });
     index.set(id, position);
     if (parent !== null) link(position, parent);
     return position;
   };
 
   const you = add("you", "You", "You", 0, null);
-  const group = (name: keyof typeof groups) =>
-    add(`group:${name}`, groups[name].label, "Group", 1, you, groups[name].direction);
+  const group = (name: keyof typeof groups) => add(`group:${name}`, groups[name], "Group", 1, you);
 
   const projects = input.projects.slice(0, CONTEXT_LIMITS.projects);
   const threads = input.threads.slice(0, CONTEXT_LIMITS.threads);
   const items = input.items.slice(0, CONTEXT_LIMITS.items);
   const agents = input.agents.slice(0, CONTEXT_LIMITS.agents);
+
+  // A word that already names an agent or source is that node, not a separate topic.
+  const named = new Set(
+    [...threads.map((thread) => thread.provider), ...items.map((item) => item.source)].map((name) =>
+      name.toLowerCase(),
+    ),
+  );
+  const topicWords = titleTopics([...threads, ...items].map((record) => record.title)).filter(
+    (word) => !named.has(word),
+  );
+  const topicNodes = new Map<string, number>();
+  if (topicWords.length > 0) {
+    const topicGroup = group("topics");
+    for (const word of topicWords) {
+      const label = word.charAt(0).toUpperCase() + word.slice(1);
+      topicNodes.set(word, add(`topic:${word}`, label, "Topic", 2, topicGroup));
+    }
+  }
+  const linkTopics = (node: number, title: string) => {
+    const words = new Set(title.toLowerCase().match(/[a-z][a-z0-9]{3,}/gu) ?? []);
+    for (const [word, topic] of topicNodes) if (words.has(word)) link(node, topic);
+  };
 
   const environmentNodes = new Map<string, number>();
   if (input.environments.length > 0) {
@@ -155,7 +202,13 @@ export function buildContextGraph(input: ContextGraphInput, seed = 11): ContextG
   if (projects.length > 0) {
     const projectGroup = group("projects");
     for (const project of projects) {
-      const node = add(`project:${project.key}`, project.title, "Project", 2, projectGroup);
+      const node = add(
+        `project:${project.key}`,
+        readableName(project.title),
+        "Project",
+        2,
+        projectGroup,
+      );
       projectNodes.set(project.key, node);
       const machine = environmentNodes.get(project.environmentId);
       if (machine !== undefined) link(node, machine);
@@ -168,20 +221,13 @@ export function buildContextGraph(input: ContextGraphInput, seed = 11): ContextG
     for (const thread of threads) {
       const runner = agentNode(thread.provider);
       const project = thread.projectKey ? projectNodes.get(thread.projectKey) : undefined;
-      const node = add(
-        `thread:${thread.key}`,
-        thread.title,
-        "Thread",
-        3,
-        project ?? runner,
-        undefined,
-        {
-          kind: "thread",
-          environmentId: thread.environmentId,
-          threadId: thread.threadId,
-        },
-      );
+      const node = add(`thread:${thread.key}`, thread.title, "Thread", 3, project ?? runner, {
+        kind: "thread",
+        environmentId: thread.environmentId,
+        threadId: thread.threadId,
+      });
       link(node, runner);
+      linkTopics(node, thread.title);
     }
     for (const agent of agents) {
       add(`run:${agent.id}`, agent.title, `${agent.source} run`, 3, agentNode(agent.source));
@@ -195,7 +241,8 @@ export function buildContextGraph(input: ContextGraphInput, seed = 11): ContextG
         sourceLabels[item.source] ?? item.source.charAt(0).toUpperCase() + item.source.slice(1);
       const source = add(`source:${item.source}`, label, "Source", 2, priorities);
       const target = item.url ? ({ kind: "url", url: item.url } as const) : undefined;
-      add(`item:${item.id}`, item.title, `${label} priority`, 3, source, undefined, target);
+      const node = add(`item:${item.id}`, item.title, `${label} priority`, 3, source, target);
+      linkTopics(node, item.title);
     }
   }
 
@@ -211,5 +258,88 @@ export function buildContextGraph(input: ContextGraphInput, seed = 11): ContextG
     .join(" · ")
     .replace("prioritys", "priorities");
 
-  return { nodes, edges, summary: summary || "Connecting your context…" };
+  return { nodes: layout(drafts), edges, summary: summary || "Connecting your context…" };
+}
+
+type Point = readonly [number, number, number];
+
+const unit = ([x, y, z]: Point): Point => {
+  const length = Math.hypot(x, y, z) || 1;
+  return [x / length, y / length, z / length];
+};
+
+/** Point `k` of `count` spread evenly over a unit sphere (a Fibonacci lattice). */
+function lattice(k: number, count: number): Point {
+  const y = 1 - ((k + 0.5) / count) * 2;
+  const ring = Math.sqrt(1 - y * y);
+  return [Math.cos(GOLDEN * k) * ring, y, Math.sin(GOLDEN * k) * ring];
+}
+
+/** Point `j` of `count` in a small even spiral around `anchor`, `cap` radians across. */
+function around(anchor: Point, j: number, count: number, cap: number): Point {
+  const helper: Point = Math.abs(anchor[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+  const u = unit([
+    helper[1] * anchor[2] - helper[2] * anchor[1],
+    helper[2] * anchor[0] - helper[0] * anchor[2],
+    helper[0] * anchor[1] - helper[1] * anchor[0],
+  ]);
+  const v: Point = [
+    anchor[1] * u[2] - anchor[2] * u[1],
+    anchor[2] * u[0] - anchor[0] * u[2],
+    anchor[0] * u[1] - anchor[1] * u[0],
+  ];
+  const angle = cap * Math.sqrt((j + 0.5) / count);
+  const [c, s] = [Math.cos(GOLDEN * j), Math.sin(GOLDEN * j)];
+  return unit(
+    [0, 1, 2].map(
+      (axis) => anchor[axis]! * Math.cos(angle) + (u[axis]! * c + v[axis]! * s) * Math.sin(angle),
+    ) as unknown as Point,
+  );
+}
+
+/**
+ * Spreads the map evenly: topics, projects, agents, sources and machines take evenly spaced points
+ * over the whole globe, in group order, and each one's threads and priorities gather in a small
+ * spiral around it, so a busy project shows as a dense patch rather than one crowded side.
+ */
+function layout(drafts: readonly Draft[]): ContextNode[] {
+  const anchors = drafts
+    .map((_, index) => index)
+    .filter((index) => drafts[index]!.tier === 2)
+    .toSorted((a, b) => (drafts[a]!.parent ?? 0) - (drafts[b]!.parent ?? 0) || a - b);
+  const directions = new Map<number, Point>();
+  anchors.forEach((node, k) => directions.set(node, lattice(k, anchors.length)));
+  const children = new Map<number, number[]>();
+  drafts.forEach((draft, index) => {
+    if (draft.tier !== 3 || draft.parent === null) return;
+    children.set(draft.parent, [...(children.get(draft.parent) ?? []), index]);
+  });
+  for (const [anchor, members] of children) {
+    const base = directions.get(anchor) ?? lattice(0, 1);
+    const cap = Math.min(0.6, 0.12 * Math.sqrt(members.length));
+    members.forEach((node, j) => directions.set(node, around(base, j, members.length, cap)));
+  }
+  return drafts.map((draft, index) => {
+    let direction: Point = directions.get(index) ?? [0, 0, 0];
+    if (draft.tier === 1) {
+      const members = anchors.filter((node) => drafts[node]!.parent === index);
+      direction = unit(
+        members.reduce<Point>(
+          (sum, node) => {
+            const point = directions.get(node)!;
+            return [sum[0] + point[0], sum[1] + point[1], sum[2] + point[2]];
+          },
+          [0, 0, 0],
+        ),
+      );
+    }
+    const radius = draft.tier === 0 ? 0 : SHELL[draft.tier];
+    const { parent: _parent, ...rest } = draft;
+    return {
+      ...rest,
+      x: direction[0] * radius,
+      y: direction[1] * radius,
+      z: direction[2] * radius,
+    };
+  });
 }

@@ -1,76 +1,104 @@
 import { expect, it } from "vite-plus/test";
 
-import { buildContextGraph, type ContextGraphInput } from "./MissionControlContextGraph.logic";
+import {
+  buildContextGraph,
+  readableName,
+  titleTopics,
+  type ContextGraphInput,
+} from "./MissionControlContextGraph.logic";
 import { contextTopicDetail, contextTopics, facingView } from "./MissionControlContextTopics.logic";
+
+const thread = (key: string, title: string, projectKey: string, provider: string) => ({
+  key,
+  title,
+  projectKey,
+  provider,
+  environmentId: "mac",
+  threadId: `t-${key}`,
+});
 
 const input: ContextGraphInput = {
   environments: [{ id: "mac", label: "Shawn's Mac" }],
-  projects: [{ key: "p1", title: "screddys-ide", environmentId: "mac" }],
+  projects: [
+    { key: "p1", title: "2026-11-12-hyperscale-campaigns", environmentId: "mac" },
+    { key: "p2", title: "blurt", environmentId: "mac" },
+  ],
   threads: [
-    {
-      key: "a",
-      title: "Fix the orb",
-      projectKey: "p1",
-      provider: "Claude",
-      environmentId: "mac",
-      threadId: "ta",
-    },
-    {
-      key: "b",
-      title: "Ship it",
-      projectKey: "p1",
-      provider: "Codex",
-      environmentId: "mac",
-      threadId: "tb",
-    },
+    thread("a", "Launch the HyperScale campaign", "p1", "Claude"),
+    thread("b", "HyperScale reply queue", "p1", "Codex"),
+    thread("c", "Fix the voice button", "p2", "Claude"),
   ],
   items: [
-    { id: "i1", title: "Reply to Abe", source: "slack", url: "https://slack.test/i1" },
-    { id: "i2", title: "Read the doc", source: "slack", url: null },
+    { id: "i1", title: "HyperScale invoice due", source: "email", url: "https://mail.test/1" },
   ],
   agents: [],
 };
+const graph = buildContextGraph(input);
+const at = (id: string) => graph.nodes.findIndex((node) => node.id === id);
 
-it("lists the projects, agents, sources and machines, most connected first", () => {
-  const graph = buildContextGraph(input);
+it("names topics from words that recur across titles, not from folder names", () => {
+  expect(titleTopics(["Launch the HyperScale campaign", "HyperScale reply", "Fix it"])).toEqual([
+    "hyperscale",
+  ]);
+  expect(readableName("2026-11-12-hyperscale-campaigns")).toBe("hyperscale campaigns");
+  expect(readableName("blurt")).toBe("blurt");
+  // Topics lead the list; projects, named after folders, stay off it.
   const topics = contextTopics(graph);
-  expect(topics[0]).toMatchObject({ label: "screddys-ide", kind: "Project", connections: 3 });
-  expect(topics.map((topic) => topic.label).toSorted()).toEqual(
-    ["Claude", "Codex", "Shawn's Mac", "Slack", "screddys-ide"].toSorted(),
-  );
-});
-
-it("fills a topic's card with what it connects to and links to each record", () => {
-  const graph = buildContextGraph(input);
-  const project = graph.nodes.findIndex((node) => node.id === "project:p1");
-  expect(contextTopicDetail(graph, project)).toEqual({
-    topic: { index: project, label: "screddys-ide", kind: "Project", connections: 3 },
-    summary: "1 machine · 2 threads",
-    related: ["Shawn's Mac"],
-    entries: [
-      {
-        label: "Fix the orb",
-        kind: "Thread",
-        link: { kind: "thread", environmentId: "mac", threadId: "ta" },
-      },
-      {
-        label: "Ship it",
-        kind: "Thread",
-        link: { kind: "thread", environmentId: "mac", threadId: "tb" },
-      },
+  expect(topics[0]).toMatchObject({ label: "Hyperscale", kind: "Topic", connections: 3 });
+  expect(topics.some((topic) => topic.kind === "Project")).toBe(false);
+  // "Claude" recurs in no title here, but an agent's name never doubles as a topic.
+  const withAgentWord = buildContextGraph({
+    ...input,
+    threads: [
+      ...input.threads,
+      thread("d", "Ask Claude", "p2", "Claude"),
+      thread("e", "Claude again", "p2", "Claude"),
     ],
   });
-  const slack = graph.nodes.findIndex((node) => node.id === "source:slack");
-  // Linked records come first, so the card leads with what can be opened.
-  expect(contextTopicDetail(graph, slack)?.entries.map((entry) => entry.link)).toEqual([
-    { kind: "url", url: "https://slack.test/i1" },
-    null,
+  expect(withAgentWord.nodes.some((node) => node.id === "topic:claude")).toBe(false);
+});
+
+it("explains any point: what it connects to, its projects, and where Open goes", () => {
+  expect(contextTopicDetail(graph, at("topic:hyperscale"))).toMatchObject({
+    summary: "2 threads · 1 email priority",
+    projects: ["hyperscale campaigns"],
+    link: null,
+  });
+  const entries = contextTopicDetail(graph, at("topic:hyperscale"))?.entries ?? [];
+  expect(entries.every((entry) => entry.link !== null)).toBe(true);
+  expect(entries.map((entry) => entry.link)).toContainEqual({
+    kind: "url",
+    url: "https://mail.test/1",
+  });
+  expect(contextTopicDetail(graph, at("thread:a"))).toMatchObject({
+    projects: ["hyperscale campaigns"],
+    related: expect.arrayContaining(["Claude", "Hyperscale"]),
+    link: { kind: "thread", environmentId: "mac", threadId: "t-a" },
+  });
+  expect(contextTopicDetail(graph, at("agent:Claude"))?.projects).toEqual([
+    "blurt",
+    "hyperscale campaigns",
   ]);
   expect(contextTopicDetail(graph, 0)).toBeNull();
 });
 
-it("turns the sphere so a topic faces the front", () => {
-  for (const node of buildContextGraph(input).nodes.filter((candidate) => candidate.tier > 0)) {
+it("spreads the main points evenly over the globe and gathers records around them", () => {
+  const outer = graph.nodes.filter((node) => node.tier === 2);
+  const mean = outer.reduce((sum, node) => sum + node.y, 0) / outer.length;
+  expect(Math.abs(mean)).toBeLessThan(0.15);
+  expect(Math.max(...outer.map((node) => node.y))).toBeGreaterThan(0.6);
+  expect(Math.min(...outer.map((node) => node.y))).toBeLessThan(-0.6);
+  // A thread sits close to its project, so busy projects read as dense patches.
+  const project = graph.nodes.find((node) => node.id === "project:p1")!;
+  const threadA = graph.nodes.find((node) => node.id === "thread:a")!;
+  const cosine =
+    (project.x * threadA.x + project.y * threadA.y + project.z * threadA.z) /
+    (Math.hypot(project.x, project.y, project.z) * Math.hypot(threadA.x, threadA.y, threadA.z));
+  expect(cosine).toBeGreaterThan(Math.cos(0.7));
+});
+
+it("turns the sphere so a point faces the front", () => {
+  for (const node of graph.nodes.filter((candidate) => candidate.tier > 0)) {
     const { yaw, pitch } = facingView(node);
     // The same rotation the map's projection applies.
     const x = node.x * Math.cos(yaw) - node.z * Math.sin(yaw);

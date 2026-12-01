@@ -68,7 +68,31 @@ function EntryLink({ label, link }: { readonly label: string; readonly link: Con
   return text;
 }
 
-/** What one topic connects to: counts, the related projects or agents, and links to each record. */
+function OpenButton({ link }: { readonly link: ContextLink }) {
+  if (link.kind === "thread") {
+    return (
+      <Button
+        size="xs"
+        render={
+          <Link
+            to="/$environmentId/$threadId"
+            params={{ environmentId: link.environmentId, threadId: link.threadId }}
+          />
+        }
+      >
+        Open
+      </Button>
+    );
+  }
+  return (
+    <Button size="xs" render={<a href={link.url} target="_blank" rel="noreferrer" />}>
+      Open
+      <ArrowUpRightIcon aria-hidden="true" />
+    </Button>
+  );
+}
+
+/** What one point connects to: counts, related topics and projects, links, and a way to open it. */
 export function ContextTopicCard({
   detail,
   onClose,
@@ -76,7 +100,7 @@ export function ContextTopicCard({
   readonly detail: ContextTopicDetail;
   readonly onClose: () => void;
 }) {
-  const { topic, summary, entries, related } = detail;
+  const { topic, summary, entries, related, projects, link } = detail;
   return (
     <section
       aria-label={`${topic.label} details`}
@@ -90,10 +114,18 @@ export function ContextTopicCard({
           </h3>
           {summary ? <p className="mt-0.5 text-xs text-muted-foreground">{summary}</p> : null}
         </div>
-        <Button size="icon-xs" variant="ghost" aria-label="Close topic" onClick={onClose}>
-          <XIcon />
-        </Button>
+        <div className="flex shrink-0 items-center gap-1">
+          {link ? <OpenButton link={link} /> : null}
+          <Button size="icon-xs" variant="ghost" aria-label="Close topic" onClick={onClose}>
+            <XIcon />
+          </Button>
+        </div>
       </div>
+      {projects.length > 0 ? (
+        <p className="mt-2 text-xs text-muted-foreground">
+          {projects.length === 1 ? "Project" : "Projects"}: {projects.join(", ")}
+        </p>
+      ) : null}
       {related.length > 0 ? (
         <p className="mt-2 text-xs text-muted-foreground">Connected to {related.join(", ")}</p>
       ) : null}
@@ -107,9 +139,9 @@ export function ContextTopicCard({
             </li>
           ))}
         </ul>
-      ) : (
+      ) : topic.kind === "Topic" ? (
         <p className="mt-3 text-xs text-muted-foreground">Nothing recent under this topic.</p>
-      )}
+      ) : null}
     </section>
   );
 }
