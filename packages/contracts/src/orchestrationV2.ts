@@ -3632,6 +3632,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   getNativeChildWork: "orchestration.getNativeChildWork",
   stopWorkflow: "orchestration.stopWorkflow",
   forceStopThread: "orchestration.forceStopThread",
+  controlContextHandoff: "orchestration.controlContextHandoff",
   getTurnItem: "orchestration.getTurnItem",
   launchThread: "orchestration.launchThread",
   subscribeShell: "orchestration.subscribeShell",
@@ -4327,6 +4328,13 @@ export const OrchestrationV2RpcSchemas = {
   forceStopThread: {
     input: OrchestrationV2ForceStopThreadInput,
     output: OrchestrationV2ForceStopThreadResult,
+  },
+  controlContextHandoff: {
+    input: Schema.Struct({
+      threadId: ThreadId,
+      action: Schema.Literals(["skip", "cancel"]),
+    }),
+    output: Schema.Struct({ accepted: Schema.Boolean }),
   },
   getWorkflowScript: {
     input: OrchestrationV2GetWorkflowScriptInput,

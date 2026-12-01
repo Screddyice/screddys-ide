@@ -2,6 +2,12 @@ import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwarene
 import { pendingGuestMessageCount } from "@t3tools/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
+import {
+  HANDOFF_BYTE_CAP,
+  HANDOFF_RECENT_ITEM_LIMIT,
+  HANDOFF_TRIMMED_ITEM_LIMIT,
+  HANDOFF_TRIMMED_PAYLOAD_CAP,
+} from "@t3tools/provider-core/server/handoffBudget";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { makeThreadFind } from "./ThreadFind.ts";
@@ -614,7 +620,8 @@ export interface ProjectionStoreV2Shape {
   >;
   readonly getTurnStartHistory: (
     threadId: ThreadId,
-    runIds?: ReadonlyArray<RunId>,
+    runIds?: ReadonlyArray<RunId | null>,
+    options?: { readonly trimmed?: boolean },
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2TurnItem>, ProjectionStoreV2Error>;
   readonly getThreadProjection: (
     threadId: ThreadId,
@@ -4684,18 +4691,55 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
     const getTurnStartHistory: ProjectionStoreV2Shape["getTurnStartHistory"] = Effect.fn(
       "ProjectionStore.getTurnStartHistory",
     )(
-      function* (threadId, runIds) {
+      function* (threadId, runIds, options) {
+        const trimmed = options?.trimmed === true;
+        const includeNull = runIds?.some((runId) => runId === null) ?? false;
+        const concrete = runIds?.filter((runId): runId is RunId => runId !== null);
+        // Payloads larger than the handoff budget cannot be selected, and reading them blocks the turn.
+        const runFilter =
+          concrete === undefined
+            ? sql`1`
+            : concrete.length === 0
+              ? includeNull
+                ? sql`run_id IS NULL`
+                : sql`0`
+              : includeNull
+                ? sql`(run_id IN ${sql.in(concrete)} OR run_id IS NULL)`
+                : sql`run_id IN ${sql.in(concrete)}`;
+        const typeFilter = trimmed
+          ? sql`type IN ('user_message','assistant_message')`
+          : sql`type IN ('user_message','assistant_message','command_execution','error','run_interrupt_result','file_change','proposed_plan')`;
+        const byteCap = trimmed ? HANDOFF_TRIMMED_PAYLOAD_CAP : HANDOFF_BYTE_CAP;
+        const limit = trimmed ? HANDOFF_TRIMMED_ITEM_LIMIT : HANDOFF_RECENT_ITEM_LIMIT;
         const rows = yield* sql<PayloadRow>`
-          SELECT payload_json FROM orchestration_v2_projection_turn_items
-          WHERE thread_id = ${threadId}
-            AND type IN ('user_message','assistant_message','command_execution','error',
-              'run_interrupt_result','file_change','proposed_plan')
-            AND ${runIds === undefined ? sql`1` : sql`run_id IN ${sql.in(runIds)}`}
-          ORDER BY ordinal ASC, turn_item_id ASC
+          SELECT payload_json FROM (
+            SELECT payload_json, ordinal, turn_item_id FROM (
+              SELECT payload_json, ordinal, turn_item_id
+              FROM orchestration_v2_projection_turn_items
+              WHERE thread_id = ${threadId}
+                AND ${typeFilter}
+                AND length(payload_json) <= ${byteCap}
+                AND ${runFilter}
+              ORDER BY ordinal DESC, turn_item_id DESC
+              LIMIT ${limit}
+            )
+            UNION
+            SELECT payload_json, ordinal, turn_item_id FROM (
+              SELECT payload_json, ordinal, turn_item_id
+              FROM orchestration_v2_projection_turn_items
+              WHERE thread_id = ${threadId}
+                AND type = 'user_message'
+                AND length(payload_json) <= ${byteCap}
+                AND ${runFilter}
+              ORDER BY ordinal ASC, turn_item_id ASC
+              LIMIT 1
+            )
+            ORDER BY ordinal ASC, turn_item_id ASC
+          )
         `;
         return yield* decodeRows(decodeTurnItemPayload, threadId)(rows);
       },
-      (effect, threadId, _runIds) =>
+      (effect, threadId, _runIds, _options) =>
         effect.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause }))),
     );
 
