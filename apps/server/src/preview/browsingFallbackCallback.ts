@@ -1,4 +1,5 @@
-import { completeBrowseHandoff, type GrokBotOutcome } from "./browsingFallbackLive.ts";
+import type { GrokBotOutcome } from "./browsingFallback.ts";
+import { completeBrowseHandoff } from "./browsingFallbackLive.ts";
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost"]);
 const MAX_BODY_CHARS = 200_000;
