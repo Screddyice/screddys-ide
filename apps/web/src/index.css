@@ -119,6 +119,28 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --glass-blur: 12px;
   --glass-opacity: 80%;
   --glass-saturation: 1.14;
+  /*
+   * Liquid Glass controls (Apple HIG, 2025): buttons, pills and accents float
+   * on a translucent, blurred material with a specular rim. Neutral controls
+   * use regular glass; only primary actions take the tint. Every value has a
+   * solid fallback below for reduced transparency and increased contrast.
+   */
+  --button-radius: 9999px;
+  --button-radius-multiline: 1rem;
+  --glass-control-blur: var(--glass-blur);
+  --glass-control-saturation: 1.7;
+  --glass-control-fill: color-mix(in oklab, var(--background) 64%, transparent);
+  --glass-control-fill-hover: color-mix(in oklab, var(--background) 86%, transparent);
+  --glass-control-fill-solid: var(--background);
+  --glass-control-border: color-mix(in oklab, var(--foreground) 11%, transparent);
+  --glass-control-hover-fill: color-mix(in oklab, var(--foreground) 7%, transparent);
+  --glass-specular-top: rgb(255 255 255 / 85%);
+  --glass-specular-bottom: rgb(255 255 255 / 30%);
+  --glass-specular-tint-top: rgb(255 255 255 / 42%);
+  --glass-specular-tint-bottom: rgb(255 255 255 / 10%);
+  --glass-control-shadow: 0 1px 2px rgb(0 0 0 / 6%), 0 4px 14px -6px rgb(0 0 0 / 16%);
+  --glass-tint: var(--primary);
+  --glass-tint-alpha: 88%;
   --desktop-window-right-resize-inset: 0px;
   --workspace-topbar-height: 52px;
   --workspace-controls-top: 0px;
@@ -152,6 +174,16 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --app-scrollbar-thumb-hover: rgb(255 255 255 / 12%);
     --glass-blur: 16px;
     --glass-saturation: 1.08;
+    --glass-control-fill: color-mix(in oklab, var(--color-white) 8%, transparent);
+    --glass-control-fill-hover: color-mix(in oklab, var(--color-white) 13%, transparent);
+    --glass-control-fill-solid: var(--secondary);
+    --glass-control-border: color-mix(in oklab, var(--color-white) 11%, transparent);
+    --glass-control-hover-fill: color-mix(in oklab, var(--color-white) 9%, transparent);
+    --glass-specular-top: rgb(255 255 255 / 26%);
+    --glass-specular-bottom: rgb(255 255 255 / 7%);
+    --glass-specular-tint-top: rgb(255 255 255 / 38%);
+    --glass-specular-tint-bottom: rgb(255 255 255 / 8%);
+    --glass-control-shadow: 0 1px 2px rgb(0 0 0 / 40%), 0 6px 18px -8px rgb(0 0 0 / 60%);
   }
 }
 
@@ -317,6 +349,12 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --radius-xl: calc(var(--radius) + 4px);
   --radius-2xl: calc(var(--radius) + 8px);
   --radius-3xl: calc(var(--radius) + 12px);
+  --radius-button: var(--button-radius);
+  --radius-button-multiline: var(--button-radius-multiline);
+  --shadow-glass: var(--glass-control-shadow);
+  --color-glass-fill: var(--glass-control-fill);
+  --color-glass-fill-hover: var(--glass-control-fill-hover);
+  --color-glass-border: var(--glass-control-border);
   @keyframes skeleton {
     /* The single loading-bar breath used by every skeleton: one opacity pulse
        per container, stepped so however many bars sit under it, the compositor
@@ -393,6 +431,142 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
   @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
     background: var(--background) !important;
+  }
+}
+
+/*
+ * Liquid Glass control surfaces. `glass-control` is regular glass for neutral
+ * buttons and pills; `glass-tint` colors the glass with `--glass-tint` (the
+ * primary action by default); `glass-ghost` stays clear until hover or press.
+ * The specular rim lives on ::before so focus rings (box-shadow) keep working.
+ */
+@utility glass-specular {
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    padding: 1px;
+    border-radius: inherit;
+    pointer-events: none;
+    background: linear-gradient(
+      to bottom,
+      var(--glass-rim-top, var(--glass-specular-top)),
+      transparent 42%,
+      transparent 64%,
+      var(--glass-rim-bottom, var(--glass-specular-bottom))
+    );
+    -webkit-mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask:
+      linear-gradient(#000 0 0) content-box exclude,
+      linear-gradient(#000 0 0);
+  }
+
+  @media (prefers-contrast: more) {
+    &::before {
+      display: none;
+    }
+  }
+
+  @media (forced-colors: active) {
+    &::before {
+      display: none;
+    }
+  }
+}
+
+@utility glass-control {
+  background-color: var(--glass-control-fill);
+  border-color: var(--glass-control-border);
+  -webkit-backdrop-filter: blur(var(--glass-control-blur)) saturate(var(--glass-control-saturation));
+  backdrop-filter: blur(var(--glass-control-blur)) saturate(var(--glass-control-saturation));
+  transition-property: background-color, border-color, box-shadow, scale;
+  transition-duration: 150ms;
+
+  &:is(:hover, [data-pressed], [data-popup-open]):not(:disabled, [aria-disabled="true"]) {
+    background-color: var(--glass-control-fill-hover);
+  }
+
+  @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+    background-color: var(--glass-control-fill-solid);
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    background-color: var(--glass-control-fill-solid);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  @media (prefers-contrast: more) {
+    background-color: var(--glass-control-fill-solid);
+    border-color: color-mix(in oklab, var(--foreground) 70%, transparent);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@utility glass-tint {
+  --glass-rim-top: var(--glass-specular-tint-top);
+  --glass-rim-bottom: var(--glass-specular-tint-bottom);
+  background-color: color-mix(in oklab, var(--glass-tint) var(--glass-tint-alpha), transparent);
+  border-color: color-mix(in oklab, var(--glass-tint) 70%, var(--color-white) 30%);
+  -webkit-backdrop-filter: blur(var(--glass-control-blur)) saturate(var(--glass-control-saturation));
+  backdrop-filter: blur(var(--glass-control-blur)) saturate(var(--glass-control-saturation));
+  transition-property: background-color, border-color, box-shadow, scale, filter;
+  transition-duration: 150ms;
+
+  &:is(:hover, [data-pressed], [data-popup-open]):not(:disabled, [aria-disabled="true"]) {
+    background-color: var(--glass-tint);
+  }
+
+  @variant dark {
+    border-color: color-mix(in oklab, var(--glass-tint) 80%, var(--color-white) 20%);
+  }
+
+  @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+    background-color: var(--glass-tint);
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    background-color: var(--glass-tint);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  @media (prefers-contrast: more) {
+    background-color: var(--glass-tint);
+    border-color: var(--foreground);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@utility glass-ghost {
+  background-color: transparent;
+  border-color: transparent;
+  transition-property: background-color, border-color, box-shadow, scale;
+  transition-duration: 150ms;
+
+  &::before {
+    opacity: 0;
+    transition: opacity 150ms;
+  }
+
+  &:is(:hover, [data-pressed], [data-popup-open]):not(:disabled, [aria-disabled="true"]) {
+    background-color: var(--glass-control-hover-fill);
+    border-color: var(--glass-control-border);
+
+    &::before {
+      opacity: 1;
+    }
+  }
+
+  @media (prefers-contrast: more) {
+    &:is(:hover, [data-pressed], [data-popup-open]):not(:disabled, [aria-disabled="true"]) {
+      border-color: color-mix(in oklab, var(--foreground) 70%, transparent);
+    }
   }
 }
 
