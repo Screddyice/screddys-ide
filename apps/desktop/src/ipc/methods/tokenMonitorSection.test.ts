@@ -183,7 +183,11 @@ describe("tokenMonitorMenuItems", () => {
   it("adds nothing when Token Monitor is not installed", () => {
     expect(
       tokenMonitorMenuItems(
-        { installed: false, snapshot: parseTokenMonitorSnapshot(snapshot()) },
+        {
+          installed: false,
+          snapshot: parseTokenMonitorSnapshot(snapshot()),
+          awaitingApproval: false,
+        },
         NOW,
         open,
       ),
@@ -192,7 +196,7 @@ describe("tokenMonitorMenuItems", () => {
 
   it("shows today's tokens and cost and every plan window", () => {
     const items = tokenMonitorMenuItems(
-      { installed: true, snapshot: parseTokenMonitorSnapshot(snapshot()) },
+      { installed: true, snapshot: parseTokenMonitorSnapshot(snapshot()), awaitingApproval: false },
       NOW,
       open,
     );
@@ -220,6 +224,7 @@ describe("tokenMonitorMenuItems", () => {
     const partial = tokenMonitorMenuItems(
       {
         installed: true,
+        awaitingApproval: false,
         snapshot: parseTokenMonitorSnapshot(
           snapshot({ today: { totalTokens: 1_200, knownUsd: 3.5, costComplete: false } }),
         ),
@@ -231,6 +236,7 @@ describe("tokenMonitorMenuItems", () => {
     const unknown = tokenMonitorMenuItems(
       {
         installed: true,
+        awaitingApproval: false,
         snapshot: parseTokenMonitorSnapshot(
           snapshot({ today: { totalTokens: 1_200, knownUsd: null, costComplete: false } }),
         ),
@@ -254,14 +260,26 @@ describe("tokenMonitorMenuItems", () => {
       }),
     );
     expect(
-      labels(tokenMonitorMenuItems({ installed: true, snapshot: sampling }, NOW, open)),
+      labels(
+        tokenMonitorMenuItems(
+          { installed: true, snapshot: sampling, awaitingApproval: false },
+          NOW,
+          open,
+        ),
+      ),
     ).toContain("Output · Sampling");
   });
 
   it("keeps today's totals when the rate writer has stalled, and says the speedometer stopped", () => {
     const stalled = parseTokenMonitorSnapshot(snapshot({ writtenAt: NOW - 30_000 }));
     expect(
-      labels(tokenMonitorMenuItems({ installed: true, snapshot: stalled }, NOW, open)),
+      labels(
+        tokenMonitorMenuItems(
+          { installed: true, snapshot: stalled, awaitingApproval: false },
+          NOW,
+          open,
+        ),
+      ),
     ).toEqual([
       "---",
       "Token Monitor",
@@ -271,13 +289,21 @@ describe("tokenMonitorMenuItems", () => {
       "Grok Weekly · 46% left",
       "Open Token Monitor…",
     ]);
+    const blocked = { installed: true, snapshot: stalled, awaitingApproval: true };
+    expect(labels(tokenMonitorMenuItems(blocked, NOW, open))[2]).toBe(
+      "Token Monitor is waiting for you to approve the new speedometer version. Approve it in Token Monitor's plug-ins.",
+    );
+    const nothingRecent = { installed: true, snapshot: null, awaitingApproval: true };
+    expect(labels(tokenMonitorMenuItems(nothingRecent, NOW, open))[2]).toBe(
+      "Token Monitor is waiting for you to approve the new speedometer version. Approve it in Token Monitor's plug-ins.",
+    );
   });
 
   it("never shows old numbers as current", () => {
     const stale = parseTokenMonitorSnapshot(snapshot({ writtenAt: NOW - SNAPSHOT_MAX_AGE_MS - 1 }));
     for (const state of [
-      { installed: true, snapshot: stale },
-      { installed: true, snapshot: null },
+      { installed: true, snapshot: stale, awaitingApproval: false },
+      { installed: true, snapshot: null, awaitingApproval: false },
     ]) {
       expect(labels(tokenMonitorMenuItems(state, NOW, open))).toEqual([
         "---",

@@ -4,9 +4,11 @@ import * as NodeChildProcess from "node:child_process";
 import { DesktopTokenUsageMenuState, type DesktopTokenUsagePeriod } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { activeThroughputLabel } from "@t3tools/shared/agentSwarm";
+import { speedometerAwaitingApproval } from "@t3tools/shared/tokenMonitorPluginApproval";
 import {
   ACTIVE_THROUGHPUT_REFRESH_MS,
   presentTokenMonitorRate,
+  tokenMonitorRateIsStale,
   type PresentedTokenRate,
 } from "@t3tools/shared/tokenMonitorSnapshot";
 import { formatCount, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
@@ -227,7 +229,9 @@ function startTokenUsageTray(iconPath: string, actions: UsageMenuActions) {
     },
     setTokenMonitor(state: TokenMonitorMenuState, now: number) {
       tokenMonitorInstalled = state.installed;
-      rate = presentTokenMonitorRate(state.installed ? state.snapshot : null, now);
+      rate = presentTokenMonitorRate(state.installed ? state.snapshot : null, now, {
+        awaitingApproval: state.awaitingApproval,
+      });
       monitor = tokenMonitorMenuItems(state, now, openTokenMonitor);
       render();
     },
@@ -289,7 +293,12 @@ export const installTokenUsageMenu = Effect.fn("desktop.ipc.installTokenUsageMen
       ? yield* fs.readFileString(snapshotPath).pipe(Effect.option)
       : Option.none<string>();
     const snapshot = Option.match(text, { onNone: () => null, onSome: parseTokenMonitorSnapshot });
-    tray.setTokenMonitor({ installed, snapshot }, yield* Clock.currentTimeMillis);
+    const now = yield* Clock.currentTimeMillis;
+    const awaitingApproval =
+      installed && tokenMonitorRateIsStale(snapshot, now)
+        ? yield* speedometerAwaitingApproval(tokenMonitorDir)
+        : false;
+    tray.setTokenMonitor({ installed, snapshot, awaitingApproval }, now);
   }).pipe(Effect.repeat(Schedule.spaced(SNAPSHOT_POLL)), Effect.forkScoped);
 
   function clear() {
