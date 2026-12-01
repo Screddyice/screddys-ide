@@ -1,3 +1,4 @@
+import { isFinishedRunStatus, threadNeedsYou } from "@t3tools/shared/followUpSuggestion";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
@@ -657,6 +658,7 @@ export interface ThreadStatusPill {
     | "Pending Approval"
     | "Awaiting Input"
     | "Guest Request"
+    | "Needs you"
     | "Waiting"
     | "Plan Ready";
   colorClass: string;
@@ -678,6 +680,7 @@ type ThreadStatusInput = Pick<
   lastVisitedAt?: string | null | undefined;
   pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"] | undefined;
   blockedOnThreadWait?: boolean | undefined;
+  source?: Pick<SidebarThreadSummary["source"], "latestVisibleMessage">;
 };
 
 // Read at event time: subscribing Sidebar to terminal or modifier state re-renders every row.
@@ -913,6 +916,7 @@ export type SidebarThreadStatus =
   | "preparing"
   | "working"
   | "waiting"
+  | "needs_you"
   | "failed"
   | "limited"
   | "ready";
@@ -928,7 +932,8 @@ export function shouldRecedeSidebarThread(input: {
     input.isActive ||
     input.isSelected ||
     input.status === "input" ||
-    input.status === "request"
+    input.status === "request" ||
+    input.status === "needs_you"
   ) {
     return false;
   }
@@ -949,7 +954,24 @@ type SidebarThreadStatusInput = Pick<
   | "pendingGuestMessageCount"
   | "runtime"
   | "blockedOnThreadWait"
->;
+  | "latestRun"
+> & {
+  readonly source?: Pick<SidebarThreadSummary["source"], "latestVisibleMessage">;
+};
+
+function threadNeedsYouFromReply(thread: SidebarThreadStatusInput): boolean {
+  const visible = thread.source?.latestVisibleMessage;
+  // A missing visible message is unknown, not "no answer". A finished turn whose
+  // last visible message is still the user's counts as no answer.
+  const lastAssistantText =
+    visible == null ? undefined : visible.role === "assistant" ? visible.text : null;
+  return threadNeedsYou({
+    lastAssistantText,
+    status: thread.runtime?.status ?? thread.latestRun?.status,
+    runFinished:
+      isFinishedRunStatus(thread.runtime?.status) || isFinishedRunStatus(thread.latestRun?.status),
+  });
+}
 
 export function resolveSidebarThreadStatus(thread: SidebarThreadStatusInput): SidebarThreadStatus {
   if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") {
@@ -961,6 +983,9 @@ export function resolveSidebarThreadStatus(thread: SidebarThreadStatusInput): Si
   // A guest is waiting on the owner; the agent's own requests come first.
   if ((thread.pendingGuestMessageCount ?? 0) > 0) {
     return "request";
+  }
+  if (threadNeedsYouFromReply(thread)) {
+    return "needs_you";
   }
   if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) {
     return "waiting";
@@ -995,7 +1020,8 @@ export function resolveSidebarFolderDot(
     statuses.has("input") ||
     statuses.has("approval") ||
     statuses.has("request") ||
-    statuses.has("limited")
+    statuses.has("limited") ||
+    statuses.has("needs_you")
   ) {
     return "attention";
   }
@@ -1209,6 +1235,15 @@ export function resolveThreadStatusPill(input: {
       label: "Guest Request",
       colorClass: "text-guest-foreground",
       dotClass: "bg-guest",
+      pulse: false,
+    };
+  }
+
+  if (threadNeedsYouFromReply(thread)) {
+    return {
+      label: "Needs you",
+      colorClass: "text-amber-600 dark:text-amber-300/90",
+      dotClass: "bg-amber-500 dark:bg-amber-300/90",
       pulse: false,
     };
   }

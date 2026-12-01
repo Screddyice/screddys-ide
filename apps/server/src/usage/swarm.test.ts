@@ -138,14 +138,20 @@ describe("swarmTokenRates", () => {
   it("leaves out history from before the session started and samples from the future", () => {
     const rates = swarmTokenRates([sample(900, 1_000), sample(-5, 1_000)], NOW, NOW - 600_000);
     expect(rates.sessionTokens).toBe(0);
-    expect(rates.outputTokensPerSecond).toBe(0);
+    expect(rates.outputTokensPerSecond).toBeNull();
+  });
+
+  it("treats a zero sample as idle and an empty window as unmeasured", () => {
+    expect(swarmTokenRates([sample(10, 0, 0)], NOW, 0, 30_000).outputTokensPerSecond).toBe(0);
+    expect(swarmTokenRates([sample(90, 500)], NOW, 0, 30_000).outputTokensPerSecond).toBeNull();
   });
 
   it("adds overlapping agents rather than averaging them", () => {
     // Two agents generating 60 and 40 tok/s at once burn 100 tok/s together.
     const a = swarmTokenRates([sample(10, 1_800)], NOW, 0, 30_000);
     const b = swarmTokenRates([sample(12, 1_200)], NOW, 0, 30_000);
-    expect(a.outputTokensPerSecond + b.outputTokensPerSecond).toBe(100);
+    expect(a.outputTokensPerSecond).toBe(60);
+    expect(b.outputTokensPerSecond).toBe(40);
   });
 });
 

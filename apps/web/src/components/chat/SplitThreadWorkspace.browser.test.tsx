@@ -247,6 +247,32 @@ it("moves mounted chats and their drafts through occupied and blank panes", asyn
   expect(primary.element()).toBe(primaryNode);
 });
 
+it("merges split workspace controls into the first pane header row", async () => {
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await using _restoreViewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  await page.viewport(900, 600);
+  await using screen = await render(
+    <div className="relative flex h-dvh min-w-0 flex-col">
+      <SplitThreadWorkspace standalone initialPaneCount={2} />
+    </div>,
+  );
+  const layout = document.querySelector("[data-split-layout-active]");
+  const header = document.querySelector("[data-split-pane-header]");
+  const split = screen.getByRole("button", { name: "Split screen" }).element();
+  expect(layout).not.toBeNull();
+  expect(header).not.toBeNull();
+  expect(header!.getBoundingClientRect().top).toBe(layout!.getBoundingClientRect().top);
+  expect(split.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+    header!.getBoundingClientRect().top - 1,
+  );
+  expect(split.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+    header!.getBoundingClientRect().bottom + 1,
+  );
+  expect(split.closest("[data-split-workspace-controls]")).not.toBeNull();
+});
+
 it("keeps split thread controls clear of the window toolbar at narrow and wide widths", async () => {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   await using _restoreViewport = {
@@ -263,7 +289,9 @@ it("keeps split thread controls clear of the window toolbar at narrow and wide w
           maximized={false}
           onToggleMaximized={() => {}}
         >
-          <button type="button">Window panel control</button>
+          <button type="button" className="w-28">
+            Window panel control
+          </button>
         </WorkspaceTitlebarControls>
         <div aria-label="Primary chat">Primary chat</div>
       </SplitThreadWorkspace>
@@ -288,8 +316,13 @@ it("keeps split thread controls clear of the window toolbar at narrow and wide w
 
   await page.viewport(900, 600);
   await expect.poll(() => bounds().chooser.left).toBeGreaterThan(400);
-  expect(bounds().chooser.top).toBeGreaterThanOrEqual(bounds().toolbar.bottom);
-  expect(bounds().chooser.right).toBeLessThan(bounds().close.left);
+  const wide = bounds();
+  const overlaps = (a: DOMRect, b: DOMRect) =>
+    a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+  expect(overlaps(wide.chooser, wide.toolbar)).toBe(false);
+  expect(overlaps(wide.close, wide.toolbar)).toBe(false);
+  expect(wide.close.right).toBeLessThanOrEqual(wide.toolbar.left);
+  expect(wide.chooser.right).toBeLessThan(wide.close.left);
   await close.click();
   await expect.element(pane).not.toBeInTheDocument();
 });

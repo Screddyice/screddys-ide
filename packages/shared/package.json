@@ -355,6 +355,10 @@
       "types": "./src/ComputerUseActivity.ts",
       "import": "./src/ComputerUseActivity.ts"
     },
+    "./followUpSuggestion": {
+      "types": "./src/followUpSuggestion.ts",
+      "import": "./src/followUpSuggestion.ts"
+    },
     "./nodeRuntime": {
       "types": "./src/nodeRuntime.ts",
       "import": "./src/nodeRuntime.ts"
@@ -394,6 +398,10 @@
     "./agentSwarm": {
       "types": "./src/agentSwarm.ts",
       "import": "./src/agentSwarm.ts"
+    },
+    "./tokenMonitorSnapshot": {
+      "types": "./src/tokenMonitorSnapshot.ts",
+      "import": "./src/tokenMonitorSnapshot.ts"
     },
     "./usageAgentSessions": {
       "types": "./src/usageAgentSessions.ts",

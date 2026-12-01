@@ -52,7 +52,9 @@ See [`integrations/context-provider.json.example`](../../integrations/context-pr
 
 ## Self-prompt JEV
 
-The server asks JEV to judge prompts it writes for itself (delegation, swarm parts, usage-limit resume, restart continuation) and to gate Smart Agents lesson lookups. Logs go to `$T3CODE_HOME/userdata/logs/self-prompt-decisions.jsonl` and, if set, beside `MODEL_ROUTING_LOG`.
+The server asks JEV to judge prompts it writes for itself (delegation, swarm parts, usage-limit resume, restart continuation, and automatic follow-ups in chats that started from a text) and to gate Smart Agents lesson lookups. Logs go to `$T3CODE_HOME/userdata/logs/self-prompt-decisions.jsonl` and, if set, beside `MODEL_ROUTING_LOG`.
+
+After a turn finishes in a chat that came from iMessage (a thread id recorded in `imessage-task-ledger.json`), the IDE writes the next prompt toward that chat's goal and sends it. It stops when the goal is done, when the chat needs a decision from you (it texts you in plain language over the loopback `/notify` route), or after several follow-ups with no progress. The Texting assistant chat and internal checks are never self-prompted. Chats you drive yourself in the IDE never auto-send: they show a ghost follow-up in the composer, and Tab fills it in.
 
 | Variable                       | Effect                                                                                                            |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------------------- |

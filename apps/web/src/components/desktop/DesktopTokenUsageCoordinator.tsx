@@ -5,10 +5,10 @@ import { useEffect, useEffectEvent, useRef } from "react";
 import { useEnvironmentProviders } from "../../state/environments";
 import { useUsage } from "../../state/usage";
 import { buildDesktopUsageSnapshot, usagePlans } from "./desktopUsageSnapshot";
-import { useTokenThroughput } from "./useTokenThroughput";
 import { useUsageRange } from "./useUsageRange";
 
-// One read a minute keeps the menu bar throughput current.
+// One read a minute keeps today's usage in the menu. The tok/s beside the logo
+// comes from Token Monitor's snapshot, not from these totals.
 const REFRESH_MS = 60_000;
 
 export function DesktopTokenUsageCoordinator() {
@@ -36,14 +36,12 @@ function TokenUsagePublisher({
   const { range, rollOver } = useUsageRange();
   const { environments, isPending, refresh } = useUsage(range.month);
   const plans = usagePlans(useEnvironmentProviders());
-  const snapshot = buildDesktopUsageSnapshot(
+  const summary = buildDesktopUsageSnapshot(
     environments,
     range.month.untilDay,
     range.weekStart,
     plans,
   );
-  const rate = useTokenThroughput(environments, snapshot?.today.totalTokens ?? null);
-  const summary = snapshot && rate !== null ? { ...snapshot, tokensPerMinute: rate } : snapshot;
   const busy = useRef(false);
   const navigate = useNavigate();
   const requestRefresh = useEffectEvent(() => {
