@@ -62,7 +62,7 @@ import {
   SWITCHABLE_FAILURES,
   redactLogText,
 } from "./core.mjs";
-import { sendGuard } from "./guard.mjs";
+import { heldTexts, sendGuard } from "./guard.mjs";
 import { notifyHandler } from "./notify.mjs";
 import {
   RESUME_MESSAGE,
@@ -95,6 +95,8 @@ const log = (line) => console.log(`[imessage-bridge] ${redactLogText(line)}`);
 
 /** The bridge's only ways out: the t3 CLI and BlueBubbles. Tests swap these for fakes. */
 const guard = sendGuard();
+const held = heldTexts();
+const FLUSH_HELD_MS = 60_000;
 
 export const bridgeIo = {
   runT3: (...args) => spawnT3(...args),
@@ -102,9 +104,16 @@ export const bridgeIo = {
 };
 
 async function guardedSend(config, password, chatGuid, message, outbound) {
-  const verdict = guard.check(config.replyTo || chatGuid, message);
+  const chat = config.replyTo || chatGuid;
+  const verdict = guard.check(chat, message);
   if (!verdict.ok) {
-    log(`held back a text: ${verdict.reason}`);
+    if (verdict.hold) {
+      // Not dropped: folded into one catch-up text once the limits allow.
+      held.add(chat, message);
+      log(`held a text to combine later (${held.size(chat)} waiting): ${verdict.reason}`);
+    } else {
+      log(`skipped a repeated text: ${verdict.reason}`);
+    }
     return false;
   }
   let ok = false;
@@ -117,6 +126,42 @@ async function guardedSend(config, password, chatGuid, message, outbound) {
     }
   }
   return ok;
+}
+
+/** Sends each chat's held texts as one combined text when the guard allows it. */
+async function flushHeldTexts(config, password, outbound) {
+  for (const chat of held.chats()) {
+    const combined = held.peek(chat);
+    if (!combined) {
+      held.clear(chat);
+      continue;
+    }
+    if (!guard.check(chat, combined).ok) continue;
+    let ok = false;
+    try {
+      ok = await sendBlueBubblesText(config, password, chat, combined, outbound);
+    } finally {
+      guard.record(ok);
+    }
+    if (ok) {
+      log(`sent ${held.size(chat)} held text(s) as one`);
+      held.clear(chat);
+    }
+  }
+}
+
+function startHeldTextFlush(config, password, outbound) {
+  let busy = false;
+  const timer = setInterval(() => {
+    if (busy) return;
+    busy = true;
+    flushHeldTexts(config, password, outbound)
+      .catch((error) => log(`sending held texts failed: ${error.message}`))
+      .finally(() => {
+        busy = false;
+      });
+  }, FLUSH_HELD_MS);
+  timer.unref?.();
 }
 
 function readConfig() {
@@ -767,27 +812,28 @@ async function trackLedger(context, chatGuid, list) {
     now: Date.now(),
   });
   let next = tick.ledger;
+  // Everything this check has to say goes out as one text, not one text per kind.
+  const updates = [];
   if (tick.waiting.length) {
-    await sendLedgerTexts(context, chatGuid, [formatWaiting(tick.waiting)]);
+    updates.push(formatWaiting(tick.waiting));
     next = recordWaitingNotified(next, tick.waiting);
   }
   if (tick.reminders.length) {
-    await sendLedgerTexts(context, chatGuid, [formatWaiting(tick.reminders, { reminder: true })]);
+    updates.push(formatWaiting(tick.reminders, { reminder: true }));
     next = recordReminders(next, tick.reminders);
   }
   if (tick.milestones.length) {
-    await sendLedgerTexts(
-      context,
-      chatGuid,
-      [tick.milestones.map((event) => formatMilestone(event.task)).join(" ")],
-    );
+    updates.push(tick.milestones.map((event) => formatMilestone(event.task)).join(" "));
     for (const event of tick.milestones) next = recordMilestoneSent(next, event.task.id);
   }
   if (tick.idleNudges.length) {
-    // Record before sending: a failed send must not turn into a retry every tick.
+    updates.push(tick.idleNudges.map((item) => formatIdleNudge(item)).join(" "));
     next = recordIdleNudges(next, tick.idleNudges);
+  }
+  if (updates.length) {
+    // Record before sending: a failed send must not turn into a retry every tick.
     context.ledger.write(next);
-    await sendLedgerTexts(context, chatGuid, [tick.idleNudges.map((item) => formatIdleNudge(item)).join(" ")]);
+    await sendLedgerTexts(context, chatGuid, [updates.join("\n\n")]);
   }
   for (const item of tick.resumes) {
     if (!item.threadId) continue;
@@ -842,7 +888,7 @@ function startAutopilot(context, enqueue) {
     }
     if (!isMeaningfulProactiveEvent(packed)) return;
     const snapshot = ideState ?? (await collectIdeState(config, threads.operatorIds(), context.ledger));
-    const parts = naturalStatusTexts(applyProactiveEvent(snapshot, packed, text));
+    const parts = outgoingParts(naturalStatusTexts(applyProactiveEvent(snapshot, packed, text)).join("\n\n"));
     if (parts.length === 0) return;
     for (const part of parts) {
       await bridgeIo.sendText(config, password, chatGuid, part, outbound);
@@ -1148,6 +1194,7 @@ function serve() {
     );
   });
 
+  startHeldTextFlush(config, password, outbound);
   if (config.autopilot) startAutopilot(context, enqueue);
 
   server.listen(config.listenPort, config.listenHost, () =>

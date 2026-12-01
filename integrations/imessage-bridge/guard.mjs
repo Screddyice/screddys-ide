@@ -16,7 +16,8 @@ const normalize = (text) => String(text ?? "").replace(/\s+/gu, " ").trim().toLo
 
 /**
  * check() says whether a text may go out now; record() reports how the send went.
- * Dropped texts are dropped, not queued: a backlog would flood the moment limits reset.
+ * A text over the limits comes back with hold: true so the caller can fold it into one
+ * later catch-up text (see heldTexts). Exact repeats come back hold: false and are dropped.
  */
 export function sendGuard({ now = Date.now } = {}) {
   let sent = [];
@@ -27,16 +28,18 @@ export function sendGuard({ now = Date.now } = {}) {
   return {
     check(chatGuid, text) {
       const at = now();
-      if (at < pausedUntil) return { ok: false, reason: "paused after failed sends" };
+      if (at < pausedUntil) return { ok: false, hold: true, reason: "paused after failed sends" };
       sent = sent.filter((entry) => at - entry.at < HOUR_MS);
       const key = `${chatGuid ?? ""}\u0000${normalize(text)}`;
       if (sent.some((entry) => entry.key === key && at - entry.at < DUPLICATE_WINDOW_MS)) {
-        return { ok: false, reason: "same text sent in the last 10 minutes" };
+        return { ok: false, hold: false, reason: "same text sent in the last 10 minutes" };
       }
       if (sent.filter((entry) => at - entry.at < BURST_WINDOW_MS).length >= BURST_LIMIT) {
-        return { ok: false, reason: `more than ${BURST_LIMIT} texts in 5 minutes` };
+        return { ok: false, hold: true, reason: `more than ${BURST_LIMIT} texts in 5 minutes` };
       }
-      if (sent.length >= HOUR_LIMIT) return { ok: false, reason: `more than ${HOUR_LIMIT} texts in an hour` };
+      if (sent.length >= HOUR_LIMIT) {
+        return { ok: false, hold: true, reason: `more than ${HOUR_LIMIT} texts in an hour` };
+      }
       // Count the attempt now, so a failing send still uses up the budget.
       sent.push({ key, at });
       return { ok: true };
@@ -59,8 +62,52 @@ export function sendGuard({ now = Date.now } = {}) {
   };
 }
 
-/** Folds a reply into at most `max` texts; the overflow joins the last one instead of being lost. */
-export function capParts(parts, max = 4) {
-  if (parts.length <= max) return parts;
-  return [...parts.slice(0, max - 1), parts.slice(max - 1).join("\n\n")];
+export const MAX_TEXT_CHARS = 1800;
+
+/** Packs paragraphs into as few texts as fit, so one update is one text, not one per line. */
+export function packParts(parts, maxChars = MAX_TEXT_CHARS) {
+  const packed = [];
+  for (const part of parts) {
+    const last = packed.at(-1);
+    if (last !== undefined && last.length + 2 + part.length <= maxChars) packed[packed.length - 1] = `${last}\n\n${part}`;
+    else packed.push(part);
+  }
+  return packed;
+}
+
+/**
+ * Texts the guard held back, per chat. peek() builds one combined catch-up text, keeping
+ * the newest updates when they do not all fit.
+ */
+export function heldTexts({ maxChars = MAX_TEXT_CHARS } = {}) {
+  const byChat = new Map();
+  return {
+    add(chatGuid, text) {
+      const list = byChat.get(chatGuid) ?? [];
+      const key = normalize(text);
+      if (!list.some((item) => normalize(item) === key)) list.push(text);
+      byChat.set(chatGuid, list);
+    },
+    chats: () => [...byChat.keys()],
+    size: (chatGuid) => byChat.get(chatGuid)?.length ?? 0,
+    peek(chatGuid) {
+      const list = byChat.get(chatGuid) ?? [];
+      if (list.length === 0) return "";
+      if (list.length === 1) return list[0];
+      const header = `Catching up on ${list.length} updates:`;
+      const kept = [];
+      let length = header.length;
+      for (const text of [...list].reverse()) {
+        if (length + 2 + text.length > maxChars && kept.length > 0) break;
+        kept.unshift(text);
+        length += 2 + text.length;
+      }
+      const trimmed = list.length - kept.length;
+      const lead = trimmed > 0 ? `${header} (${trimmed} older ones left out)` : header;
+      return [lead, ...kept].join("\n\n");
+    },
+    clear(chatGuid) {
+      byChat.delete(chatGuid);
+    },
+  };
 }
