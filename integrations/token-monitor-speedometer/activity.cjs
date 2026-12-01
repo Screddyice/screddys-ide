@@ -1,6 +1,6 @@
 const { execFile } = require("node:child_process");
 const { constants } = require("node:fs");
-const { mkdir, open, readdir, rename, writeFile } = require("node:fs/promises");
+const { mkdir, open, readFile, readdir, rename, writeFile } = require("node:fs/promises");
 const { homedir } = require("node:os");
 const { isAbsolute, join } = require("node:path");
 const runFile = require("node:util").promisify(execFile);
@@ -146,6 +146,67 @@ async function writeSnapshotFile(directory, snapshot) {
   await rename(staging, file);
 }
 
+// Screddy writes every account it is signed in to; these cards add the ones Token Monitor
+// cannot see itself, such as a second Cursor login that lives only inside Screddy.
+const accountModules = new Set(["claude", "codex", "cursor", "grok"]);
+const accountsMaxAgeMs = 15 * 60 * 1000;
+// Token Monitor's window kinds. Screddy's "other" has no honest match, so it is left out.
+const accountWindowKinds = { session: "session", weekly: "weekly", monthly: "billing" };
+const accountText = (value) =>
+  typeof value === "string" && value.trim() ? value.trim().slice(0, 80) : null;
+
+/** The Screddy accounts card for one tool: accounts Token Monitor's own rows do not already show. */
+function screddyAccountsReading({ file, nativeRows, moduleId, now }) {
+  if (!accountModules.has(moduleId)) return { status: "error", windows: [] };
+  const fresh =
+    finite(file?.writtenAt) !== null && now - file.writtenAt <= accountsMaxAgeMs ? file : null;
+  if (fresh === null || !Array.isArray(fresh.accounts))
+    return { status: "unavailable", windows: [] };
+  const shown = new Set(
+    (Array.isArray(nativeRows) ? nativeRows : [])
+      .filter((row) => row?.provider === moduleId && typeof row.accountEmail === "string")
+      .map((row) => row.accountEmail.trim().toLowerCase()),
+  );
+  const accounts = fresh.accounts.filter(
+    (account) =>
+      account?.provider === moduleId &&
+      !(typeof account.email === "string" && shown.has(account.email.trim().toLowerCase())),
+  );
+  if (accounts.length === 0) return { status: "notConfigured", windows: [] };
+  const windows = accounts
+    .flatMap((account) =>
+      (Array.isArray(account.windows) ? account.windows : []).flatMap((window) => {
+        const usedPercent = finite(window?.usedPercent);
+        const label = accountText(window?.label);
+        const name = accountText(account.name);
+        const kind = accountWindowKinds[window?.kind];
+        if (usedPercent === null || !label || !name || !kind) return [];
+        const resetsAt = typeof window.resetsAt === "string" ? window.resetsAt : undefined;
+        return [
+          {
+            kind,
+            label: `${name} · ${label}`.slice(0, 80),
+            usedPercent: Math.min(100, Math.max(0, usedPercent)),
+            ...(resetsAt ? { resetsAt } : {}),
+            span: 2,
+          },
+        ];
+      }),
+    )
+    .slice(0, 16);
+  const plan = accounts.length === 1 ? accountText(accounts[0].plan) : null;
+  return { status: windows.length > 0 ? "ok" : "unavailable", windows, ...(plan ? { plan } : {}) };
+}
+
+async function readAccountsFile(path) {
+  try {
+    return JSON.parse(await readFile(path, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+exports.screddyAccountsReading = screddyAccountsReading;
 exports.liveRateFrom = liveRateFrom;
 exports.settleQuery = settleQuery;
 exports.buildSharedSnapshot = buildSharedSnapshot;
@@ -231,7 +292,17 @@ exports.activate = ({ host, log } = {}) => {
     dispose() {
       clearInterval(timer);
     },
-    async call(method) {
+    async call(method, args) {
+      if (method === "limits.collect") {
+        const moduleId = typeof args?.moduleId === "string" ? args.moduleId : "";
+        const [file, native] = await Promise.all([
+          readAccountsFile(join(snapshotDirectory, "screddy-accounts.json")),
+          settleQuery(host, { resource: "limits", period: "today" }),
+        ]);
+        const nativeRows =
+          native.ok && Array.isArray(native.result?.rows) ? native.result.rows : [];
+        return screddyAccountsReading({ file, nativeRows, moduleId, now: Date.now() });
+      }
       if (method === "openWebsite") {
         await runFile("/usr/bin/open", ["https://shawn-reddy.com/"], { timeout: 10000 });
         return true;

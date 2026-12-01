@@ -4,7 +4,7 @@ import { useEffect, useEffectEvent, useRef } from "react";
 
 import { useEnvironmentProviders } from "../../state/environments";
 import { useUsage } from "../../state/usage";
-import { buildDesktopUsageSnapshot, usagePlans } from "./desktopUsageSnapshot";
+import { buildDesktopUsageSnapshot, limitAccounts, usagePlans } from "./desktopUsageSnapshot";
 import { useTokenThroughput } from "./observeTokenThroughput";
 import { useUsageRange } from "./useUsageRange";
 
@@ -36,7 +36,9 @@ function TokenUsagePublisher({
 }) {
   const { range, rollOver } = useUsageRange();
   const { environments, isPending, refresh } = useUsage(range.month);
-  const plans = usagePlans(useEnvironmentProviders());
+  const providers = useEnvironmentProviders();
+  const plans = usagePlans(providers);
+  const accounts = limitAccounts(providers);
   const summary = buildDesktopUsageSnapshot(
     environments,
     range.month.untilDay,
@@ -79,8 +81,8 @@ function TokenUsagePublisher({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Updates the native menu when authenticated usage data changes.
   useEffect(() => {
-    void publish({ loading: isPending, summary }).catch(() => {});
-  }, [publish, isPending, summary]);
+    void publish({ loading: isPending, summary, accounts }).catch(() => {});
+  }, [publish, isPending, summary, accounts]);
 
   return null;
 }

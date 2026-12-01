@@ -1374,9 +1374,29 @@ export const DesktopTokenUsageSummary = Schema.Struct({
 });
 export type DesktopTokenUsageSummary = typeof DesktopTokenUsageSummary.Type;
 
+/** One signed-in provider account and its plan limits, as Screddy reads them. */
+export const DesktopLimitAccount = Schema.Struct({
+  provider: Schema.Literals(["claude", "codex", "cursor", "grok"]),
+  /** The account's name in Screddy, such as "Cursor Personal". */
+  name: DesktopTokenUsageLabel,
+  email: Schema.NullOr(DesktopTokenUsageLabel),
+  plan: Schema.NullOr(DesktopTokenUsageLabel),
+  windows: Schema.Array(
+    Schema.Struct({
+      kind: Schema.Literals(["session", "weekly", "monthly", "other"]),
+      label: DesktopTokenUsageLabel,
+      usedPercent: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
+      resetsAt: Schema.NullOr(Schema.String),
+    }),
+  ).check(Schema.isMaxLength(8)),
+});
+export type DesktopLimitAccount = typeof DesktopLimitAccount.Type;
+
 export const DesktopTokenUsageMenuState = Schema.Struct({
   loading: Schema.Boolean,
   summary: Schema.NullOr(DesktopTokenUsageSummary),
+  /** Every signed-in account with plan limits, for Token Monitor's Screddy accounts cards. */
+  accounts: Schema.optionalKey(Schema.Array(DesktopLimitAccount).check(Schema.isMaxLength(32))),
 });
 export type DesktopTokenUsageMenuState = typeof DesktopTokenUsageMenuState.Type;
 export type DesktopTokenUsageMenuAction = "open" | "refresh";

@@ -18,6 +18,7 @@ export type { TokenMonitorSnapshot } from "@t3tools/shared/tokenMonitorSnapshot"
  */
 export const TOKEN_MONITOR_BUNDLE_ID = "com.javis.tokenmonitor";
 export const SNAPSHOT_RELATIVE_PATH = ["token-monitor", "snapshot.json"] as const;
+export const ACCOUNTS_RELATIVE_PATH = ["token-monitor", "screddy-accounts.json"] as const;
 /** Today's totals this old are not shown. The live rate goes stale much sooner. */
 export const SNAPSHOT_MAX_AGE_MS = TOKEN_MONITOR_TOTALS_MAX_AGE_MS;
 const MAX_LIMIT_ROWS = 8;

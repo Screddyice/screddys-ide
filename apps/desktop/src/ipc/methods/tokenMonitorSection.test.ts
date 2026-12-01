@@ -29,6 +29,12 @@ const speedometer = NodeModule.createRequire(import.meta.url)(
     timeoutMs?: number,
   ) => Promise<{ ok: boolean; error?: string }>;
   liveRateFrom: (result: unknown) => { state: string; speed: number | null; burn: number | null };
+  screddyAccountsReading: (input: {
+    file: unknown;
+    nativeRows: unknown[];
+    moduleId: string;
+    now: number;
+  }) => { status: string; windows: { label: string; usedPercent: number }[]; plan?: string };
   buildSharedSnapshot: (input: {
     now: number;
     trayIcon: boolean;
@@ -156,6 +162,49 @@ const snapshot = (overrides: Record<string, unknown> = {}) =>
 
 const labels = (items: ReturnType<typeof tokenMonitorMenuItems>) =>
   items.map((item) => (item.type === "separator" ? "---" : item.label));
+
+describe("the Screddy accounts cards", () => {
+  const account = (name: string, email: string, usedPercent: number) => ({
+    provider: "cursor",
+    name,
+    email,
+    plan: "Ultra",
+    windows: [
+      { kind: "weekly", label: "Weekly", usedPercent, resetsAt: null },
+      { kind: "other", label: "Bonus", usedPercent: 1, resetsAt: null },
+    ],
+  });
+  const file = {
+    writtenAt: NOW - 60_000,
+    accounts: [
+      account("Cursor TMN", "Shawn@Work.test", 5),
+      account("Cursor Personal", "me@home.test", 22),
+    ],
+  };
+  const read = (overrides: object = {}) =>
+    speedometer.screddyAccountsReading({
+      file,
+      nativeRows: [{ provider: "cursor", accountEmail: "shawn@work.test" }],
+      moduleId: "cursor",
+      now: NOW,
+      ...overrides,
+    });
+
+  it("shows only the Screddy accounts Token Monitor does not already show", () => {
+    expect(read()).toEqual({
+      status: "ok",
+      plan: "Ultra",
+      windows: [{ kind: "weekly", label: "Cursor Personal · Weekly", usedPercent: 22, span: 2 }],
+    });
+  });
+
+  it("waits when Screddy has not written recently, and has nothing for another tool", () => {
+    expect(read({ file: { ...file, writtenAt: NOW - 60 * 60_000 } }).status).toBe("unavailable");
+    expect(read({ file: null }).status).toBe("unavailable");
+    expect(read({ moduleId: "codex" })).toEqual({ status: "notConfigured", windows: [] });
+    expect(read({ nativeRows: [] }).windows).toHaveLength(2);
+  });
+});
 
 describe("parseTokenMonitorSnapshot", () => {
   it("reads the snapshot the Token Monitor plug-in writes", () => {
