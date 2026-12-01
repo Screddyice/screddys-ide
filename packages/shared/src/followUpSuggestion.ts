@@ -5,18 +5,18 @@
  * generic "continue" or "keep going".
  */
 export interface FollowUpSuggestionInput {
-  readonly goal?: string | null;
-  readonly title?: string | null;
-  readonly lastAssistant?: string | null;
-  readonly lastUserPrompt?: string | null;
-  readonly hasActivePlan?: boolean;
-  readonly firstPlanStep?: string | null;
+  readonly goal?: string | null | undefined;
+  readonly title?: string | null | undefined;
+  readonly lastAssistant?: string | null | undefined;
+  readonly lastUserPrompt?: string | null | undefined;
+  readonly hasActivePlan?: boolean | undefined;
+  readonly firstPlanStep?: string | null | undefined;
   /** True when any files changed, or the changed file paths themselves. */
-  readonly changedFiles?: boolean | readonly string[];
-  readonly files?: readonly string[];
-  readonly errors?: readonly string[];
-  readonly waitingOnUser?: boolean;
-  readonly runFailed?: boolean;
+  readonly changedFiles?: boolean | readonly string[] | undefined;
+  readonly files?: readonly string[] | undefined;
+  readonly errors?: readonly string[] | undefined;
+  readonly waitingOnUser?: boolean | undefined;
+  readonly runFailed?: boolean | undefined;
 }
 
 const DONE_SIGNAL =
@@ -91,13 +91,13 @@ export function isFinishedRunStatus(status: string | null | undefined): boolean 
 }
 
 export interface ThreadNeedsYouInput {
-  readonly lastAssistantText?: string | null;
-  readonly pendingBlockingRequest?: boolean;
-  readonly status?: string | null;
-  readonly hasActionableProposedPlan?: boolean;
+  readonly lastAssistantText?: string | null | undefined;
+  readonly pendingBlockingRequest?: boolean | undefined;
+  readonly status?: string | null | undefined;
+  readonly hasActionableProposedPlan?: boolean | undefined;
   /** A turn finished (completed, failed, interrupted, cancelled, or rolled back). */
-  readonly runFinished?: boolean;
-  readonly providerGoalBlocked?: boolean;
+  readonly runFinished?: boolean | undefined;
+  readonly providerGoalBlocked?: boolean | undefined;
 }
 
 /**
