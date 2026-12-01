@@ -71,25 +71,25 @@ it.layer(NodeServices.layer)("speedometerAwaitingApproval", (it) => {
 
 it("finds Token Monitor's folder where Electron keeps its app data", () => {
   assert.strictEqual(
-    tokenMonitorDirectory({ platform: "darwin", homeDirectory: "/Users/a", env: {} }),
-    "/Users/a/Library/Application Support/Token Monitor",
+    tokenMonitorDirectory({ platform: "darwin", homeDirectory: "/fake-home", env: {} }),
+    "/fake-home/Library/Application Support/Token Monitor",
   );
   assert.strictEqual(
     tokenMonitorDirectory({
       platform: "win32",
-      homeDirectory: "C:\\Users\\a",
-      env: { APPDATA: "C:\\Users\\a\\AppData\\Roaming" },
+      homeDirectory: "C:\\fake-home",
+      env: { APPDATA: "C:\\fake-home\\AppData\\Roaming" },
     }),
-    "C:\\Users\\a\\AppData\\Roaming\\Token Monitor",
+    "C:\\fake-home\\AppData\\Roaming\\Token Monitor",
   );
   assert.strictEqual(
-    tokenMonitorDirectory({ platform: "linux", homeDirectory: "/home/a", env: {} }),
-    "/home/a/.config/Token Monitor",
+    tokenMonitorDirectory({ platform: "linux", homeDirectory: "/fake-home", env: {} }),
+    "/fake-home/.config/Token Monitor",
   );
   assert.strictEqual(
     tokenMonitorDirectory({
       platform: "linux",
-      homeDirectory: "/home/a",
+      homeDirectory: "/fake-home",
       env: { XDG_CONFIG_HOME: "/xdg" },
     }),
     "/xdg/Token Monitor",
