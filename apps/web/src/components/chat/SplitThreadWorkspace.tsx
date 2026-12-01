@@ -1,3 +1,4 @@
+import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { cn, newMessageId } from "~/lib/utils";
 import {
   parseScopedThreadKey,
@@ -6,6 +7,7 @@ import {
   scopedThreadKey,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
+import { formatWorkingDurationLabel } from "@t3tools/client-runtime/state/models";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -40,6 +42,7 @@ import {
 import { isElectron } from "../../env";
 import { useEnsureProjectFolder } from "../../hooks/useEnsureProjectFolder";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
+import { useNowSecond } from "../../hooks/useNowSecond";
 import { useWorkspaceChromeHidden } from "../../workspaceChromeHidden";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../../workspaceTitlebar";
 import {
@@ -55,6 +58,7 @@ import { useEnvironmentsWithScope } from "../../state/session";
 import { useEnvironmentShellStatus } from "../../state/shell";
 import { useEnvironmentThread, useOpenThreadFamily } from "../../state/threads";
 import { buildThreadRouteParams } from "../../threadRoutes";
+import { resolveWorkingStartedAt } from "../Sidebar.logic";
 import ChatView from "../ChatView";
 import { WorkspaceChromeHideButton } from "../WorkspaceChromeHideButton";
 import { Button } from "../ui/button";
@@ -75,6 +79,7 @@ import {
 } from "./SplitPaneThreadSelector";
 import { buildProjectPickerChoices, type ProjectPickerChoice } from "./projectPickerChoices";
 import { SplitContext, SplitThreadButton, type SplitPaneCount } from "./SplitThreadButton";
+import { groupSplitPickerThreads, splitPickerWorkingLabel } from "./splitThreadPicker";
 import { PRIMARY_PANE_ID, planSplitThreadOpen, type SplitSlotModel } from "./splitPaneSelection";
 import { registerSplitWorkspaceOpenHandler } from "./splitWorkspaceOpen";
 import {
@@ -989,16 +994,11 @@ function SplitThreadPicker({
           </div>
           <div className="min-h-0 overflow-y-auto">
             {canClear && !search ? (
-              <ThreadOption onClick={() => onChoose("")}>Clear pane</ThreadOption>
+              <ThreadOption onClick={() => onChoose("")}>
+                <span className="min-w-0 truncate">Clear pane</span>
+              </ThreadOption>
             ) : null}
-            {matchingThreads.map((item) => {
-              const key = splitThreadKey(item);
-              return (
-                <ThreadOption key={key} onClick={() => onChoose(key)}>
-                  {item.title}
-                </ThreadOption>
-              );
-            })}
+            <SplitPickerThreadList threads={matchingThreads} onChoose={onChoose} />
             {matchingThreads.length === 0 ? (
               <p className="px-2 py-2 text-sm text-muted-foreground">No matching threads</p>
             ) : null}
@@ -1120,16 +1120,110 @@ function SplitDraftProjectPicker({
   );
 }
 
+function SplitPickerThreadList({
+  threads,
+  onChoose,
+}: {
+  readonly threads: readonly EnvironmentThreadShell[];
+  readonly onChoose: (key: string) => void;
+}) {
+  const grouped = groupSplitPickerThreads(threads);
+  return (
+    <>
+      <SplitPickerSection label="Working" threads={grouped.working} onChoose={onChoose} />
+      <SplitPickerSection label="Active" threads={grouped.active} onChoose={onChoose} />
+      <SplitPickerSection label="Settled" threads={grouped.settled} onChoose={onChoose} />
+    </>
+  );
+}
+
+function SplitPickerSection({
+  label,
+  threads,
+  onChoose,
+}: {
+  readonly label: "Working" | "Active" | "Settled";
+  readonly threads: readonly EnvironmentThreadShell[];
+  readonly onChoose: (key: string) => void;
+}) {
+  const labelId = useId();
+  if (threads.length === 0) return null;
+  return (
+    <section aria-labelledby={labelId}>
+      <div
+        id={labelId}
+        role="heading"
+        aria-level={2}
+        className="flex h-8 items-center gap-2 px-2 text-xs font-medium text-muted-foreground"
+      >
+        <span className="min-w-0 truncate">{label}</span>
+        <span className="ms-auto font-normal tabular-nums">{threads.length}</span>
+      </div>
+      {threads.map((thread) => (
+        <SplitPickerThreadOption key={splitThreadKey(thread)} thread={thread} onChoose={onChoose} />
+      ))}
+    </section>
+  );
+}
+
+function SplitPickerThreadOption({
+  thread,
+  onChoose,
+}: {
+  readonly thread: EnvironmentThreadShell;
+  readonly onChoose: (key: string) => void;
+}) {
+  const workingLabel = splitPickerWorkingLabel(thread);
+  return (
+    <ThreadOption onClick={() => onChoose(splitThreadKey(thread))}>
+      {workingLabel ? <WorkingThreadMark /> : null}
+      <span className="min-w-0 flex-1 truncate text-start">{thread.title}</span>
+      {workingLabel ? (
+        <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-info-foreground">
+          {workingLabel}
+          <PickerWorkingDuration startedAt={resolveWorkingStartedAt(thread)} />
+        </span>
+      ) : null}
+    </ThreadOption>
+  );
+}
+
+function WorkingThreadMark() {
+  return (
+    <span
+      aria-hidden
+      data-thread-working
+      ref={observeVisibleAnimation}
+      className="inline-block size-3.5 shrink-0 rounded-full border-2 border-info-foreground/30 border-t-info-foreground border-r-info-foreground motion-safe:visible-animate-spin"
+    />
+  );
+}
+
+function PickerWorkingDuration(props: { readonly startedAt: string | null }) {
+  const startedMs = props.startedAt !== null ? Date.parse(props.startedAt) : Number.NaN;
+  if (Number.isNaN(startedMs)) return null;
+  return <PickerWorkingDurationLabel startedMs={startedMs} />;
+}
+
+function PickerWorkingDurationLabel(props: { readonly startedMs: number }) {
+  const nowMs = useNowSecond();
+  return (
+    <span className="tabular-nums" aria-hidden>
+      {formatWorkingDurationLabel(nowMs - props.startedMs)}
+    </span>
+  );
+}
+
 function ThreadOption({
   onClick,
   children,
 }: {
   readonly onClick: () => void;
-  readonly children: string;
+  readonly children: ReactNode;
 }) {
   return (
     <Button variant="ghost" size="sm" className="w-full justify-start" onClick={onClick}>
-      <span className="min-w-0 truncate">{children}</span>
+      {children}
     </Button>
   );
 }
