@@ -447,6 +447,47 @@ it.effect("sql: a candidate reports a proposed plan that still awaits approval",
   }).pipe(Effect.provide(layerSql)),
 );
 
+it.effect("sql: a candidate carries the latest run's final assistant reply", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* createThread("final-reply");
+    const firstRun = yield* createRun(threadId);
+    const reply = (id: string, runId: RunId, text: string, at: DateTime.Utc) =>
+      store.apply({
+        id: EventId.make(`event:settlement:${id}`),
+        type: "message.updated",
+        threadId,
+        occurredAt: at,
+        payload: {
+          createdBy: "agent",
+          creationSource: "provider",
+          id: MessageId.make(`message:settlement:${id}`),
+          threadId,
+          runId,
+          nodeId: null,
+          role: "assistant",
+          text,
+          attachments: [],
+          streaming: false,
+          createdAt: at,
+          updatedAt: at,
+        },
+      });
+    const finalText = () =>
+      store
+        .getSettlementCandidates(threadId)
+        .pipe(Effect.map(([candidate]) => candidate!.latestRunFinalAssistantText));
+    assert.isNull(yield* finalText());
+    yield* reply("first-early", firstRun, "Looking.", old);
+    yield* reply("first-final", firstRun, "Should I merge?", now);
+    assert.equal(yield* finalText(), "Should I merge?");
+    const secondRun = yield* createRun(threadId, "completed", 2);
+    assert.isNull(yield* finalText());
+    yield* reply("second-final", secondRun, "Merged.", now);
+    assert.equal(yield* finalText(), "Merged.");
+  }).pipe(Effect.provide(layerSql)),
+);
+
 const pullRequestLink = (number: number) => ({
   host: "github.com",
   repository: "owner/repository",

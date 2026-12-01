@@ -53,7 +53,10 @@ function at(offsetMs: number): DateTime.Utc {
 }
 
 type SettlementShell = OrchestrationV2ThreadShell &
-  Pick<ProjectionStore.ProjectionSettlementCandidate, "latestUserAuthoredMessageAt">;
+  Pick<
+    ProjectionStore.ProjectionSettlementCandidate,
+    "latestUserAuthoredMessageAt" | "latestRunFinalAssistantText"
+  >;
 
 function shell(overrides: Partial<SettlementShell> = {}): SettlementShell {
   return {
@@ -511,6 +514,21 @@ describe("resolveAutoSettlement when done", () => {
       {},
       "done-pull-requests-merged-green",
     ],
+    [
+      "a final reply that states a result",
+      { ...finished, latestRunFinalAssistantText: "Done. Pushed **abc123**." },
+      {},
+      "done-without-pull-request",
+    ],
+    [
+      "a final reply whose only question mark is in code",
+      {
+        ...finished,
+        latestRunFinalAssistantText: "Fixed the regex:\n```ts\nconst re = /a?b/;\n```\nTests pass.",
+      },
+      {},
+      "done-without-pull-request",
+    ],
   ] as const)("settles %s", (_name, thread, options, reason) => {
     expect(decide(thread, options)).toEqual({ settledAt: at(-30 * 60 * 1_000), reason });
   });
@@ -586,6 +604,11 @@ describe("resolveAutoSettlement when done", () => {
       },
       {},
     ],
+    [
+      "a final reply that asks a plain-text question",
+      { ...finished, latestRunFinalAssistantText: "The fix is ready. Should I open a PR?" },
+      {},
+    ],
     ["the setting turned off", finished, { autoSettleWhenDone: false }],
   ] as const)("does not settle %s", (_name, thread, options) => {
     expect(decide(thread, options)).toBeNull();
@@ -601,6 +624,27 @@ describe("resolveAutoSettlement when done", () => {
       }),
     ).toBeNull();
     expect(decide(thread)?.reason).toBe("pull-request-closed");
+  });
+});
+
+describe("endsWithQuestion", () => {
+  it.each([
+    ["a plain question", "Want me to merge it?", true],
+    ["a question then trailing whitespace", "Want me to merge it?  \n\n", true],
+    ["a question in bold", "Done. **Should I deploy?**", true],
+    ["a question inside a trailing link", "Next: [want the PR?](https://example.test/pr/1)", true],
+    ["a question in italics with a closing paren", "(_Ship it?_)", true],
+    ["a question before a trailing code block", "Run this?\n```sh\nvp test\n```", true],
+    ["a full-width question mark", "\u3069\u3046\u3057\u307e\u3059\u304b\uff1f", true],
+    ["a statement", "All checks pass. The PR is merged.", false],
+    ["an empty reply", "", false],
+    ["a question mark only in a fenced block", "Done.\n```ts\nx ?? y\n```", false],
+    ["a question mark only in a tilde fence", "~~~\nwhy?\n~~~", false],
+    ["a question mark only in inline code", "Use `a?.b` now.", false],
+    ["inline code ending in a question mark", "Renamed it to `isReady?`", false],
+    ["a question earlier, then a statement", "Why did it fail? A stale lockfile. Fixed.", false],
+  ] as const)("%s", (_name, text, expected) => {
+    expect(ThreadSettlementService.endsWithQuestion(text)).toBe(expected);
   });
 });
 

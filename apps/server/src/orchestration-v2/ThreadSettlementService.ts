@@ -205,16 +205,32 @@ export interface AutoSettlementDecision {
   readonly reason: AutoSettlementReason;
 }
 
+const FENCED_CODE = /(```|~~~)[\s\S]*?(?:\1|$)/g;
+const INLINE_CODE = /`[^`\n]*`?/g;
+const MARKDOWN_LINK = /\[([^\]]*)\]\([^)]*\)/g;
+const TRAILING_MARKDOWN = /[\s*_~)\]>"'\u201d\u2019]+$/u;
+
+/** A reply whose prose ends with "?" asks the user something, even with no structured request. */
+export function endsWithQuestion(text: string): boolean {
+  const prose = text
+    .replace(FENCED_CODE, "\n")
+    .replace(INLINE_CODE, " ")
+    .replace(MARKDOWN_LINK, "$1")
+    .replace(TRAILING_MARKDOWN, "");
+  return prose.endsWith("?") || prose.endsWith("\uff1f");
+}
+
 /**
- * Truly done: the latest run completed without error, no plan awaits approval, and every pull
- * request it has is merged with passing checks. A branch with no links needs a host lookup
- * (`pullRequestResolved`) before "no pull request" can be trusted.
+ * Truly done: the latest run completed without error, its final reply asks nothing, no plan
+ * awaits approval, and every pull request it has is merged with passing checks. A branch with no
+ * links needs a host lookup (`pullRequestResolved`) before "no pull request" can be trusted.
  */
 export function resolveDoneReason(input: {
   readonly thread: Pick<
     ProjectionStore.ProjectionSettlementCandidate,
     | "status"
     | "hasActionableProposedPlan"
+    | "latestRunFinalAssistantText"
     | "pullRequests"
     | "linkedPullRequest"
     | "branchPullRequest"
@@ -226,6 +242,7 @@ export function resolveDoneReason(input: {
   const { thread } = input;
   if (thread.status !== "completed") return null;
   if (thread.hasActionableProposedPlan !== false) return null;
+  if (endsWithQuestion(thread.latestRunFinalAssistantText ?? "")) return null;
   const links = visibleThreadPullRequests(thread.pullRequests ?? []);
   if (links.length > 0) {
     return links.every(

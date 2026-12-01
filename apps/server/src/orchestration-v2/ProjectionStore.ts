@@ -228,6 +228,8 @@ export type ProjectionSettlementCandidate = Pick<
 > &
   Pick<OrchestrationV2AppThread, "lastSnoozeWakeAt"> & {
     readonly latestUserAuthoredMessageAt: DateTime.Utc | null;
+    /** Text of the latest run's last assistant message; absent when not loaded. */
+    readonly latestRunFinalAssistantText?: string | null;
   };
 
 const ProjectionCheckpointContext = Schema.Struct({
@@ -1078,7 +1080,7 @@ type SettlementThreadRow = Pick<
   | "latest_user_message_at"
   | "latest_user_authored_message_at"
   | "has_actionable_proposed_plan"
->;
+> & { readonly latest_run_final_assistant_text: string | null };
 
 type ShellRunItemCountRow = {
   readonly thread_id: string;
@@ -6745,7 +6747,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 WHERE plan.thread_id = t.thread_id
                   AND plan.kind = 'proposed_plan'
                   AND plan.status = 'active'
-              ) AS has_actionable_proposed_plan
+              ) AS has_actionable_proposed_plan,
+              (
+                SELECT json_extract(message.payload_json, '$.text')
+                FROM orchestration_v2_projection_messages message
+                WHERE message.run_id = r.run_id AND message.role = 'assistant'
+                ORDER BY message.created_at DESC, message.message_id DESC
+                LIMIT 1
+              ) AS latest_run_final_assistant_text
             FROM orchestration_v2_projection_threads t
             LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = (
               SELECT latest.run_id FROM orchestration_v2_projection_runs latest
@@ -6831,6 +6840,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   activityRunStatus: null,
                   activityRunStartedAt: null,
                   hasActionableProposedPlan: row.has_actionable_proposed_plan === 1,
+                  latestRunFinalAssistantText: row.latest_run_final_assistant_text,
                   pendingRuntimeRequest: null,
                   pendingGuestMessageCount: pendingGuestMessageCount(thread.guestShare),
                   pendingBackgroundTasks: derivePendingBackgroundWork({

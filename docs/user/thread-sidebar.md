@@ -188,7 +188,8 @@ Press `Escape` while dragging to cancel.
 By default, environments settle a thread as soon as it is finished, settle
 inactive threads after seven days, and settle threads whose pull request merged.
 A thread counts as finished when its latest run completed without an error or a
-stop, no question, approval, or proposed plan waits on you, and it either opened no
+stop, no question, approval, or proposed plan waits on you, its last reply doesn't
+end with a question to you, and it either opened no
 pull request or every pull request it has merged with passing checks. A failed,
 stopped, or still-open pull request keeps it active, and so does a host that can't
 be reached to confirm the pull request state. Turn this off with **Auto-settle
