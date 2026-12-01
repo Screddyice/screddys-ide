@@ -12,8 +12,10 @@ import { speedometerAwaitingApproval } from "@t3tools/shared/tokenMonitorPluginA
 import {
   ACTIVE_THROUGHPUT_REFRESH_MS,
   presentTokenMonitorRate,
+  holdLiveRateThroughIdle,
   tokenMonitorRateIsStale,
   type PresentedTokenRate,
+  type TokenMonitorLiveRateMemory,
 } from "@t3tools/shared/tokenMonitorSnapshot";
 import { formatCount, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
 import { Menu, nativeImage, Tray, webContents, type MenuItemConstructorOptions } from "electron";
@@ -312,12 +314,18 @@ export const installTokenUsageMenu = Effect.fn("desktop.ipc.installTokenUsageMen
       Effect.logWarning("Could not share Screddy's accounts with Token Monitor", cause),
     ),
   );
+  let liveRateMemory: TokenMonitorLiveRateMemory | null = null;
   yield* Effect.gen(function* () {
     const installed = yield* fs.exists(tokenMonitorDir).pipe(Effect.orElseSucceed(() => false));
     const text = installed
       ? yield* fs.readFileString(snapshotPath).pipe(Effect.option)
       : Option.none<string>();
-    const snapshot = Option.match(text, { onNone: () => null, onSome: parseTokenMonitorSnapshot });
+    const held = holdLiveRateThroughIdle(
+      Option.match(text, { onNone: () => null, onSome: parseTokenMonitorSnapshot }),
+      liveRateMemory,
+    );
+    liveRateMemory = held.memory;
+    const snapshot = held.snapshot;
     const now = yield* Clock.currentTimeMillis;
     const awaitingApproval =
       installed && tokenMonitorRateIsStale(snapshot, now)

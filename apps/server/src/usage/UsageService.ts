@@ -40,6 +40,7 @@ import {
   interpretTokenMonitorForSwarm,
   parseTokenMonitorSnapshot,
   tokenMonitorRateIsStale,
+  type TokenMonitorLiveRateMemory,
 } from "@t3tools/shared/tokenMonitorSnapshot";
 import { formatMalformedUsageWarning } from "@t3tools/shared/usageFormat";
 import * as ServerConfig from "../config.ts";
@@ -1261,6 +1262,7 @@ export const make = Effect.gen(function* () {
     return Option.isNone(text) ? null : parseRoutingTail(text.value, nowMs);
   });
 
+  const liveRateMemory: { current: TokenMonitorLiveRateMemory | null } = { current: null };
   const readSwarm = Effect.gen(function* () {
     const nowMs = yield* Clock.currentTimeMillis;
     const snapshotPath = path.join(config.stateDir, "token-monitor", "snapshot.json");
@@ -1285,7 +1287,10 @@ export const make = Effect.gen(function* () {
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
       ));
-    const tokenMonitor = interpretTokenMonitorForSwarm(snapshotText, nowMs, { awaitingApproval });
+    const tokenMonitor = interpretTokenMonitorForSwarm(snapshotText, nowMs, {
+      awaitingApproval,
+      liveRateMemory,
+    });
     const events = yield* readAgentSyncEvents().pipe(Effect.orElseSucceed(() => null));
     const agents: SwarmAgent[] = [];
     const touched = new Set<string>();
