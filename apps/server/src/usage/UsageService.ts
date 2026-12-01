@@ -39,6 +39,7 @@ import { BUILT_IN_USAGE_DRIVERS, type BuiltInUsageReadersEnv } from "../provider
 import type { ProviderDriver } from "@t3tools/provider-core/server/driver";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import { grokSwarmFormat } from "@t3tools/provider-grok/server/usage";
 import {
   totalTokens,
   type ProviderUsageInstance,
@@ -54,6 +55,13 @@ import {
   type AgentSyncEvent,
 } from "./agentSync.ts";
 import {
+  grokContextRates,
+  mergeIdeSwarmAgents,
+  readIdeSwarmTurns,
+  rememberIdeLevel,
+  type IdeLevelSample,
+} from "./ideSwarm.ts";
+import {
   claudeSubagentDirectory,
   codexRolloutDayFolders,
   isClaudeSubagentTranscript,
@@ -63,7 +71,6 @@ import {
   SWARM_WINDOW_MS,
   swarmTokenRates,
   workingSwarmSessions,
-  type SwarmTokenRates,
   type SwarmTokenSample,
 } from "./swarm.ts";
 import { canonicalModelFilter, resolveModelAliases, UsageAggregator } from "./usageAggregation.ts";
@@ -1118,6 +1125,7 @@ export const make = Effect.gen(function* () {
   const MAX_SWARM_SESSIONS = 40;
   const ROUTING_TAIL_BYTES = 64 * 1024;
   const swarmFiles = new Map<string, SwarmFile>();
+  const ideLevels = new Map<string, IdeLevelSample[]>();
   // Reads resume from cached offsets, so two at once would count the same records twice.
   const swarmLock = yield* Semaphore.make(1);
   const codexRollouts = new Map<string, string>();
@@ -1238,7 +1246,13 @@ export const make = Effect.gen(function* () {
     const agents: SwarmAgent[] = [];
     const touched = new Set<string>();
     const unreadable = new Map<"claude" | "codex" | "grok", number>();
-    const tokenFields = (rates: SwarmTokenRates | null) => ({
+    const tokenFields = (
+      rates: {
+        readonly outputTokensPerSecond: number | null;
+        readonly burnTokensPerSecond: number | null;
+        readonly sessionTokens: number | null;
+      } | null,
+    ) => ({
       outputTokensPerSecond: rates?.outputTokensPerSecond ?? null,
       burnTokensPerSecond: rates?.burnTokensPerSecond ?? null,
       sessionTokens: rates?.sessionTokens ?? null,
@@ -1255,12 +1269,27 @@ export const make = Effect.gen(function* () {
       const info = transcriptPath === null ? null : yield* statSwarmFile(transcriptPath);
       const finishing = candidate.state === "finishing";
       if (!finishing && !isSwarmSessionLive(candidate, info?.mtimeMs ?? null, nowMs)) continue;
-      const format = provider === "cursor" ? undefined : transcriptFormats.get(provider);
-      let rates: SwarmTokenRates | null = null;
+      const format =
+        provider === "grok"
+          ? grokSwarmFormat
+          : provider === "cursor"
+            ? undefined
+            : transcriptFormats.get(provider);
+      let rates: {
+        readonly outputTokensPerSecond: number | null;
+        readonly burnTokensPerSecond: number | null;
+        readonly sessionTokens: number | null;
+        readonly latestModel: string | null;
+      } | null = null;
       if (format !== undefined && transcriptPath !== null && info !== null) {
         touched.add(transcriptPath);
         const samples = yield* readSwarmSamples(transcriptPath, format, info);
-        if (samples !== null) rates = swarmTokenRates(samples, nowMs, candidate.startedAtMs);
+        if (samples !== null) {
+          rates =
+            provider === "grok"
+              ? grokContextRates(samples, nowMs)
+              : swarmTokenRates(samples, nowMs, candidate.startedAtMs);
+        }
       }
       // A finished session matters only for the tokens its last reply adds to the window.
       if (finishing && !(rates !== null && rates.burnTokensPerSecond > 0)) continue;
@@ -1327,6 +1356,20 @@ export const make = Effect.gen(function* () {
       if (!touched.has(filePath)) swarmFiles.delete(filePath);
     }
 
+    const ideTurns = yield* Effect.sync(() => readIdeSwarmTurns(config.dbPath));
+    const liveIdeThreads = new Set(ideTurns.map((turn) => turn.providerThreadId));
+    for (const turn of ideTurns) {
+      if (turn.usedTokens === null) continue;
+      ideLevels.set(
+        turn.providerThreadId,
+        rememberIdeLevel(ideLevels.get(turn.providerThreadId) ?? [], turn, nowMs),
+      );
+    }
+    for (const providerThreadId of ideLevels.keys()) {
+      if (!liveIdeThreads.has(providerThreadId)) ideLevels.delete(providerThreadId);
+    }
+    const swarmAgents = mergeIdeSwarmAgents(agents, ideTurns, ideLevels, nowMs, isoAt);
+
     const routes: SwarmRoute[] | null = yield* readRoutes(nowMs).pipe(
       Effect.orElseSucceed(() => null),
     );
@@ -1363,7 +1406,7 @@ export const make = Effect.gen(function* () {
     return {
       readAt: isoAt(nowMs),
       windowMs: SWARM_WINDOW_MS,
-      agents,
+      agents: swarmAgents,
       routes: routes ?? [],
       sources,
     } satisfies SwarmSnapshot;
