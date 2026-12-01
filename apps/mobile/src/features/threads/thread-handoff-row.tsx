@@ -2,6 +2,9 @@ import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  HANDOFF_TRIMMED_SUMMARY_PREFIX,
+  handoffCancelFollowUp,
+  pendingHandoffNote,
   resolveHandoffEndpoints,
   resolveModelSwitchChange,
   type HandoffEndpoints,
@@ -15,6 +18,7 @@ import {
 import type {
   EnvironmentId,
   ModelSelection,
+  ThreadId,
   OrchestrationV2ModelSwitch,
   OrchestrationV2ProjectedTurnItem,
   ProviderInstanceId,
@@ -26,8 +30,10 @@ import { Pressable, View, type ColorValue } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
-import { environmentThreadDetails } from "../../state/threads";
+import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { selectThreadModel } from "../../state/thread-model-selection";
 import { ThreadContextDivider } from "./thread-context-divider";
 
 type HandoffProvider = ServerProvider & {
@@ -100,6 +106,9 @@ export function ThreadHandoffRow(props: {
       surfaceColor={props.surfaceColor}
       label="Context handoff"
       failed={item.status === "failed"}
+      {...(item.summary?.startsWith(HANDOFF_TRIMMED_SUMMARY_PREFIX) === true
+        ? { note: "Short transcript. Older context stayed in the thread." }
+        : {})}
     />
   );
 }
@@ -111,6 +120,9 @@ export function ThreadHandoffDivider(props: {
   surfaceColor: string;
   label: string;
   failed?: boolean;
+  note?: string;
+  threadId?: ThreadId;
+  pending?: boolean;
 }) {
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
   const { endpoints } = props;
@@ -157,7 +169,88 @@ export function ThreadHandoffDivider(props: {
         ) : null}
         <HandoffEndpoint {...endpoints.to} {...endpointProps} />
       </View>
+      {props.note === undefined ? null : (
+        <Text className="text-center text-xs text-foreground-muted">{props.note}</Text>
+      )}
+      {props.pending === true && props.threadId !== undefined ? (
+        <HandoffPendingActions
+          environmentId={props.environmentId}
+          threadId={props.threadId}
+          endpoints={props.endpoints}
+        />
+      ) : null}
     </ThreadContextDivider>
+  );
+}
+
+function HandoffPendingActions(props: {
+  environmentId: EnvironmentId;
+  threadId: ThreadId;
+  endpoints: HandoffEndpoints;
+}) {
+  const control = useAtomCommand(threadEnvironment.controlContextHandoff, {
+    reportFailure: false,
+  });
+  const cancelQueued = useAtomCommand(threadEnvironment.cancelQueuedRun, { reportFailure: false });
+  const ref = scopeThreadRef(props.environmentId, props.threadId);
+  const projection = useAtomValue(environmentThreadDetails.threadAtom(ref))?.projection;
+  const queuedRun = projection?.runs.find(
+    (run) =>
+      run.status === "queued" &&
+      run.modelSelection.instanceId === props.endpoints.to.instanceId &&
+      run.modelSelection.model === props.endpoints.to.model,
+  );
+  const skip = () => {
+    void control({
+      environmentId: props.environmentId,
+      input: { threadId: props.threadId, action: "skip" },
+    });
+  };
+  const cancel = () => {
+    const from = props.endpoints.from[0];
+    void (async () => {
+      const result = await control({
+        environmentId: props.environmentId,
+        input: { threadId: props.threadId, action: "cancel" },
+      });
+      if (from?.model !== undefined) {
+        selectThreadModel(
+          { environmentId: props.environmentId, threadId: props.threadId },
+          { instanceId: from.instanceId, model: from.model },
+        );
+      }
+      const queuedRunId = handoffCancelFollowUp(
+        result._tag === "Success" && result.value.accepted,
+        queuedRun?.id ?? null,
+      );
+      if (queuedRunId !== null) {
+        await cancelQueued({
+          environmentId: props.environmentId,
+          input: { threadId: props.threadId, runId: queuedRunId },
+        });
+      }
+    })();
+  };
+  return (
+    <View className="flex-row items-center justify-center gap-2">
+      <Text className="text-center text-xs text-foreground-muted">
+        {pendingHandoffNote(queuedRun !== undefined)}
+      </Text>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Skip context handoff"
+        onPress={skip}
+      >
+        <Text className="text-xs text-foreground">Skip</Text>
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Cancel context handoff"
+        onPress={cancel}
+      >
+        <Text className="text-xs text-foreground">Cancel</Text>
+      </Pressable>
+    </View>
   );
 }
 

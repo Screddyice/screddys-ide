@@ -3744,10 +3744,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               props.pendingHandoff ? (
                 <ThreadHandoffDivider
                   environmentId={props.environmentId}
+                  threadId={props.threadId}
                   endpoints={props.pendingHandoff}
                   iconColor={iconSubtleColor}
                   surfaceColor={screenColor}
                   label="Context handoff pending"
+                  pending
                 />
               ) : null
             }
