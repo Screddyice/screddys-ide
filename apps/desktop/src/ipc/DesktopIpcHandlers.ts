@@ -13,7 +13,12 @@ import {
 } from "./methods/missionControl.ts";
 
 import { receiveProviderAuthCallback, cancelProviderAuthCallback } from "./methods/providerAuth.ts";
-import { openBlurtVoice, turnBlurtVoice, closeBlurtVoice } from "./methods/blurtVoice.ts";
+import {
+  openBlurtVoice,
+  turnBlurtVoice,
+  closeBlurtVoice,
+  getBlurtDictationStatus,
+} from "./methods/blurtVoice.ts";
 import * as DesktopIpc from "./DesktopIpc.ts";
 import { installTokenUsageMenu } from "./methods/tokenUsage.ts";
 import { installMissionControlSocket } from "./methods/missionControlSocket.ts";
@@ -180,6 +185,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(openBlurtVoice);
   yield* ipc.handle(turnBlurtVoice);
   yield* ipc.handle(closeBlurtVoice);
+  yield* ipc.handle(getBlurtDictationStatus);
   yield* ipc.handle(cancelProviderAuthCallback);
   yield* ipc.handle(openSystemSettings);
   yield* ipc.handle(checkSystemPermission);

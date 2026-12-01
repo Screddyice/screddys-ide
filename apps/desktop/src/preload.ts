@@ -279,6 +279,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       : Promise.resolve({ error: "Start voice mode from the IDE." }),
   turnBlurtVoice: (input) => ipcRenderer.invoke(IpcChannels.TURN_BLURT_VOICE_CHANNEL, input),
   closeBlurtVoice: (id: string) => ipcRenderer.invoke(IpcChannels.CLOSE_BLURT_VOICE_CHANNEL, id),
+  getBlurtDictationStatus: () => ipcRenderer.invoke(IpcChannels.GET_BLURT_DICTATION_STATUS_CHANNEL),
   readMedia: (url: string) => ipcRenderer.invoke(IpcChannels.READ_MEDIA_CHANNEL, url),
   checkSystemPermission: (pane: string) =>
     ipcRenderer.invoke(IpcChannels.CHECK_SYSTEM_PERMISSION_CHANNEL, pane),
