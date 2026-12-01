@@ -1,4 +1,4 @@
-export const RETIRED_MODEL_PICKER_DRIVER = "grok";
+const RETIRED_MODEL_PICKER_DRIVER = "grok";
 
 export function isRetiredModelPickerDriver(driver: string | null | undefined): boolean {
   return driver === RETIRED_MODEL_PICKER_DRIVER;

@@ -117,7 +117,7 @@ it("uses a shorter composer in all four panes and expands it for multiline draft
   );
 });
 
-it("hides and restores the primary selector without disturbing split chats or their drafts", async () => {
+it("hides and restores the workspace toolbar without disturbing split chats or their drafts", async () => {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   await using _restoreViewport = {
     [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
@@ -156,13 +156,14 @@ it("hides and restores the primary selector without disturbing split chats or th
   await expect
     .element(picker.getByRole("button", { name: "Thread Review", exact: true }))
     .not.toBeInTheDocument();
-  await page.getByRole("button", { name: "Hide primary thread selector" }).click();
+  await page.getByRole("button", { name: "Hide toolbar" }).click();
   await expect.element(picker).not.toBeInTheDocument();
   await expect.element(primary).not.toBeInTheDocument();
-  await expect.element(secondary).toBeVisible();
+  await expect.element(secondary).not.toBeInTheDocument();
   await expect.element(page.getByRole("textbox", { name: "Message Thread Build" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Show toolbar" })).toBeVisible();
 
-  await page.getByRole("button", { name: "Show primary thread selector" }).click();
+  await page.getByRole("button", { name: "Show toolbar" }).click();
   await expect.element(primary).toHaveTextContent("Thread Build");
   await primary.click();
   await picker.getByRole("button", { name: "Thread Design", exact: true }).click();
