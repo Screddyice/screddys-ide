@@ -26,8 +26,8 @@ substitutes another environment.
 
 In the desktop app on macOS, **Blurt** (under **On this Mac**) sends dictation to the
 Blurt Mac app instead. Blurt records the take and transcribes it with whatever model
-its own dictation uses; audio stays on this Mac. Blurt ends the take when you stop
-talking. If Blurt is missing or too old, the option explains why and can't be chosen.
+its own dictation uses; audio stays on this Mac. Blurt keeps recording through pauses
+until you press the mic again to stop, for up to 10 minutes. If Blurt is missing or too old, the option explains why and can't be chosen.
 
 For cloud dictation, choose **OpenAI** or **Grok Voice Transcribe** via the environment
 you want to use. If it needs a key, enter one and choose **Save and enable**.

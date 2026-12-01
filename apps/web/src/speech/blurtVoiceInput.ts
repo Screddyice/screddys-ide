@@ -12,11 +12,18 @@ import { randomUUID } from "../lib/utils";
 const bridges = new WeakMap<object, ReturnType<typeof readBridge>>();
 
 function readBridge(bridge: NonNullable<Window["desktopBridge"]>) {
-  const { openBlurtVoice, turnBlurtVoice, closeBlurtVoice, getBlurtDictationStatus } = bridge;
+  const {
+    openBlurtVoice,
+    turnBlurtVoice,
+    stopBlurtVoice,
+    closeBlurtVoice,
+    getBlurtDictationStatus,
+  } = bridge;
   return openBlurtVoice && turnBlurtVoice && closeBlurtVoice && getBlurtDictationStatus
     ? {
         open: openBlurtVoice,
         turn: turnBlurtVoice,
+        stop: stopBlurtVoice,
         close: closeBlurtVoice,
         status: getBlurtDictationStatus,
       }
@@ -89,7 +96,11 @@ export function createBlurtVoiceInputPlatform(input: {
     record: () => {
       const id = connection;
       if (!id) return;
-      take = input.bridge.turn({ id, request: { action: "listen" } }).then((result) => {
+      // With stop available the take runs through pauses until you press stop.
+      const request = input.bridge.stop
+        ? ({ action: "listen", until: "stop" } as const)
+        : ({ action: "listen" } as const);
+      take = input.bridge.turn({ id, request }).then((result) => {
         if ("error" in result)
           throw new VoiceTranscriptionError({
             code: "transcription-failed",
@@ -102,8 +113,11 @@ export function createBlurtVoiceInputPlatform(input: {
         () => connection === id && input.onTakeEnded(),
       );
     },
-    // Blurt decides when the take ends; stopping waits for its transcript.
-    stop: async () => undefined,
+    // Stopping asks Blurt to end the take; the transcript arrives through the pending turn.
+    stop: async () => {
+      const id = connection;
+      if (id && take && input.bridge.stop) await input.bridge.stop(id).catch(() => undefined);
+    },
   };
 
   const prepare = async ({

@@ -1514,8 +1514,10 @@ export interface DesktopBridge {
   ) => Promise<{ ok: true } | { error: string }>;
   turnBlurtVoice?: (input: {
     id: string;
-    request: { action: "listen" } | { action: "speak"; text: string };
+    request: { action: "listen"; until?: "stop" } | { action: "speak"; text: string };
   }) => Promise<{ ok: true } | { text: string } | { error: string }>;
+  /** Ends a running `until: "stop"` take; its pending turn then resolves with the full text. */
+  stopBlurtVoice?: (id: string) => Promise<void>;
   closeBlurtVoice?: (id: string) => Promise<void>;
   getBlurtDictationStatus?: () => Promise<BlurtDictationStatus>;
   /** Reads http(s) media in the main process, outside renderer CORS and CSP; null on network failure. */

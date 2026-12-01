@@ -18,6 +18,7 @@ function dictate(bridge: Partial<BlurtDictationBridge>) {
       turn: async () => ({ text: "" }),
       status: async () => ({ available: true, model: null }),
       close,
+      stop: async () => undefined,
       ...bridge,
     },
     hasAudioConsent: () => true,
@@ -50,12 +51,32 @@ it("inserts the transcript Blurt returns and closes its connection", async () =>
   const { controller, close, draft } = dictate({ turn });
   await controller.start();
   expect(controller.currentState.phase).toBe("recording");
-  expect(turn).toHaveBeenCalledWith(expect.objectContaining({ request: { action: "listen" } }));
+  expect(turn).toHaveBeenCalledWith(
+    expect.objectContaining({ request: { action: "listen", until: "stop" } }),
+  );
 
   finishTake("  ship the Blurt option ");
   await vi.waitFor(() => expect(controller.currentState.phase).toBe("idle"));
   expect(draft().text).toBe("Note: ship the Blurt option");
   expect(close).toHaveBeenCalled();
+});
+
+it("keeps recording through pauses until you press stop, then inserts everything", async () => {
+  let finishTake!: (text: string) => void;
+  const turn = vi.fn(
+    () =>
+      new Promise<{ text: string }>((resolve) => {
+        finishTake = (text) => resolve({ text });
+      }),
+  );
+  const stop = vi.fn(async (_id: string) => finishTake("first part. second part."));
+  const { controller, draft } = dictate({ turn, stop });
+  await controller.start();
+  expect(stop).not.toHaveBeenCalled();
+
+  await controller.stop();
+  expect(stop).toHaveBeenCalledTimes(1);
+  await vi.waitFor(() => expect(draft().text).toBe("Note: first part. second part."));
 });
 
 it("reports why Blurt can't take dictation", async () => {
