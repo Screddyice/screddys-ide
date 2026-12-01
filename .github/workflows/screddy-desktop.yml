@@ -62,7 +62,7 @@ jobs:
           pnpm --filter @t3tools/contracts exec vp test run src/orchestrationV2Lineage.test.ts
           pnpm --filter @t3tools/client-runtime exec vp test run src/state/threadShell.test.ts
           pnpm --filter t3 exec vp test run src/mcp/toolkits/missionControl.test.ts
-          pnpm --filter t3 exec vp test run src/selfPrompt/threadSelfPrompt.test.ts src/selfPrompt/SelfPromptCore.test.ts
+          pnpm --filter t3 exec vp test run src/selfPrompt/threadSelfPrompt.test.ts src/selfPrompt/SelfPromptCore.test.ts src/promptSuggestion/promptSuggestion.test.ts src/promptSuggestion/PromptSuggestionWorker.test.ts
           pnpm --filter t3 exec vp test run src/orchestration-v2/ThreadSettlementService.test.ts
           pnpm exec vp test run integrations/imessage-bridge/ledger.test.ts
           pnpm --filter t3 exec vp test run src/usage/UsageService.test.ts -t "usage folders added in Settings|usage account is turned off"

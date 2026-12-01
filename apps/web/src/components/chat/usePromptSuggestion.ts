@@ -112,8 +112,7 @@ export function localPromptSuggestion(
     items.find(
       ({ item }) => item.runId === runId && item.type === "assistant_message" && !item.streaming,
     ) ?? items.find(({ item }) => item.type === "assistant_message" && !item.streaming);
-  let lastAssistantText =
-    assistantText ?? assistantMessageText(lastAssistant?.item);
+  let lastAssistantText = assistantText ?? assistantMessageText(lastAssistant?.item);
   const lastUser =
     items.find(({ item }) => item.runId === runId && item.type === "user_message") ??
     items.find(({ item }) => item.type === "user_message");
@@ -194,14 +193,17 @@ export function usePromptSuggestion({
   readonly timeline: ReadonlyArray<TimelineEntry>;
   readonly visibleTurnItems: ReadonlyArray<ThreadStructureVisibleTurnItem>;
 }): { readonly suggestion: string | null; readonly dismiss: () => void } {
-  // Older servers decode the missing setting as false, so true also proves the method exists.
-  const providerPredictionsEnabled =
-    useServerConfigs().get(environmentId)?.settings.promptSuggestionsEnabled === true;
+  // Servers without the setting decode it as missing, which keeps suggestions on.
+  const serverAllowsSuggestions =
+    useServerConfigs().get(environmentId)?.settings.followUpSuggestionsEnabled !== false;
+  const active = enabled && serverAllowsSuggestions;
   // Tab is the only way to accept one, so skip devices with no mouse or trackpad at all.
   const hasFinePointer = useMediaQuery("(any-pointer: fine)");
+  // The server drafts this on a capable model after the turn. The labs flag only gates the
+  // thread provider's own sample. An empty result keeps the local sentence.
   const { data } = useEnvironmentQuery(
     // A local draft has no run, and so no suggestion, until its first send.
-    enabled && providerPredictionsEnabled && hasFinePointer && thread && latestRun
+    active && hasFinePointer && thread && latestRun
       ? orchestrationEnvironment.v2.promptSuggestion({
           environmentId,
           input: { threadId: thread.id },
@@ -209,7 +211,7 @@ export function usePromptSuggestion({
       : null,
   );
   const dismissed = useSyncExternalStore(subscribeDismissed, readDismissed);
-  const runId = enabled && hasFinePointer ? completedRunForSuggestion(latestRun, runs) : null;
+  const runId = active && hasFinePointer ? completedRunForSuggestion(latestRun, runs) : null;
   const key = runId === null ? null : dismissKey(environmentId, runId);
   const assistantItemId =
     runId === null ? undefined : lastCompletedAssistantItemId(runId, visibleTurnItems);
