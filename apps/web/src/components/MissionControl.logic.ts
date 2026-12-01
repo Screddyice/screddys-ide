@@ -27,6 +27,7 @@ const attentionStatuses: ReadonlySet<MissionControlThreadStatus> = new Set([
   "approval",
   "input",
   "request",
+  "needs_you",
   "failed",
   "limited",
   "ready",

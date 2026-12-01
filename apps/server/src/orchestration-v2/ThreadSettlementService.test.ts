@@ -609,6 +609,21 @@ describe("resolveAutoSettlement when done", () => {
       { ...finished, latestRunFinalAssistantText: "The fix is ready. Should I open a PR?" },
       {},
     ],
+    [
+      "a final reply that asks for approval without a question mark",
+      { ...finished, latestRunFinalAssistantText: "Please approve the deploy." },
+      {},
+    ],
+    [
+      "a finished turn that never produced an answer",
+      { ...finished, latestRunFinalAssistantText: null },
+      {},
+    ],
+    [
+      "a finished turn whose reply is only whitespace",
+      { ...finished, latestRunFinalAssistantText: "   " },
+      {},
+    ],
     ["the setting turned off", finished, { autoSettleWhenDone: false }],
   ] as const)("does not settle %s", (_name, thread, options) => {
     expect(decide(thread, options)).toBeNull();
@@ -624,6 +639,42 @@ describe("resolveAutoSettlement when done", () => {
       }),
     ).toBeNull();
     expect(decide(thread)?.reason).toBe("pull-request-closed");
+  });
+
+  it("does not settle a question or a missing answer through inactivity or a merged pull request", () => {
+    const asking = {
+      ...finished,
+      latestUserMessageAt: at(-8 * 24 * 60 * 60 * 1_000),
+      latestRunCompletedAt: at(-8 * 24 * 60 * 60 * 1_000),
+      latestRunFinalAssistantText: "Need you to paste the token.",
+    };
+    const silent = { ...asking, latestRunFinalAssistantText: null };
+    const merged = {
+      state: "merged" as const,
+      mergedAt: DateTime.formatIso(at(-7 * 24 * 60 * 60 * 1_000)),
+    };
+    for (const thread of [asking, silent]) {
+      expect(
+        ThreadSettlementService.resolveAutoSettlement({
+          thread,
+          pullRequest: null,
+          nowMs: NOW_MS,
+          autoSettleAfterDays: 3,
+          autoSettleOnMerge: false,
+          autoSettleWhenDone: false,
+        }),
+      ).toBeNull();
+      expect(
+        ThreadSettlementService.resolveAutoSettlement({
+          thread,
+          pullRequest: merged,
+          nowMs: NOW_MS,
+          autoSettleAfterDays: null,
+          autoSettleOnMerge: true,
+          autoSettleWhenDone: false,
+        }),
+      ).toBeNull();
+    }
   });
 });
 
