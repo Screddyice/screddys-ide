@@ -597,7 +597,7 @@ export function assistantWakeReports(thread, bridgeRuns, reported, messages) {
   for (const [runId, text] of lastByRun) {
     if (bridgeRuns.has(runId) || reported.has(runId)) continue;
     if (runId === thread.latestRunId && thread.status !== "completed") continue;
-    const reply = autopilotText(text);
+    const reply = assistantReplyParts(text).text;
     if (reply) reports.push({ runId, text: reply });
   }
   return reports;
@@ -691,15 +691,23 @@ export function autopilotNote({ threadId, title, status }) {
   ].join("\n");
 }
 
-/** The text to send you for the assistant's autopilot reply; null when it handled it alone. */
-export function autopilotText(reply) {
+function assistantReplyParts(reply) {
   const text = reply.trim();
-  if (/^none\.?$/i.test(text)) return null;
+  if (/^none\.?$/i.test(text)) return { kind: "none", text: null };
   const ask = /^ASK\s+([\s\S]+)$/.exec(text);
-  if (ask) return ask[1].trim();
+  if (ask) return { kind: "ask", text: ask[1].trim() };
   const done = /^DONE:\s*([\s\S]+)$/.exec(text);
-  if (done) return done[1].trim();
-  return text;
+  if (done) return { kind: "done", text: done[1].trim() };
+  return { kind: "other", text };
+}
+
+/**
+ * The text to send you after an autopilot step; null when it handled it alone. Only hold-ups
+ * (ASK) and finished work (DONE) reach your phone, never per-step chatter.
+ */
+export function autopilotText(reply) {
+  const parts = assistantReplyParts(reply);
+  return parts.kind === "ask" || parts.kind === "done" ? parts.text : null;
 }
 
 /** Runs jobs one at a time per key, so two texts in one chat never race. */

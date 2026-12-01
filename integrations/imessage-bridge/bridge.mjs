@@ -69,7 +69,6 @@ import {
   addTasks,
   formatConfirmation,
   formatIdleNudge,
-  formatMilestone,
   formatWaiting,
   ledgerPath,
   ledgerStatusTexts,
@@ -78,7 +77,6 @@ import {
   markStepFinished,
   openLedger,
   recordIdleNudges,
-  recordMilestoneSent,
   recordReminders,
   recordResume,
   recordWaitingNotified,
@@ -840,10 +838,6 @@ async function trackLedger(context, chatGuid, list) {
   if (tick.reminders.length) {
     updates.push(formatWaiting(tick.reminders, { reminder: true }));
     next = recordReminders(next, tick.reminders);
-  }
-  if (tick.milestones.length) {
-    updates.push(tick.milestones.map((event) => formatMilestone(event.task)).join(" "));
-    for (const event of tick.milestones) next = recordMilestoneSent(next, event.task.id);
   }
   if (tick.idleNudges.length) {
     updates.push(tick.idleNudges.map((item) => formatIdleNudge(item)).join(" "));

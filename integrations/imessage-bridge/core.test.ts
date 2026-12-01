@@ -786,7 +786,7 @@ describe("autopilot", () => {
     expect(autopilotText("DONE: Hey, I just completed the login page.")).toBe(
       "Hey, I just completed the login page.",
     );
-    expect(autopilotText("Sent it the next step.")).toBe("Sent it the next step.");
+    expect(autopilotText("Sent it the next step.")).toBeNull();
   });
 });
 
