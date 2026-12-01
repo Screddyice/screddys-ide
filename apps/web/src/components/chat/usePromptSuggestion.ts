@@ -1,5 +1,6 @@
 import type { ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, OrchestrationV2Run, RunId } from "@t3tools/contracts";
+import { followUpSuggestion } from "@t3tools/shared/followUpSuggestion";
 import { useSyncExternalStore } from "react";
 
 import type { TimelineEntry } from "../../session-logic";
@@ -55,19 +56,21 @@ export function offeredPromptSuggestion<Suggestion extends { readonly runId: Run
 }
 
 /** Choose a follow-up from the run's visible results without making another model request. */
-function localPromptSuggestion(
+export function localPromptSuggestion(
   runId: RunId,
   timeline: ReadonlyArray<TimelineEntry>,
   visibleTurnItems: ReadonlyArray<ThreadStructureVisibleTurnItem>,
+  thread?: Pick<Thread, "title" | "goal">,
 ): string | null {
   let changedFiles = false;
+  let hasActivePlan = false;
   for (const entry of timeline) {
     if (
       entry.kind === "proposed-plan" &&
       entry.proposedPlan.runId === runId &&
       entry.proposedPlan.status === "active"
     ) {
-      return "Walk me through the first step of the plan.";
+      hasActivePlan = true;
     }
     if (
       entry.kind === "work" &&
@@ -78,11 +81,22 @@ function localPromptSuggestion(
       changedFiles = true;
     }
   }
-  if (changedFiles) return "Review the changes and verify that they work.";
-  const hasReply = visibleTurnItems.some(
-    ({ item }) => item.runId === runId && item.type === "assistant_message" && !item.streaming,
-  );
-  return hasReply ? "What should I do next based on this?" : null;
+  const lastAssistant = [...visibleTurnItems]
+    .reverse()
+    .find(
+      ({ item }) => item.runId === runId && item.type === "assistant_message" && !item.streaming,
+    );
+  const lastAssistantText =
+    lastAssistant && lastAssistant.item.type === "assistant_message"
+      ? lastAssistant.item.text
+      : null;
+  return followUpSuggestion({
+    goal: thread?.goal?.objective ?? null,
+    title: thread?.title,
+    lastAssistant: lastAssistantText,
+    hasActivePlan,
+    changedFiles,
+  });
 }
 
 /**
@@ -126,7 +140,7 @@ export function usePromptSuggestion({
   return {
     suggestion:
       runId !== null && key !== null && !dismissed.has(key)
-        ? providerText || localPromptSuggestion(runId, timeline, visibleTurnItems)
+        ? providerText || localPromptSuggestion(runId, timeline, visibleTurnItems, thread)
         : null,
     dismiss: () => {
       if (key === null) return;
