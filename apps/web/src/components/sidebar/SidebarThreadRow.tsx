@@ -1,4 +1,5 @@
 import { useAtomMount } from "@effect/atom-react";
+import { formatCount, formatTokens } from "@t3tools/shared/usageFormat";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
@@ -1083,6 +1084,19 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     </span>
   );
   const accessibleTitle = isRenaming ? null : <span className="sr-only">{thread.title}</span>;
+  const tokenTotal =
+    !isRenaming && thread.totalTokens ? (
+      <Tooltip>
+        <TooltipTrigger
+          render={<span className="shrink-0 text-2xs tabular-nums text-secondary-label" />}
+        >
+          {formatTokens(thread.totalTokens)}
+        </TooltipTrigger>
+        <TooltipPopup side="top">
+          {formatCount(thread.totalTokens)} tokens used in this thread
+        </TooltipPopup>
+      </Tooltip>
+    ) : null;
 
   const prBadgeShape = supportsMultiplePullRequests
     ? resolveThreadPullRequestBadge(thread.pullRequests)
@@ -1288,6 +1302,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               )}
               {draftIndicator}
               {title}
+              {tokenTotal}
               {multiline ? titleLineIcons : null}
               {pinIndicator}
               {multiline ? null : terminalStatusIcon}
@@ -1615,6 +1630,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
             </div>
             <div className="mt-1 flex min-w-0 items-center gap-1.5">
               {title}
+              {tokenTotal}
               {isRegeneratingTitle ? (
                 <span role="status" className="sr-only">
                   Regenerating title

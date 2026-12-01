@@ -211,6 +211,8 @@ The first pane's thread chooser sits in that pane's own header. The eye button b
 
 ## Thread status in the sidebar
 
+Each thread shows the tokens it has used so far: next to its title in the sidebar (for example `1.2M`) and beside the title at the top of the chat (`1.2M tokens`); hover either for the exact count. The total adds input (including cached input) and output across every turn the thread's agents ran, plus subagent and compaction usage the provider reports, and it counts turns from rolled-back runs because those tokens were spent. It updates as each turn reports usage. Threads with no reported usage show nothing.
+
 A thread that is setting up or working shows a spinning blue ring in the sidebar, in the same blue the working icon used before. Threads waiting on you or on another thread keep their own icons.
 
 A thread that is truly done settles on its own. That means its latest run completed without an error or a stop, nothing waits on you (no question, approval, tool call or proposed plan, and its last reply does not end by asking you a question in plain text), and it opened no pull request or every pull request it has is merged with passing checks. A failed, stopped or waiting run, an open pull request, a merge with failing or pending checks, or a GitHub lookup that fails keeps the thread active. The server logs `thread auto-settled` with the thread id and the reason each time. **Un-settle** works the same as after a manual settle, and turns off automatic settling for that thread until new activity. Turn the behavior off with **Auto-settle finished threads** in **Settings → Threads** (`sidebarAutoSettleWhenDone`, on by default).

@@ -170,6 +170,8 @@ export interface EnvironmentThreadShell {
   readonly goal: OrchestrationV2ProviderGoal | null;
   readonly itemCount: number;
   readonly visibleItemCount: number;
+  /** Tokens the thread's turns used, input (with cache) plus output; absent from older servers. */
+  readonly totalTokens?: number | undefined;
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly archivedAt: string | null;
@@ -325,6 +327,7 @@ export function presentThreadShell(
     goal: thread.goal ?? null,
     itemCount: thread.itemCount,
     visibleItemCount: thread.visibleItemCount,
+    ...(thread.totalTokens === undefined ? {} : { totalTokens: thread.totalTokens }),
     createdAt: iso(thread.createdAt),
     updatedAt,
     archivedAt: nullableIso(thread.archivedAt),

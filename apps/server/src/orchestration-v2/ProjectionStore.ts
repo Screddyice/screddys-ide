@@ -1099,6 +1099,7 @@ type ShellItemCountRow = {
   readonly thread_id: string;
   readonly item_count: number;
   readonly runless_item_count: number;
+  readonly total_tokens: number;
 };
 
 const encodeTimelineSources = Schema.encodeEffect(
@@ -1709,6 +1710,7 @@ export function threadShellFromProjection(
     ),
     itemCount: activeLocalTurnItems(projection).length,
     visibleItemCount: projection.visibleTurnItems.length,
+    totalTokens: threadTokenTotal(projection.providerTurns),
     createdAt: projection.thread.createdAt,
     updatedAt: projection.thread.updatedAt,
     archivedAt: projection.thread.archivedAt,
@@ -1806,6 +1808,21 @@ function isActivityRunForShell(
   return isInterruptibleRunForShell(run) || run.status === "waiting";
 }
 
+/** Same sum as selectShellItemCounts' token column, for the in-memory shell. */
+function threadTokenTotal(providerTurns: OrchestrationV2ThreadProjection["providerTurns"]): number {
+  let total = 0;
+  for (const turn of providerTurns) {
+    const usage = turn.turnTokenUsage;
+    if (usage === undefined) continue;
+    total +=
+      (usage.inputTokens ?? 0) +
+      (usage.outputTokens ?? 0) +
+      (usage.otherUsage?.inputTokens ?? 0) +
+      (usage.otherUsage?.outputTokens ?? 0);
+  }
+  return total;
+}
+
 type ShellThreadState = {
   readonly thread: OrchestrationV2ThreadProjection["thread"];
   readonly latestRunId: RunId | null;
@@ -1832,6 +1849,7 @@ type ShellThreadState = {
   readonly goal: OrchestrationV2ThreadShell["goal"];
   readonly itemCount: number;
   readonly runlessItemCount: number;
+  readonly totalTokens: number;
   readonly updatedAt: OrchestrationV2ThreadProjection["updatedAt"];
   readonly runOrdinalById: ReadonlyMap<RunId, number>;
   readonly itemCountByRunId: ReadonlyMap<RunId, number>;
@@ -1996,6 +2014,7 @@ function shellFromState(input: {
     goal: input.state.goal,
     itemCount: input.state.itemCount,
     visibleItemCount: input.visibleItemCount,
+    totalTokens: input.state.totalTokens,
     createdAt: input.state.thread.createdAt,
     updatedAt: input.state.updatedAt,
     archivedAt: input.state.thread.archivedAt,
@@ -6623,21 +6642,41 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       `;
 
     // Count all selected threads in one index walk; fork sources still need per-run counts.
+    // Token totals include rolled-back runs: those tokens were spent.
     const selectShellItemCounts = (threadIds: ReadonlyArray<ThreadId>) =>
       sql<ShellItemCountRow>`
-        SELECT counts.thread_id,
-          SUM(CASE WHEN counts.run_id IS NULL OR r.status <> 'rolled_back'
-            THEN counts.item_count ELSE 0 END) AS item_count,
-          SUM(CASE WHEN counts.run_id IS NULL THEN counts.item_count ELSE 0 END)
-            AS runless_item_count
-        FROM (
-          SELECT thread_id, run_id, COUNT(*) AS item_count
-          FROM orchestration_v2_projection_turn_items
+        SELECT ids.value AS thread_id,
+          COALESCE(items.item_count, 0) AS item_count,
+          COALESCE(items.runless_item_count, 0) AS runless_item_count,
+          COALESCE(tokens.total_tokens, 0) AS total_tokens
+        FROM json_each(${encodeIdList(threadIds)}) ids
+        LEFT JOIN (
+          SELECT counts.thread_id,
+            SUM(CASE WHEN counts.run_id IS NULL OR r.status <> 'rolled_back'
+              THEN counts.item_count ELSE 0 END) AS item_count,
+            SUM(CASE WHEN counts.run_id IS NULL THEN counts.item_count ELSE 0 END)
+              AS runless_item_count
+          FROM (
+            SELECT thread_id, run_id, COUNT(*) AS item_count
+            FROM orchestration_v2_projection_turn_items
+            WHERE thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))
+            GROUP BY thread_id, run_id
+          ) counts
+          LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = counts.run_id
+          GROUP BY counts.thread_id
+        ) items ON items.thread_id = ids.value
+        LEFT JOIN (
+          SELECT thread_id,
+            SUM(
+              COALESCE(json_extract(payload_json, '$.turnTokenUsage.inputTokens'), 0)
+              + COALESCE(json_extract(payload_json, '$.turnTokenUsage.outputTokens'), 0)
+              + COALESCE(json_extract(payload_json, '$.turnTokenUsage.otherUsage.inputTokens'), 0)
+              + COALESCE(json_extract(payload_json, '$.turnTokenUsage.otherUsage.outputTokens'), 0)
+            ) AS total_tokens
+          FROM orchestration_v2_projection_provider_turns
           WHERE thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))
-          GROUP BY thread_id, run_id
-        ) counts
-        LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = counts.run_id
-        GROUP BY counts.thread_id
+          GROUP BY thread_id
+        ) tokens ON tokens.thread_id = ids.value
       `;
 
     const selectShellProviderThreadRows = (threadIds?: ReadonlyArray<ThreadId>) =>
@@ -6711,7 +6750,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           (row) =>
             [
               ThreadId.make(row.thread_id),
-              { itemCount: row.item_count, runlessItemCount: row.runless_item_count },
+              {
+                itemCount: row.item_count,
+                runlessItemCount: row.runless_item_count,
+                totalTokens: row.total_tokens,
+              },
             ] as const,
         ),
       );
@@ -6983,7 +7026,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         readonly itemCountsByThreadId: ReadonlyMap<ThreadId, Map<RunId, number>>;
         readonly shellItemCountsByThreadId: ReadonlyMap<
           ThreadId,
-          { readonly itemCount: number; readonly runlessItemCount: number }
+          {
+            readonly itemCount: number;
+            readonly runlessItemCount: number;
+            readonly totalTokens: number;
+          }
         >;
         readonly providerThreadsByThreadId: ReadonlyMap<
           ThreadId,
@@ -7161,6 +7208,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           ),
           itemCount: shellItemCountsByThreadId.get(thread.id)?.itemCount ?? 0,
           runlessItemCount: shellItemCountsByThreadId.get(thread.id)?.runlessItemCount ?? 0,
+          totalTokens: shellItemCountsByThreadId.get(thread.id)?.totalTokens ?? 0,
           updatedAt: thread.updatedAt,
           runOrdinalById: runOrdinalsByThreadId.get(ThreadId.make(row.thread_id)) ?? new Map(),
           itemCountByRunId: itemCountsByThreadId.get(ThreadId.make(row.thread_id)) ?? new Map(),
