@@ -80,6 +80,7 @@ import {
   UserPlusIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
+import { tryOpenThreadInSplitWorkspace } from "./chat/splitWorkspaceOpen";
 import {
   useDeferredValue,
   useEffect,
@@ -1808,9 +1809,11 @@ function OpenCommandPaletteDialog(props: {
             query: linkedThreadSearch.query,
             icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
             runThread: async (thread) => {
+              const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+              if (tryOpenThreadInSplitWorkspace(threadRef)) return;
               await navigate({
                 to: "/$environmentId/$threadId",
-                params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
+                params: buildThreadRouteParams(threadRef),
               });
             },
           })

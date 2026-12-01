@@ -76,6 +76,8 @@ import {
 } from "./SplitPaneThreadSelector";
 import { SplitContext, SplitThreadButton, type SplitPaneCount } from "./SplitThreadButton";
 import { groupSplitPickerThreads, splitPickerWorkingLabel } from "./splitThreadPicker";
+import { PRIMARY_PANE_ID, planSplitThreadOpen, type SplitSlotModel } from "./splitPaneSelection";
+import { registerSplitWorkspaceOpenHandler } from "./splitWorkspaceOpen";
 import {
   threadContextDropTargetProps,
   threadContextSnapAreaProps,
@@ -224,20 +226,76 @@ export function SplitThreadWorkspace({
     if (draft) return scopedThreadKey(draft.promotedTo ?? draft);
     return pane.selection;
   };
+  const slotModels = (
+    currentSlots: readonly PaneSlot[],
+    routeKey: string | null,
+  ): SplitSlotModel[] =>
+    currentSlots.map((slot) =>
+      slot.primary
+        ? {
+            id: PRIMARY_PANE_ID,
+            primary: true,
+            threadKey: routeKey,
+            selection: "",
+          }
+        : {
+            id: slot.id,
+            primary: false,
+            threadKey: selectedThreadKey(slot) || null,
+            selection: slot.selection,
+            ...(slot.draftId ? { draftId: slot.draftId } : {}),
+          },
+    );
+  const slotsFromModels = (models: readonly SplitSlotModel[]): PaneSlot[] =>
+    models.map((model) =>
+      model.primary
+        ? primarySlot
+        : {
+            id: model.id,
+            selection: model.selection,
+            ...(model.draftId ? { draftId: model.draftId as DraftId } : {}),
+          },
+    );
+  const [focusedPaneId, setFocusedPaneId] = useState<string>(
+    () => slots.find((slot) => slot.primary)?.id ?? slots[0]?.id ?? PRIMARY_PANE_ID,
+  );
   const [previousPrimaryKey, setPreviousPrimaryKey] = useState(primaryKey);
   if (previousPrimaryKey !== primaryKey) {
     setPreviousPrimaryKey(primaryKey);
     if (primaryPickerOpen) setOpenPickerId(null);
-    if (panes.some((pane) => selectedThreadKey(pane) === primaryKey)) {
-      setSlots(
-        slots.map((slot) =>
-          !slot.primary && selectedThreadKey(slot) === primaryKey
-            ? { ...slot, selection: "", draftId: undefined }
-            : slot,
-        ),
-      );
+    if (primaryKey) {
+      const plan = planSplitThreadOpen({
+        slots: slotModels(slots, previousPrimaryKey),
+        focusedPaneId,
+        primaryThreadKey: previousPrimaryKey,
+        requestedKey: primaryKey,
+        source: "route",
+      });
+      if (plan.action === "apply") {
+        setSlots(slotsFromModels(plan.slots));
+        setFocusedPaneId(plan.focusedPaneId);
+      }
     }
   }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this workspace's sidebar click handler for the mounted split layout
+  useEffect(
+    () =>
+      registerSplitWorkspaceOpenHandler((threadRef) => {
+        const plan = planSplitThreadOpen({
+          slots: slotModels(slots, primaryKey),
+          focusedPaneId,
+          primaryThreadKey: primaryKey,
+          requestedKey: scopedThreadKey(threadRef),
+          source: "sidebar",
+        });
+        if (plan.action !== "apply") return false;
+        setSlots(slotsFromModels(plan.slots));
+        setFocusedPaneId(plan.focusedPaneId);
+        setOpenPickerId(null);
+        return true;
+      }),
+    [focusedPaneId, primaryKey, slotModels, slots, slotsFromModels],
+  );
   const allThreads = useVisibleThreadShells(panes.length > 0);
   const threads = sortThreads(
     allThreads.filter(
@@ -356,11 +414,14 @@ export function SplitThreadWorkspace({
     <div
       key={primarySlot.id}
       data-split-layout-pane
+      data-split-pane-focused={focusedPaneId === primarySlot.id || undefined}
+      onMouseDown={() => setFocusedPaneId(primarySlot.id)}
       data-split-move-target={paneCount > 1 && primaryKey ? primarySlot.id : undefined}
       {...(snapEnabled ? threadContextSnapAreaProps(primaryKey) : {})}
       className={cn(
         "relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-background",
         paneCount > 1 && "@container/chat-pane",
+        paneCount > 1 && focusedPaneId === primarySlot.id && "z-[1] ring-1 ring-inset ring-ring/70",
         paneCount === 3 && index === 0 && "@min-[36rem]/split-workspace:col-span-2",
       )}
     >
@@ -460,6 +521,8 @@ export function SplitThreadWorkspace({
                   key={pane.id}
                   id={pane.id}
                   index={index}
+                  focused={paneCount > 1 && focusedPaneId === pane.id}
+                  onFocusPane={() => setFocusedPaneId(pane.id)}
                   fillsRow={paneCount === 3 && index === 0}
                   move={moveInfo(pane.id, index)}
                   threads={threads}
@@ -520,6 +583,9 @@ export function SplitThreadWorkspace({
                               previous.filter((other) => other.id !== pane.id),
                             );
                             setOpenPickerId((current) => (current === pane.id ? null : current));
+                            setFocusedPaneId((current) =>
+                              current === pane.id ? PRIMARY_PANE_ID : current,
+                            );
                           });
                         }
                       : undefined
@@ -610,6 +676,8 @@ function SplitSnapPreview({
 function SplitPane({
   id,
   index,
+  focused,
+  onFocusPane,
   fillsRow,
   move,
   threads,
@@ -625,6 +693,8 @@ function SplitPane({
 }: {
   readonly id: string;
   readonly index: number;
+  readonly focused: boolean;
+  readonly onFocusPane: () => void;
   readonly fillsRow: boolean;
   readonly move: SplitPaneMove | null;
   readonly threads: readonly EnvironmentThreadShell[];
@@ -714,10 +784,13 @@ function SplitPane({
       {...(blank ? threadContextDropTargetProps() : {})}
       data-side-chat-pane
       data-split-layout-pane
+      data-split-pane-focused={focused || undefined}
+      onMouseDown={onFocusPane}
       data-split-move-target={move ? id : undefined}
       aria-label={`Pane ${paneNumber}`}
       className={cn(
         "@container/chat-pane relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-background",
+        focused && "z-[1] ring-1 ring-inset ring-ring/70",
         blank && "data-[thread-context-over=true]:bg-accent/40",
         fillsRow && "@min-[36rem]/split-workspace:col-span-2",
       )}

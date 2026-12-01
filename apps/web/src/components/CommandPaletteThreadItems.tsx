@@ -1,5 +1,6 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
+import { tryOpenThreadInSplitWorkspace } from "./chat/splitWorkspaceOpen";
 import {
   claimThreadOpen,
   nextShownOrder,
@@ -183,9 +184,11 @@ export function useCommandPaletteThreadItems(input: {
           },
         });
       }
+      const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+      if (tryOpenThreadInSplitWorkspace(threadRef)) return;
       await navigate({
         to: "/$environmentId/$threadId",
-        params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
+        params: buildThreadRouteParams(threadRef),
       });
     },
   });
