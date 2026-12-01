@@ -310,6 +310,8 @@ import {
 } from "./chat/PanelLayoutControls";
 import type { ExpandedImagePreview } from "./chat/ExpandedImagePreview";
 import { ThreadDetailsPanel } from "./chat/ThreadDetailsPanel";
+import { ThreadDetailsRevealButton } from "./chat/ThreadDetailsCard";
+import { THREAD_DETAILS_CHROME_HIDDEN_TOP_INSET } from "./chat/threadDetailsCardLayout";
 import { NoActiveThreadState } from "./NoActiveThreadState";
 import { useWorkspaceChromeHidden } from "../workspaceChromeHidden";
 import {
@@ -1995,6 +1997,7 @@ export default function ChatView(props: ChatViewProps) {
         threadRef: activeThreadRef,
         preview: canvasPreview,
         detailsCardInlineOpen: threadPanelInlineOpen,
+        minimumTopInset: chromeHidden ? THREAD_DETAILS_CHROME_HIDDEN_TOP_INSET : 0,
       }).detailsCardMode,
   );
   const threadPanelOpen = useRightPanelStore((state) =>
@@ -3486,6 +3489,7 @@ export default function ChatView(props: ChatViewProps) {
             threadRef={activeThreadRef}
             preview={canvasPreview}
             detailsCardTopInset={isThreadFindActive ? THREAD_FIND_BAR_RESERVED_HEIGHT : 0}
+            minimumTopInset={chromeHidden ? THREAD_DETAILS_CHROME_HIDDEN_TOP_INSET : 0}
             composerOverlayElement={isDraftHeroState ? null : composerOverlayElement}
             inert={Boolean(primarySplitPaneSelector?.picker)}
             data-chat-workspace-drop-target="true"
@@ -3494,6 +3498,12 @@ export default function ChatView(props: ChatViewProps) {
             onDragLeave={workspaceFileDropHandlers.onDragLeave}
             onDrop={workspaceFileDropHandlers.onDrop}
           >
+            {chromeHidden && !threadPanelOpen ? (
+              <ThreadDetailsRevealButton
+                shortcutLabel={shortcutLabelForCommand(keybindings, "threadPanel.toggle")}
+                onShow={toggleThreadPanelStable}
+              />
+            ) : null}
             <ThreadFind onClose={focusComposerStable} />
             {isWorkspaceFileDragActive ? <WorkspaceFileDropOverlay /> : null}
             <ChatBannerLane
@@ -4061,6 +4071,7 @@ export default function ChatView(props: ChatViewProps) {
                   onAddProjectScript={saveProjectScriptStable}
                   onUpdateProjectScript={updateProjectScriptStable}
                   onDeleteProjectScript={deleteProjectScriptStable}
+                  shortcutLabel={shortcutLabelForCommand(keybindings, "threadPanel.toggle")}
                   usage={{
                     providerInstanceId: activeProviderInstanceId,
                     providers: providerStatuses,

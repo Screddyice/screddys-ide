@@ -302,6 +302,12 @@ To choose what the thread details card shows, right-click the card or open
 shortcuts, such as Open in editor and project scripts. **Reset to default** brings
 back the standard rows.
 
+Hide the card with **Hide thread details** at its top-right, the thread details
+toggle in the toolbar, or its shortcut. The conversation uses the width the card
+was holding. The toolbar toggle and shortcut show it again. While the toolbar
+is hidden, **Show thread details** stays in the corner. The choice is remembered
+for that thread.
+
 ## Side chats
 
 A side chat lets you ask a question about a thread without adding to it. It starts

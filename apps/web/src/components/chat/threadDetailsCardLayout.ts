@@ -2,6 +2,8 @@ import type { PreviewMiniPlayerFrame } from "../preview/previewMiniPlayerLayout"
 import { DETAILS_CARD_CLEARANCE } from "./chatCanvasLayout";
 
 export const THREAD_DETAILS_CARD_GAP = 12;
+// Clears the floating show-toolbar eye, which sits in the top bar once chrome is hidden.
+export const THREAD_DETAILS_CHROME_HIDDEN_TOP_INSET = 40;
 // Keep in sync with --thread-details-panel-width.
 const THREAD_DETAILS_CARD_WIDTH = 280;
 
