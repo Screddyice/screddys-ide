@@ -54,6 +54,11 @@ export function makeTokenMonitorPanel(deps: TokenMonitorPanelDeps) {
   let generation = 0;
   // Token Monitor has not yet been asked to open the panel this click requested.
   let openPending = false;
+  // The watcher has seen the panel this click opened.
+  let shown = false;
+  // A close click came while the panel was still appearing: Token Monitor shows it anyway, so
+  // the close waits for it to appear instead of leaving Screddy out of step with the screen.
+  let closeWhenShown = false;
   const markHidden = () => {
     if (visible) hiddenAt = deps.now();
     visible = false;
@@ -74,6 +79,9 @@ export function makeTokenMonitorPanel(deps: TokenMonitorPanelDeps) {
         stopWatching();
         visible = false;
         hiddenAt = null;
+      } else if (action === "close" && !shown && watcher) {
+        closeWhenShown = true;
+        markHidden();
       } else if (action === "close") {
         deps.activate(frontPid);
         // Closed from Screddy's side now, so the next click opens even if no "hidden" line comes.
@@ -85,6 +93,8 @@ export function makeTokenMonitorPanel(deps: TokenMonitorPanelDeps) {
       const live = () => current === generation;
       hiddenAt = null;
       frontPid = 0;
+      shown = false;
+      closeWhenShown = false;
       let opened = false;
       openPending = true;
       const openOnce = () => {
@@ -101,9 +111,15 @@ export function makeTokenMonitorPanel(deps: TokenMonitorPanelDeps) {
           if (line.startsWith("front ")) {
             frontPid = Number(line.slice("front ".length)) || 0;
             openOnce();
+          } else if (line === "shown" && closeWhenShown) {
+            closeWhenShown = false;
+            deps.activate(frontPid);
+            hiddenAt = deps.now();
           } else if (line === "shown") {
+            shown = true;
             visible = true;
           } else if (line === "hidden") {
+            shown = false;
             markHidden();
           }
         },
