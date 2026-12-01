@@ -1,6 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { GROK_COST_USD_TICKS_PER_DOLLAR, parseGrokLine } from "./usage.ts";
+import { totalTokens } from "@t3tools/provider-core/server/usage";
+
+import {
+  GROK_COST_USD_TICKS_PER_DOLLAR,
+  grokContextUsage,
+  parseGrokLine,
+  parseGrokSwarmLine,
+} from "./usage.ts";
 
 describe("parseGrokLine", () => {
   function turnCompleted(overrides?: {
@@ -272,5 +279,56 @@ describe("parseGrokLine", () => {
 
     const records = parseGrokLine(line);
     expect(records[0]?.timestampMs).toBe(1_786_372_566_000);
+  });
+
+  it("ignores live context totals so the usage scan does not add them", () => {
+    const line = JSON.stringify({
+      timestamp: 1_786_372_566,
+      method: "_x.ai/session/update",
+      params: {
+        sessionId: "s1",
+        update: { sessionUpdate: "agent_message_chunk" },
+        _meta: { totalTokens: 199_928, eventId: "e1", agentTimestampMs: 1_786_372_566_485 },
+      },
+    });
+    expect(parseGrokLine(line)).toEqual([]);
+  });
+});
+
+describe("parseGrokSwarmLine", () => {
+  const level = (totalTokens: number, eventId = "e1") =>
+    JSON.stringify({
+      timestamp: 1_786_372_566,
+      method: "_x.ai/session/update",
+      params: {
+        sessionId: "s1",
+        update: { sessionUpdate: "agent_message_chunk", content: "hidden" },
+        _meta: { totalTokens, eventId, agentTimestampMs: 1_786_372_566_485, promptId: "p1" },
+      },
+    });
+
+  it("records the context level once per event and ignores a finished turn", () => {
+    const [record] = parseGrokSwarmLine(level(199_928));
+    expect(record?.dedupeKey).toBe("live:s1:e1");
+    expect(record?.timestampMs).toBe(1_786_372_566_485);
+    expect(record ? totalTokens(record.totals) : 0).toBe(199_928);
+    expect(
+      parseGrokSwarmLine(
+        JSON.stringify({
+          method: "_x.ai/session/update",
+          params: {
+            sessionId: "s1",
+            update: {
+              sessionUpdate: "turn_completed",
+              usage: { inputTokens: 10, outputTokens: 2 },
+            },
+            _meta: { agentTimestampMs: 1_786_372_566_485 },
+          },
+        }),
+      ),
+    ).toEqual([]);
+    expect(grokContextUsage({ totalTokens: 12 })).toEqual({ usedTokens: 12 });
+    expect(grokContextUsage({ totalTokens: 0 })).toBeNull();
+    expect(grokContextUsage(null)).toBeNull();
   });
 });
