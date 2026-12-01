@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Reads the pinned Grok CLI synchronously from disk.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 

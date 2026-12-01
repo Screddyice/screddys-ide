@@ -33,6 +33,7 @@ import { resolveSpeechPostProcessingModelSelection } from "@t3tools/shared/serve
 import { cloudSpeechLanguages } from "@t3tools/shared/speech";
 import {
   AudioLinesIcon,
+  AudioWaveformIcon,
   CheckIcon,
   DownloadIcon,
   LanguagesIcon,
@@ -51,6 +52,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { listBrowserMicrophones, type BrowserMicrophone } from "../../speech/browserMicrophones";
+import { useBlurtDictationStatus } from "../../speech/blurtVoiceInput";
 import { preferredSpeechLanguages } from "../../speech/preferredSpeechLanguages";
 import {
   chooseAudioDestination,
@@ -125,6 +127,7 @@ import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 
 const OFF = "off";
+const BLURT = JSON.stringify(["blurt"]);
 function CloudSpeechLogo({ provider }: { provider: CloudSpeechProvider }) {
   if (provider === "openrouter")
     return <ProviderPackageIcon icon={openRouterIcon} aria-hidden className="size-4 shrink-0" />;
@@ -1168,6 +1171,7 @@ export function VoiceSettingsPanel() {
   const settings = useClientSettings();
   const settingsScope = useOptionalSettingsScope();
   const destination = useVoiceTranscriptionDestination();
+  const blurtStatus = useBlurtDictationStatus();
   const canManageKey = useEnvironmentScope(destination.environmentId, AuthSettingsWriteScope);
   const [pendingCloud, setPendingCloud] = useState<{
     provider: CloudSpeechProvider;
@@ -1225,11 +1229,13 @@ export function VoiceSettingsPanel() {
       })),
     }));
   const cloudChoices = cloudGroups.flatMap((group) => group.choices);
-  const destinationValue = destination.cloudProvider
-    ? JSON.stringify(["cloud", destination.environmentId, destination.cloudProvider])
-    : destination.environmentId
-      ? JSON.stringify(["environment", destination.environmentId])
-      : OFF;
+  const destinationValue = destination.blurt
+    ? BLURT
+    : destination.cloudProvider
+      ? JSON.stringify(["cloud", destination.environmentId, destination.cloudProvider])
+      : destination.environmentId
+        ? JSON.stringify(["environment", destination.environmentId])
+        : OFF;
   const cloudEnvironment = environments.find(
     (env) => env.environmentId === pendingCloud?.environmentId,
   );
@@ -1359,6 +1365,10 @@ export function VoiceSettingsPanel() {
                     return;
                   }
                   setPendingCloud(null);
+                  if (value === BLURT) {
+                    if (blurtStatus?.available) chooseAudioDestination({ kind: "blurt" });
+                    return;
+                  }
                   const chosen = environmentChoices.find((choice) => choice.value === value);
                   if (value === OFF) chooseAudioDestination(null);
                   else if (chosen)
@@ -1375,7 +1385,9 @@ export function VoiceSettingsPanel() {
                 >
                   <SelectValue>
                     <span className="flex min-w-0 items-center gap-2">
-                      {destination.cloudProvider ? (
+                      {destination.blurt ? (
+                        <AudioWaveformIcon aria-hidden className="size-4" />
+                      ) : destination.cloudProvider ? (
                         <CloudSpeechLogo provider={destination.cloudProvider} />
                       ) : destination.environmentId ? (
                         <MonitorIcon aria-hidden className="size-4" />
@@ -1383,11 +1395,13 @@ export function VoiceSettingsPanel() {
                         <MicOffIcon aria-hidden className="size-4" />
                       )}
                       <span className="truncate">
-                        {destination.cloudProvider
-                          ? CLOUD_SPEECH_LABELS[destination.cloudProvider]
-                          : destination.environmentId
-                            ? (chosenEnvironment?.label ?? "Chosen environment (unavailable)")
-                            : "Off"}
+                        {destination.blurt
+                          ? "Blurt"
+                          : destination.cloudProvider
+                            ? CLOUD_SPEECH_LABELS[destination.cloudProvider]
+                            : destination.environmentId
+                              ? (chosenEnvironment?.label ?? "Chosen environment (unavailable)")
+                              : "Off"}
                         {destination.cloudProvider && (
                           <span className="text-muted-foreground">
                             {" via "}
@@ -1405,6 +1419,22 @@ export function VoiceSettingsPanel() {
                       Off
                     </span>
                   </SelectItem>
+                  <SelectGroup>
+                    <SelectGroupLabel>On this Mac</SelectGroupLabel>
+                    <SelectItem value={BLURT} disabled={!blurtStatus?.available}>
+                      <span className="flex min-w-0 flex-col gap-0.5">
+                        <span className="flex items-center gap-2">
+                          <AudioWaveformIcon aria-hidden className="size-4" />
+                          Blurt
+                        </span>
+                        {blurtStatus && !blurtStatus.available ? (
+                          <span className="text-muted-foreground text-xs">
+                            {blurtStatus.message}
+                          </span>
+                        ) : null}
+                      </span>
+                    </SelectItem>
+                  </SelectGroup>
                   {environmentChoices.length > 0 && (
                     <SelectGroup>
                       <SelectGroupLabel>On an environment</SelectGroupLabel>
@@ -1473,6 +1503,21 @@ export function VoiceSettingsPanel() {
                 )}
             </div>
           </div>
+          {destination.blurt ? (
+            <p
+              className={
+                blurtStatus && !blurtStatus.available
+                  ? "mt-2 text-xs text-destructive"
+                  : "mt-2 text-xs text-muted-foreground"
+              }
+            >
+              {blurtStatus && !blurtStatus.available
+                ? blurtStatus.message
+                : `Blurt records and transcribes with its own dictation model${
+                    blurtStatus?.model ? ` (${blurtStatus.model})` : ""
+                  }. Audio stays on this Mac.`}
+            </p>
+          ) : null}
           {destination.environmentId && chosenUnsupported ? (
             <p className="mt-2 text-xs text-destructive">
               {chosenEnvironment.label} can’t transcribe audio locally. Choose a different

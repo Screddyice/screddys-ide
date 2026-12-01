@@ -1,4 +1,5 @@
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
+import { collaborationHandoffPresentation } from "@t3tools/shared/modelCollaboration";
 import { useAtomValue } from "@effect/atom-react";
 import {
   makeQueuedRunsAtom,
@@ -96,6 +97,18 @@ function QueuedRunSender(props: {
       ? serverEnvironment.scheduledTasksLive({ environmentId: props.environmentId, input: {} })
       : null,
   );
+  const handoff =
+    attribution === "agent"
+      ? collaborationHandoffPresentation({
+          kind: senderShell?.lineage?.checkRole !== undefined ? "check-result" : "queued",
+          preview: props.message.text,
+          sender: {
+            modelSlug: senderShell?.modelSelection?.model,
+            threadTitle: senderShell?.title,
+            checkRole: senderShell?.lineage?.checkRole,
+          },
+        })
+      : null;
   const sender =
     attribution === "automation"
       ? {
@@ -106,7 +119,7 @@ function QueuedRunSender(props: {
       : attribution === "agent"
         ? {
             icon: "bubble.left.and.bubble.right" as const,
-            label: senderShell?.title.trim() || "Agent",
+            label: handoff?.label ?? "Another model",
           }
         : attribution === "t3code"
           ? { icon: null, label: "Sent by T3 Code" }

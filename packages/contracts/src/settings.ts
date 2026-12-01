@@ -390,6 +390,15 @@ export const VoiceTranscriptionDestination = Schema.Union([
 ]);
 export type VoiceTranscriptionDestination = typeof VoiceTranscriptionDestination.Type;
 
+/** The desktop app hands the take to the Blurt Mac app, which records and transcribes it with its own dictation model. */
+export const BlurtVoiceDestination = Schema.Struct({ kind: Schema.Literal("blurt") });
+/** Destinations a desktop client can choose; Blurt never crosses the wire to an environment. */
+export const ClientVoiceTranscriptionDestination = Schema.Union([
+  VoiceTranscriptionDestination,
+  BlurtVoiceDestination,
+]);
+export type ClientVoiceTranscriptionDestination = typeof ClientVoiceTranscriptionDestination.Type;
+
 export const ClientSettingsSchema = Schema.Struct({
   notificationMode: NotificationMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("off" as const)),
