@@ -57,8 +57,10 @@ jobs:
       - name: Verify Mission Control and chat regressions
         run: |
           node apps/web/node_modules/playwright/cli.js install --only-shell chromium
-          pnpm --filter @t3tools/shared exec vp test run src/usageLimits.test.ts src/grokBotPrompt.test.ts src/serverSettings.test.ts src/followUpSuggestion.test.ts
+          pnpm --filter @t3tools/shared exec vp test run src/usageLimits.test.ts src/grokBotPrompt.test.ts src/serverSettings.test.ts src/followUpSuggestion.test.ts src/modelCollaboration.test.ts
           pnpm --filter @t3tools/scripts exec vp test run vendor-submodule.test.ts
+          pnpm --filter @t3tools/contracts exec vp test run src/orchestrationV2Lineage.test.ts
+          pnpm --filter @t3tools/client-runtime exec vp test run src/state/threadShell.test.ts
           pnpm --filter t3 exec vp test run src/mcp/toolkits/missionControl.test.ts
           pnpm --filter t3 exec vp test run src/selfPrompt/threadSelfPrompt.test.ts src/selfPrompt/SelfPromptCore.test.ts
           pnpm --filter t3 exec vp test run src/orchestration-v2/ThreadSettlementService.test.ts
@@ -78,6 +80,8 @@ jobs:
             src/components/ChatView.splitComposer.browser.test.tsx \
             src/components/chat/SplitThreadWorkspace.browser.test.tsx \
             src/components/chat/ComposerPendingUserInputPanel.layout.browser.test.tsx \
+            src/components/chat/QueuedRunsControl.browser.test.tsx \
+            src/components/chat/MessagesTimeline.browser.test.tsx \
             src/components/WorkspaceChromeHideButton.browser.test.tsx
 
       - name: Build Apple Silicon DMG and ZIP

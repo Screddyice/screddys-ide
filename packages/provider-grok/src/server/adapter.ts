@@ -5,6 +5,7 @@ import {
   xAiRateLimitedErrorCode,
 } from "./xaiAcpExtension.ts";
 import { discoverGrokSkills, leadingGrokSkillMention } from "./skills.ts";
+import { grokContextUsage } from "./usage.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation, type SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import {
@@ -316,6 +317,8 @@ export function makeGrokAcpAdapterFlavor(
             }
           : { class: "provider_error" }),
       }),
+    // Grok reports the running context size on ordinary updates, not usage_update.
+    contextUsageFromSessionUpdate: (notification) => grokContextUsage(notification._meta),
     registerExtensions: registerGrokAcpExtensions,
     extractSubagentUpdate: extractXAiAcpSubagentUpdate,
     extractSubagentEndNotice: extractXAiAcpSubagentEndNotice,

@@ -1013,6 +1013,39 @@ class EnvironmentWebhooksHttpApi extends HttpApiGroup.make("webhooks")
   .add(HttpApiEndpoint.patch("webhookPatch", WEBHOOK_PATH, webhookEndpoint))
   .add(HttpApiEndpoint.get("webhookGet", WEBHOOK_PATH, webhookEndpoint)) {}
 
+export const LocalChatModel = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+  toolCalling: Schema.Boolean,
+  context: Schema.NullOr(Schema.Number),
+});
+export type LocalChatModel = typeof LocalChatModel.Type;
+
+export const LocalModelCatalog = Schema.Struct({
+  status: Schema.Literals(["online", "offline"]),
+  message: Schema.NullOr(Schema.String),
+  canStart: Schema.Boolean,
+  models: Schema.Array(LocalChatModel),
+});
+export type LocalModelCatalog = typeof LocalModelCatalog.Type;
+
+class EnvironmentLocalModelsHttpApi extends HttpApiGroup.make("localModels")
+  .add(
+    HttpApiEndpoint.get("list", "/api/local-models", {
+      headers: OptionalBearerHeaders,
+      success: LocalModelCatalog,
+      error: EnvironmentScopedOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("serve", "/api/local-models/serve", {
+      headers: OptionalBearerHeaders,
+      payload: Schema.Struct({}),
+      success: LocalModelCatalog,
+      error: EnvironmentScopedOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  ) {}
+
 export class EnvironmentHttpApi extends HttpApi.make("environment")
   .add(EnvironmentMetadataHttpApi)
   .add(EnvironmentAuthHttpApi)
@@ -1021,5 +1054,6 @@ export class EnvironmentHttpApi extends HttpApi.make("environment")
   .add(EnvironmentPullRequestsHttpApi)
   .add(EnvironmentProjectsHttpApi)
   .add(EnvironmentVoiceHttpApi)
+  .add(EnvironmentLocalModelsHttpApi)
   .add(EnvironmentConnectHttpApi)
   .add(EnvironmentWebhooksHttpApi) {}

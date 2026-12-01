@@ -1,4 +1,5 @@
 import { Button } from "../../components/ui/Button";
+import { collaborationHandoffPresentation } from "@t3tools/shared/modelCollaboration";
 import * as Dialog from "../../components/ui/Dialog";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
@@ -1341,11 +1342,20 @@ function AgentMessageFoldHeader(props: {
   const senderShell = useQuietThreadShell(
     props.senderThreadId ? scopeThreadRef(props.environmentId, props.senderThreadId) : null,
   );
-  const label = senderShell?.title.trim() || "Agent";
+  const handoff = collaborationHandoffPresentation({
+    kind: senderShell?.lineage?.checkRole !== undefined ? "check-result" : "transcript",
+    preview: props.summary,
+    sender: {
+      modelSlug: senderShell?.modelSelection?.model,
+      threadTitle: senderShell?.title,
+      checkRole: senderShell?.lineage?.checkRole,
+    },
+  });
+  const label = handoff.label;
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${label}: ${props.summary}`}
+      accessibilityLabel={`${handoff.badge}: ${label}: ${props.summary}`}
       accessibilityHint={`Double tap to ${props.expanded ? "hide" : "show"} the message.`}
       accessibilityState={{ expanded: props.expanded }}
       hitSlop={4}
