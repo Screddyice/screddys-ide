@@ -13,14 +13,35 @@ const input: ContextGraphInput = {
     { key: "p2", title: "nebos-v2", environmentId: "mac" },
   ],
   threads: [
-    { key: "t1", title: "Fix the orb", projectKey: "p1", provider: "Claude" },
-    { key: "t2", title: "Review PR", projectKey: "p2", provider: "Codex" },
-    { key: "t3", title: "Loose chat", projectKey: "gone", provider: "Claude" },
+    {
+      key: "t1",
+      title: "Fix the orb",
+      projectKey: "p1",
+      provider: "Claude",
+      environmentId: "mac",
+      threadId: "t1",
+    },
+    {
+      key: "t2",
+      title: "Review PR",
+      projectKey: "p2",
+      provider: "Codex",
+      environmentId: "mac",
+      threadId: "t2",
+    },
+    {
+      key: "t3",
+      title: "Loose chat",
+      projectKey: "gone",
+      provider: "Claude",
+      environmentId: "mac",
+      threadId: "t3",
+    },
   ],
   items: [
-    { id: "i1", title: "Reply to Abe", source: "slack" },
-    { id: "i2", title: "Invoice due", source: "email" },
-    { id: "i3", title: "Ship ENG-12", source: "slack" },
+    { id: "i1", title: "Reply to Abe", source: "slack", url: "https://slack.test/i1" },
+    { id: "i2", title: "Invoice due", source: "email", url: null },
+    { id: "i3", title: "Ship ENG-12", source: "slack", url: null },
   ],
   agents: [{ id: "a1", title: "Grok sweep", source: "Grok" }],
 };
@@ -85,6 +106,8 @@ describe("buildContextGraph", () => {
         title: `T${n}`,
         projectKey: null,
         provider: "Claude",
+        environmentId: "mac",
+        threadId: `t${n}`,
       })),
     });
     expect(many.nodes.filter((node) => node.tier === 3 && node.kind === "Thread")).toHaveLength(

@@ -9,6 +9,8 @@ import {
   type ContextGraphInput,
   type ContextNode,
 } from "./MissionControlContextGraph.logic";
+import { ContextTopicCard, ContextTopicList } from "./MissionControlContextTopicCard";
+import { contextTopicDetail, contextTopics, facingView } from "./MissionControlContextTopics.logic";
 import { buildCoreGraph } from "./voice/jarvisCoreGeometry";
 
 const TEAL = "94, 234, 212";
@@ -17,7 +19,11 @@ const HIT_RADIUS = 14;
 const NODE_SIZE = [0.02, 0.011, 0.0075, 0.0045] as const;
 
 type Projected = { readonly sx: number; readonly sy: number; readonly depth: number };
-type View = { yaw: number; pitch: number };
+type View = { yaw: number; pitch: number; zoom: number };
+
+const FOCUS_ZOOM = 1.9;
+const TURN_MS = 700;
+const HOME_PITCH = 0.35;
 
 function project(
   node: { readonly x: number; readonly y: number; readonly z: number },
@@ -44,7 +50,7 @@ function drawGraph(
   hovered: number | null,
 ): Projected[] {
   const centre = size / 2;
-  const radius = size * 0.46;
+  const radius = size * 0.46 * view.zoom;
   context.clearRect(0, 0, size, size);
 
   const halo = context.createRadialGradient(centre, centre, 0, centre, centre, radius * 1.2);
@@ -154,15 +160,20 @@ export function MissionControlContextGraph(props: Omit<ContextGraphInput, "items
   const items = usePriorityItems();
   const input = {
     ...props,
-    items: items.map(({ id, title, source }) => ({ id, title, source })),
+    items: items.map(({ id, title, source, url }) => ({ id, title, source, url })),
   };
   const graph = buildContextGraph(input);
   // The page rebuilds these arrays on every render; the canvas repaints only when their content does.
   const signature = JSON.stringify(input);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [hovered, setHovered] = useState<ContextNode | null>(null);
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const focusIndex = focusId === null ? -1 : graph.nodes.findIndex((node) => node.id === focusId);
+  const detail = focusIndex < 0 ? null : contextTopicDetail(graph, focusIndex);
   const state = useRef({
-    view: { yaw: 0.6, pitch: 0.35 } as View,
+    view: { yaw: 0.6, pitch: HOME_PITCH, zoom: 1 } as View,
+    focus: null as number | null,
+    tween: 0,
     graph,
     hovered: null as number | null,
     projected: [] as Projected[],
@@ -175,20 +186,15 @@ export function MissionControlContextGraph(props: Omit<ContextGraphInput, "items
     const element = canvas.current;
     const context = element?.getContext("2d");
     if (!element || !context) return;
+    const shared = state.current;
     const current = buildContextGraph(JSON.parse(signature) as ContextGraphInput);
-    state.current.graph = current;
-    state.current.hovered = null;
+    shared.graph = current;
+    shared.hovered = shared.focus;
     let size = 0;
     let frame = 0;
     const paint = () => {
       frame = 0;
-      state.current.projected = drawGraph(
-        context,
-        size,
-        current,
-        state.current.view,
-        state.current.hovered,
-      );
+      shared.projected = drawGraph(context, size, current, shared.view, shared.hovered);
     };
     const redraw = () => {
       if (frame === 0) frame = requestAnimationFrame(paint);
@@ -201,14 +207,48 @@ export function MissionControlContextGraph(props: Omit<ContextGraphInput, "items
       context.setTransform(scale, 0, 0, scale, 0, 0);
       redraw();
     };
-    state.current.redraw = redraw;
+    shared.redraw = redraw;
     resize();
     const stopObserving = observeResize(element, resize);
     return () => {
       cancelAnimationFrame(frame);
+      cancelAnimationFrame(shared.tween);
       stopObserving();
     };
-  }, [signature]);
+  }, [signature, canvas, state]);
+
+  // One eased turn and zoom per pick; the map is still again once it lands.
+  const turnTo = (target: View) => {
+    const current = state.current;
+    cancelAnimationFrame(current.tween);
+    const from = { ...current.view };
+    const yawDelta = Math.atan2(Math.sin(target.yaw - from.yaw), Math.cos(target.yaw - from.yaw));
+    const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+    const start = performance.now();
+    const step = (now: number) => {
+      const t = still ? 1 : Math.min(1, (now - start) / TURN_MS);
+      const eased = 1 - (1 - t) ** 3;
+      current.view.yaw = from.yaw + yawDelta * eased;
+      current.view.pitch = from.pitch + (target.pitch - from.pitch) * eased;
+      current.view.zoom = from.zoom + (target.zoom - from.zoom) * eased;
+      current.redraw();
+      if (t < 1) current.tween = requestAnimationFrame(step);
+    };
+    current.tween = requestAnimationFrame(step);
+  };
+
+  const focusTopic = (index: number | null) => {
+    const current = state.current;
+    const node = index === null ? undefined : current.graph.nodes[index];
+    current.focus = node ? index : null;
+    current.hovered = current.focus;
+    setFocusId(node?.id ?? null);
+    turnTo(
+      node
+        ? { ...facingView(node), zoom: FOCUS_ZOOM }
+        : { yaw: current.view.yaw, pitch: HOME_PITCH, zoom: 1 },
+    );
+  };
 
   const pointAt = (event: React.PointerEvent<HTMLCanvasElement>) => {
     const box = event.currentTarget.getBoundingClientRect();
@@ -228,7 +268,7 @@ export function MissionControlContextGraph(props: Omit<ContextGraphInput, "items
       current.redraw();
       return;
     }
-    const index = nearest(current.projected, x, y);
+    const index = nearest(current.projected, x, y) ?? current.focus;
     if (index === current.hovered) return;
     current.hovered = index;
     setHovered(index === null ? null : (current.graph.nodes[index] ?? null));
@@ -237,8 +277,8 @@ export function MissionControlContextGraph(props: Omit<ContextGraphInput, "items
 
   const onPointerLeave = () => {
     const current = state.current;
-    if (current.drag || current.hovered === null) return;
-    current.hovered = null;
+    if (current.drag || current.hovered === current.focus) return;
+    current.hovered = current.focus;
     setHovered(null);
     current.redraw();
   };
@@ -256,6 +296,7 @@ export function MissionControlContextGraph(props: Omit<ContextGraphInput, "items
         className="aspect-square w-full max-w-[min(62vh,600px)] cursor-grab touch-none active:cursor-grabbing"
         onPointerDown={(event) => {
           event.currentTarget.setPointerCapture(event.pointerId);
+          cancelAnimationFrame(state.current.tween);
           const { x, y } = pointAt(event);
           state.current.drag = { x, y, ...state.current.view };
         }}
@@ -279,6 +320,12 @@ export function MissionControlContextGraph(props: Omit<ContextGraphInput, "items
       >
         {hovered && hovered.tier > 0 ? `${hovered.kind} · ${hovered.label}` : graph.summary}
       </p>
+      <ContextTopicList
+        topics={contextTopics(graph)}
+        selected={focusIndex}
+        onSelect={(index) => focusTopic(index === focusIndex ? null : index)}
+      />
+      {detail ? <ContextTopicCard detail={detail} onClose={() => focusTopic(null)} /> : null}
     </section>
   );
 }

@@ -2,6 +2,11 @@ import { seeded } from "./voice/jarvisCoreGeometry";
 
 type SourcedRecord = { readonly id: string; readonly title: string; readonly source: string };
 
+/** Where a node leads: a Screddy thread to open, or the source page of a priority. */
+export type ContextLink =
+  | { readonly kind: "thread"; readonly environmentId: string; readonly threadId: string }
+  | { readonly kind: "url"; readonly url: string };
+
 export interface ContextGraphInput {
   readonly projects: ReadonlyArray<{
     readonly key: string;
@@ -14,8 +19,10 @@ export interface ContextGraphInput {
     readonly title: string;
     readonly projectKey: string | null;
     readonly provider: string;
+    readonly environmentId: string;
+    readonly threadId: string;
   }>;
-  readonly items: readonly SourcedRecord[];
+  readonly items: ReadonlyArray<SourcedRecord & { readonly url: string | null }>;
   /** Agents running outside Screddy. */
   readonly agents: readonly SourcedRecord[];
   readonly environments: ReadonlyArray<{ readonly id: string; readonly label: string }>;
@@ -33,6 +40,7 @@ export interface ContextNode {
   readonly x: number;
   readonly y: number;
   readonly z: number;
+  readonly link?: ContextLink;
 }
 
 export interface ContextGraph {
@@ -103,6 +111,7 @@ export function buildContextGraph(input: ContextGraphInput, seed = 11): ContextG
     tier: ContextTier,
     parent: number | null,
     towards?: Vector,
+    target?: ContextLink,
   ) => {
     const existing = index.get(id);
     if (existing !== undefined) {
@@ -115,7 +124,7 @@ export function buildContextGraph(input: ContextGraphInput, seed = 11): ContextG
     const radius = RADIUS[tier] * (0.93 + random() * 0.07);
     const [x, y, z] = [direction[0] * radius, direction[1] * radius, direction[2] * radius];
     const position = nodes.length;
-    nodes.push({ id, label, kind, tier, x, y, z });
+    nodes.push({ id, label, kind, tier, x, y, z, ...(target ? { link: target } : {}) });
     directions.push(direction);
     index.set(id, position);
     if (parent !== null) link(position, parent);
@@ -159,7 +168,19 @@ export function buildContextGraph(input: ContextGraphInput, seed = 11): ContextG
     for (const thread of threads) {
       const runner = agentNode(thread.provider);
       const project = thread.projectKey ? projectNodes.get(thread.projectKey) : undefined;
-      const node = add(`thread:${thread.key}`, thread.title, "Thread", 3, project ?? runner);
+      const node = add(
+        `thread:${thread.key}`,
+        thread.title,
+        "Thread",
+        3,
+        project ?? runner,
+        undefined,
+        {
+          kind: "thread",
+          environmentId: thread.environmentId,
+          threadId: thread.threadId,
+        },
+      );
       link(node, runner);
     }
     for (const agent of agents) {
@@ -173,7 +194,8 @@ export function buildContextGraph(input: ContextGraphInput, seed = 11): ContextG
       const label =
         sourceLabels[item.source] ?? item.source.charAt(0).toUpperCase() + item.source.slice(1);
       const source = add(`source:${item.source}`, label, "Source", 2, priorities);
-      add(`item:${item.id}`, item.title, `${label} priority`, 3, source);
+      const target = item.url ? ({ kind: "url", url: item.url } as const) : undefined;
+      add(`item:${item.id}`, item.title, `${label} priority`, 3, source, undefined, target);
     }
   }
 
