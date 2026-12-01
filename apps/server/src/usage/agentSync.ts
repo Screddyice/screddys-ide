@@ -74,6 +74,20 @@ export const isPeerReviewFolder = (cwd: string | null | undefined) =>
 
 const nonEmpty = (value: string | undefined) => (value?.trim() ? value.trim() : undefined);
 
+const GROK_TRANSCRIPT = /[/\\]\.grok[/\\]/u;
+
+/**
+ * Grok Build reuses Claude Code's hooks, so Agent Sync records those sessions as `claude`.
+ * Their transcripts live under `.grok`.
+ */
+export function providerFromSyncEvent(event: {
+  readonly provider: AgentSyncEvent["provider"];
+  readonly transcriptPath?: string | undefined;
+}): UsageProviderKind {
+  if (GROK_TRANSCRIPT.test(event.transcriptPath ?? "")) return "grok";
+  return event.provider;
+}
+
 /** Sessions still open: working ones for a few hours, idle ones for an hour, newest first. */
 export function agentSessions(
   events: readonly AgentSyncEvent[],
@@ -98,15 +112,17 @@ export function agentSessions(
     if (age > (state === "working" ? WORKING_LISTED_MS : IDLE_LISTED_MS)) continue;
     let cwd: string | undefined;
     let model: string | undefined;
+    let transcriptPath: string | undefined;
     let turns = 0;
     for (const event of list) {
       cwd = nonEmpty(event.cwd) ?? cwd;
       model = nonEmpty(event.model) ?? model;
+      transcriptPath = nonEmpty(event.transcriptPath) ?? transcriptPath;
       if (event.event === "promptSubmit") turns++;
     }
     if (isPeerReviewFolder(cwd)) continue;
     sessions.push({
-      provider: first.provider,
+      provider: providerFromSyncEvent({ provider: first.provider, transcriptPath }),
       sessionId: first.sessionId,
       cwd: cwd ?? null,
       model: model ?? null,

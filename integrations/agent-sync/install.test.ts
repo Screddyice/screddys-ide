@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { eventFromHook } from "./agent-sync.mjs";
+import { eventFromHook, parseHookPayload } from "./agent-sync.mjs";
 import { hookCommand, isInstalled, stableNodePath, withAgentSync } from "./install.mjs";
 
 const command = hookCommand(
@@ -81,6 +81,45 @@ describe("eventFromHook", () => {
     expect(eventFromHook("claude", cursorCall, 1)).toBe(undefined);
     expect(eventFromHook("codex", cursorCall, 1)).toBe(undefined);
     expect(eventFromHook("cursor", cursorCall, 1)).toMatchObject({ provider: "cursor" });
+  });
+
+  it("records a Codex Stop, including one whose assistant message exceeds the read cap", () => {
+    expect(
+      eventFromHook(
+        "codex",
+        {
+          hook_event_name: "Stop",
+          session_id: "thread-1",
+          cwd: "/repo",
+          model: "gpt-5.4",
+          transcript_path: "/Users/me/.codex/sessions/2026/12/01/rollout.jsonl",
+          last_assistant_message: "done",
+        },
+        5,
+      ),
+    ).toMatchObject({
+      provider: "codex",
+      event: "stop",
+      sessionId: "thread-1",
+      cwd: "/repo",
+      model: "gpt-5.4",
+      transcriptPath: "/Users/me/.codex/sessions/2026/12/01/rollout.jsonl",
+    });
+
+    const huge = JSON.stringify({
+      hook_event_name: "Stop",
+      session_id: "thread-2",
+      cwd: "/repo",
+      model: "gpt-5.4",
+      last_assistant_message: "x".repeat(2_000_000),
+    });
+    expect(eventFromHook("codex", parseHookPayload(huge), 6)).toMatchObject({
+      event: "stop",
+      sessionId: "thread-2",
+      cwd: "/repo",
+      model: "gpt-5.4",
+    });
+    expect(JSON.stringify(parseHookPayload(huge))).not.toContain("xxxx");
   });
 
   it("ignores events it does not track and calls without a session", () => {

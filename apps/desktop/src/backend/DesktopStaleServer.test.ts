@@ -78,6 +78,35 @@ describe("takeOverLocalServer", () => {
     }),
   );
 
+  it.effect("stops this home's background service, whose binary is not the app entry", () =>
+    Effect.gen(function* () {
+      const runtime = "/Users/me/.screddys-ide/runtime/versions";
+      const own = probe({
+        contents: runtimeState("0.1.99"),
+        command: `${runtime}/0.1.99-preview/t3 serve`,
+      });
+      const stopped = yield* takeOverLocalServer({
+        backendEntryPath: ENTRY,
+        serviceRuntimeDir: runtime,
+        probe: own.value,
+      });
+      expect(stopped._tag).toBe("Stopped");
+      expect(own.signalled).toEqual([41374]);
+
+      const other = probe({
+        contents: runtimeState("0.1.99"),
+        command: "/Users/me/.t3/runtime/versions/0.1.99/t3 serve",
+      });
+      const foreign = yield* takeOverLocalServer({
+        backendEntryPath: ENTRY,
+        serviceRuntimeDir: runtime,
+        probe: other.value,
+      });
+      expect(foreign).toEqual({ _tag: "Foreign", pid: 41374 });
+      expect(other.signalled).toEqual([]);
+    }),
+  );
+
   it.effect("never signals a server from another program or install", () =>
     Effect.gen(function* () {
       // A reused PID, or the stock `t3` service of another install.

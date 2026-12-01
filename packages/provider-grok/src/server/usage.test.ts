@@ -79,7 +79,9 @@ describe("parseGrokLine", () => {
       reasoningTokens: 180,
     });
     expect(record?.reportedCostUsd).toBeCloseTo(230_272_000 / GROK_COST_USD_TICKS_PER_DOLLAR, 12);
-    expect(record?.dedupeKey).toBe("019fec1a-12f7-72f2-9b1f-7778a00aea3c:prompt-1:grok-4.5-build");
+    expect(record?.dedupeKey).toBe(
+      "019fec1a-12f7-72f2-9b1f-7778a00aea3c:prompt-1:1786372566485:grok-4.5-build",
+    );
   });
 
   it("emits one record per model when modelUsage has several entries", () => {
@@ -149,7 +151,9 @@ describe("parseGrokLine", () => {
       reasoningTokens: 180,
     });
     expect(record?.reportedCostUsd).toBeCloseTo(230_272_000 / GROK_COST_USD_TICKS_PER_DOLLAR, 12);
-    expect(record?.dedupeKey).toBe("019fec1a-12f7-72f2-9b1f-7778a00aea3c:prompt-1:grok");
+    expect(record?.dedupeKey).toBe(
+      "019fec1a-12f7-72f2-9b1f-7778a00aea3c:prompt-1:1786372566485:grok",
+    );
   });
 
   it("pro-rates top-level cost ticks across multi-model turns without per-model ticks", () => {
@@ -213,6 +217,24 @@ describe("parseGrokLine", () => {
       (byModel["grok-4.5"]?.reportedCostUsd ?? 0) +
       (byModel["grok-composer-2.5-fast"]?.reportedCostUsd ?? 0);
     expect(sum).toBeCloseTo(1, 12);
+  });
+
+  it("keeps turns apart when a resumed session reuses the prompt id", () => {
+    const first = parseGrokLine(
+      turnCompleted({ promptId: "t3-xai-prompt-1", agentTimestampMs: 1_000 }),
+    );
+    const resumed = parseGrokLine(
+      turnCompleted({ promptId: "t3-xai-prompt-1", agentTimestampMs: 2_000 }),
+    );
+    const replay = parseGrokLine(
+      turnCompleted({ promptId: "t3-xai-prompt-1", agentTimestampMs: 1_000 }),
+    );
+
+    expect(first[0]?.dedupeKey).toBe(
+      "019fec1a-12f7-72f2-9b1f-7778a00aea3c:t3-xai-prompt-1:1000:grok-4.5-build",
+    );
+    expect(resumed[0]?.dedupeKey).not.toBe(first[0]?.dedupeKey);
+    expect(replay[0]?.dedupeKey).toBe(first[0]?.dedupeKey);
   });
 
   it("does not invent a colliding dedupe key when prompt_id is missing", () => {

@@ -143,6 +143,46 @@ describe("outsideAgentRows", () => {
       ["agent-sync:Mac\0codex\0mine", "openai", "running", "app"],
     ]);
   });
+
+  it("lists a Grok Build hook session once, not also as its local history row", () => {
+    const desktop = (id: string) => ({
+      id,
+      provider: "grok" as const,
+      source: "Grok Build on this Mac",
+      title: id,
+      detail: "",
+      status: "running" as const,
+      updatedAt: null,
+      url: null,
+    });
+    const rows = outsideAgentRows(
+      [desktop("grok-local:c"), desktop("grok-local:other")],
+      [
+        {
+          label: "Mac",
+          summary: {
+            readAt: "2026-11-30T11:00:00.000Z",
+            agentSessions: [
+              {
+                provider: "grok",
+                sessionId: "c",
+                cwd: "/repo/app",
+                model: "grok-4.5",
+                state: "working",
+                startedAt: "2026-11-30T10:00:00.000Z",
+                lastEventAt: "2026-11-30T11:00:00.000Z",
+                turns: 4,
+              },
+            ],
+          },
+        },
+      ],
+    );
+    expect(rows.map(({ id, provider, source }) => [id, provider, source])).toEqual([
+      ["grok-local:other", "grok", "Grok Build on this Mac"],
+      ["agent-sync:Mac\0grok\0c", "grok", "Grok Build · Mac"],
+    ]);
+  });
 });
 
 describe("noteThroughputSample", () => {

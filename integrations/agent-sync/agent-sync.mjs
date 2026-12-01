@@ -24,6 +24,59 @@ const text = (value, max) =>
   typeof value === "string" && value.trim() && !/\p{Cc}/u.test(value)
     ? value.trim().slice(0, max)
     : undefined;
+
+const quotedField = (key) => new RegExp(`"${key}"\\s*:\\s*"((?:\\\\.|[^"\\\\])*)"`, "u");
+
+/** Drop the reply and prompt before parsing. Codex Stop sends the whole assistant message. */
+function withoutRecordedText(payload) {
+  return payload.replace(
+    /"(last_assistant_message|prompt)"\s*:\s*"(?:\\.|[^"\\])*"/gu,
+    (_, key) => `"${key}":""`,
+  );
+}
+
+function field(payload, ...keys) {
+  for (const key of keys) {
+    const value = quotedField(key).exec(payload)?.[1];
+    if (value === undefined) continue;
+    try {
+      return JSON.parse('"' + value + '"');
+    } catch {
+      return value;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The hook JSON, or the few fields Screddy records when the payload is too big to keep.
+ * Returns undefined when it cannot be read.
+ */
+export function parseHookPayload(raw) {
+  const payload = Buffer.isBuffer(raw) ? raw.toString("utf8") : String(raw);
+  const compact = payload.length > 64 * 1024 ? withoutRecordedText(payload) : payload;
+  if (compact.length <= MAX_INPUT_BYTES) {
+    try {
+      return JSON.parse(compact);
+    } catch {
+      // A torn message still leaves the event name and session id in front of it.
+    }
+  }
+  const name = field(payload, "hook_event_name", "hookEventName");
+  const sessionId = field(payload, "session_id", "sessionId", "conversation_id", "thread_id");
+  if (name === undefined || sessionId === undefined) return undefined;
+  const cwd = field(payload, "cwd");
+  const model = field(payload, "model");
+  const transcriptPath = field(payload, "transcript_path", "transcriptPath");
+  return {
+    hook_event_name: name,
+    session_id: sessionId,
+    ...(cwd === undefined ? {} : { cwd }),
+    ...(model === undefined ? {} : { model }),
+    ...(transcriptPath === undefined ? {} : { transcript_path: transcriptPath }),
+  };
+}
+
 const absolutePath = (value) => {
   const path = text(value, 1024);
   return path && NodePath.isAbsolute(path) ? path : undefined;
@@ -44,8 +97,20 @@ export function eventFromHook(provider, input, at) {
   // Cursor also runs the hooks in ~/.claude/settings.json. Its own hook already records the
   // session, so a Cursor call reaching the Claude Code or Codex hook would count it twice.
   if (provider !== "cursor" && input.cursor_version !== undefined) return undefined;
-  const event = EVENTS.get(String(input.hook_event_name ?? "").toLowerCase());
-  const sessionId = text(input.session_id ?? input.conversation_id ?? input.thread_id, 200);
+  const event = EVENTS.get(
+    String(input.hook_event_name ?? input.hookEventName ?? "")
+      .trim()
+      .toLowerCase(),
+  );
+  const sessionId = text(
+    input.session_id ??
+      input.sessionId ??
+      input.conversation_id ??
+      input.conversationId ??
+      input.thread_id ??
+      input.threadId,
+    200,
+  );
   if (!event || !sessionId) return undefined;
   const roots = Array.isArray(input.workspace_roots) ? input.workspace_roots : [];
   const cwd = absolutePath(input.cwd) ?? absolutePath(roots[0]);
@@ -75,15 +140,16 @@ function main() {
   const provider = process.argv[2];
   // Cursor waits for a JSON answer; an empty object or `continue` leaves the agent untouched.
   const reply = (event) => {
-    if (provider !== "cursor") return;
-    process.stdout.write(event === "promptSubmit" ? '{"continue":true}\n' : "{}\n");
+    if (provider === "cursor") {
+      process.stdout.write(event === "promptSubmit" ? '{"continue":true}\n' : "{}\n");
+      return;
+    }
+    // Codex Stop treats any non-JSON stdout as a failed hook.
+    if (provider === "codex" && event === "stop") process.stdout.write("{}\n");
   };
   let input;
   try {
-    if (!process.stdin.isTTY) {
-      const raw = NodeFS.readFileSync(0);
-      if (raw.length <= MAX_INPUT_BYTES) input = JSON.parse(raw.toString("utf8"));
-    }
+    if (!process.stdin.isTTY) input = parseHookPayload(NodeFS.readFileSync(0));
   } catch {}
   const now = Date.now();
   const line = eventFromHook(provider, input, now);
