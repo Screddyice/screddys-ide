@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  cursorLiveChats,
-  providerStatus,
-  turnLogStatus,
-  workstreamStatus,
-} from "./agentActivity.ts";
+import { providerStatus, turnLogStatus, workstreamStatus } from "./agentActivity.ts";
 
 describe("Mission Control agent statuses", () => {
   it("preserves reported run states and leaves unknown states as recent", () => {
@@ -77,15 +72,5 @@ describe("outside agent live state", () => {
     expect(status(grok("turn_started", { phase: "permission_prompt" }))).toBe("needs-input");
     expect(status(grok("turn_started", { phase: "tool_execution" }, "turn_ended"))).toBe("recent");
     expect(status(grok("mcp_server_connected"))).toBeNull();
-  });
-
-  it("marks only the newest Cursor chat in a folder with a live cursor-agent", () => {
-    const chats = [
-      { id: "old", cwd: "/repo", updated: 1 },
-      { id: "new", cwd: "/repo", updated: 2 },
-      { id: "other", cwd: "/elsewhere", updated: 3 },
-    ];
-    expect([...cursorLiveChats(chats, ["/repo"])]).toEqual(["new"]);
-    expect(cursorLiveChats(chats, []).size).toBe(0);
   });
 });

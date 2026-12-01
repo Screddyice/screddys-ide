@@ -221,81 +221,6 @@ async function liveTurnStatus(
   }
 }
 
-/** The newest chat in each folder that has a live cursor-agent process. */
-export function cursorLiveChats(
-  chats: readonly { readonly id: string; readonly cwd: string; readonly updated: number }[],
-  liveCwds: readonly string[],
-): ReadonlySet<string> {
-  const newest = new Map<string, { id: string; updated: number }>();
-  for (const chat of chats) {
-    if (!liveCwds.includes(chat.cwd)) continue;
-    const current = newest.get(chat.cwd);
-    if (!current || chat.updated > current.updated) newest.set(chat.cwd, chat);
-  }
-  return new Set([...newest.values()].map(({ id }) => id));
-}
-
-/** Working folders of running cursor-agent processes; empty when none or when ps/lsof fail. */
-async function cursorAgentCwds(): Promise<string[]> {
-  try {
-    const { stdout } = await execute("/bin/ps", ["-axo", "pid=,command="], { timeout: 5_000 });
-    const pids = stdout
-      .split("\n")
-      .filter((line) => /[/\s]cursor-agent(\s|$|\/)/.test(line))
-      .flatMap((line) => line.trim().match(/^\d+/) ?? []);
-    if (!pids.length) return [];
-    const listed = await execute(
-      "/usr/sbin/lsof",
-      ["-a", "-p", pids.join(","), "-d", "cwd", "-Fn"],
-      { timeout: 5_000 },
-    );
-    return listed.stdout
-      .split("\n")
-      .flatMap((line) => (line.startsWith("n") ? [line.slice(1)] : []));
-  } catch {
-    return [];
-  }
-}
-
-async function codexHistory(home: string, now: number): Promise<Feed> {
-  const db = new NodeSqlite.DatabaseSync(NodePath.join(home, ".codex", "state_5.sqlite"), {
-    readOnly: true,
-  });
-  let records: Record<string, unknown>[];
-  try {
-    records = db
-      .prepare(
-        "SELECT id, title, updated_at, rollout_path FROM threads WHERE archived = 0 ORDER BY updated_at DESC LIMIT 20",
-      )
-      .all();
-  } finally {
-    db.close();
-  }
-  const sessions = records.flatMap((r) => {
-    const title = trim(r.title);
-    return title && r.id ? [{ id: str(r.id), title, record: r }] : [];
-  });
-  const statuses = await Promise.all(
-    sessions.map(({ record }) => liveTurnStatus("codex", str(record.rollout_path), now)),
-  );
-  return {
-    rows: sessions.map(
-      ({ id, title, record }, index) =>
-        ({
-          id: `codex-local:${id}`,
-          provider: "openai",
-          source: "Codex on this Mac",
-          title,
-          detail: statuses[index] === "running" ? "Turn in progress" : "Session history",
-          status: statuses[index]!,
-          updatedAt: timestamp(record.updated_at),
-          url: null,
-        }) satisfies MissionControlAgentRow,
-    ),
-    detail: "Local sessions. A session is running while its newest turn is open and still writing.",
-  };
-}
-
 async function grokHistory(home: string, now: number): Promise<Feed> {
   const sessionsDir = NodePath.join(home, ".grok", "sessions");
   const db = new NodeSqlite.DatabaseSync(NodePath.join(sessionsDir, "session_search.sqlite"), {
@@ -344,108 +269,6 @@ async function grokHistory(home: string, now: number): Promise<Feed> {
         }) satisfies MissionControlAgentRow,
     ),
     detail: "Local Grok Build sessions. A session is running while its newest turn is open.",
-  };
-}
-
-async function cursorHistory(home: string): Promise<Feed> {
-  const folder = NodePath.join(home, ".cursor", "chats");
-  await NodeFSP.access(folder);
-  const stores: { path: string; updated: number }[] = [];
-  for await (const path of NodeFSP.glob("*/*/store.db", { cwd: folder })) {
-    const absolute = NodePath.join(folder, path);
-    const stats = await NodeFSP.lstat(absolute).catch(() => undefined);
-    if (stats?.isFile()) stores.push({ path: absolute, updated: stats.mtimeMs });
-    if (stores.length === 200) break;
-  }
-  let partial = stores.length === 200;
-  const entries: MissionControlAgentRow[] = [];
-  const chats: { id: string; cwd: string; updated: number }[] = [];
-  for (const store of stores.toSorted((a, b) => b.updated - a.updated).slice(0, 20)) {
-    try {
-      const db = new NodeSqlite.DatabaseSync(store.path, { readOnly: true });
-      try {
-        // Select only session identity and title. The raw metadata also contains a key.
-        const metadata = db
-          .prepare(`
-          SELECT json_extract(CAST(unhex(value) AS TEXT), '$.agentId') AS id,
-                 json_extract(CAST(unhex(value) AS TEXT), '$.name') AS title
-          FROM meta WHERE key = '0' AND json_valid(CAST(unhex(value) AS TEXT))
-        `)
-          .get();
-        if (!metadata?.id || !metadata.title) continue;
-        const meta = await NodeFSP.readFile(
-          NodePath.join(NodePath.dirname(store.path), "meta.json"),
-          "utf8",
-        ).then(
-          (text) => obj(JSON.parse(text)),
-          () => obj(undefined),
-        );
-        chats.push({
-          id: `cursor-local:${str(metadata.id)}`,
-          cwd: str(meta.cwd),
-          updated: store.updated,
-        });
-        entries.push({
-          id: `cursor-local:${str(metadata.id)}`,
-          provider: "cursor",
-          source: "Cursor on this Mac",
-          title: trim(metadata.title),
-          detail: "Session history",
-          status: "recent",
-          updatedAt: timestamp(store.updated),
-          url: null,
-        });
-      } finally {
-        db.close();
-      }
-    } catch {
-      partial = true;
-    }
-  }
-  const live = cursorLiveChats(chats, await cursorAgentCwds());
-  return {
-    rows: entries.map((entry) =>
-      live.has(entry.id)
-        ? { ...entry, status: "running", detail: "cursor-agent is running" }
-        : entry,
-    ),
-    partial,
-    detail:
-      "Local Cursor sessions. A chat is running while a cursor-agent process is working in its folder.",
-  };
-}
-
-async function claudeLocal(home: string, workspaceDir?: string): Promise<Feed> {
-  const result = await cliJson(
-    NodePath.join(home, ".local", "bin", "claude"),
-    ["agents", "--json", "--all"],
-    home,
-    {
-      CLAUDE_CONFIG_DIR: workspaceDir ?? NodePath.join(home, ".claude"),
-    },
-  );
-  if (!Array.isArray(result)) throw new Error("Claude Code returned no session list");
-  const source = workspaceDir ? "Claude Code · workspace" : "Claude Code · personal";
-  return {
-    rows: rows(result).flatMap((session) => {
-      const sessionId = str(session.sessionId ?? session.session_id ?? session.id);
-      if (!sessionId) return [];
-      return [
-        {
-          id: `claude:${workspaceDir ? "workspace" : "personal"}:${sessionId}`,
-          provider: "claude",
-          source,
-          title: trim(session.title ?? session.name) || "Claude Code session",
-          detail: trim(session.kind, 50),
-          status: providerStatus(session.status ?? session.state),
-          updatedAt: timestamp(session.updatedAt ?? session.lastActivityAt ?? session.startedAt),
-          url: null,
-        } satisfies MissionControlAgentRow,
-      ];
-    }),
-    detail: result.length
-      ? "Local running sessions and completed background sessions."
-      : "Connected. The CLI returned no background or interactive sessions.",
   };
 }
 
@@ -585,28 +408,10 @@ export async function loadAgentActivity(
   const operations: { source: Omit<Source, "coverage" | "detail">; read: Promise<Feed> }[] = [
     { source: { provider: "openai", label: "Codex Cloud", url: codexUrl }, read: codexCloud(home) },
     {
-      source: { provider: "openai", label: "Codex on this Mac", url: null },
-      read: Promise.resolve().then(() => codexHistory(home, now)),
-    },
-    {
-      source: { provider: "cursor", label: "Cursor on this Mac", url: null },
-      read: cursorHistory(home),
-    },
-    {
       source: { provider: "grok", label: "Grok Build on this Mac", url: null },
       read: Promise.resolve().then(() => grokHistory(home, now)),
     },
-    {
-      source: { provider: "claude", label: "Claude Code · personal", url: null },
-      read: claudeLocal(home),
-    },
   ];
-  if (config?.claudeWorkspaceDir) {
-    operations.push({
-      source: { provider: "claude", label: "Claude Code · workspace", url: null },
-      read: claudeLocal(home, config.claudeWorkspaceDir),
-    });
-  }
   if (config?.nebos) {
     operations.push({
       source: { provider: "nebos", label: "NEBOS workstreams", url: config.nebosUrl ?? null },
