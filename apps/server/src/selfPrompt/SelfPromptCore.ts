@@ -12,7 +12,8 @@ export type SelfPromptSite =
   | "delegated_task"
   | "swarm_part"
   | "usage_limit_resume"
-  | "restart_continuation";
+  | "restart_continuation"
+  | "thread_continuation";
 
 export interface SelfPromptRoute {
   /** Provider instance the prompt goes to, e.g. `claudeAgent` or `codex`. */
