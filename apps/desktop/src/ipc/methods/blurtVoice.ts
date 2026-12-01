@@ -374,7 +374,7 @@ export const stopBlurtVoice = DesktopIpc.makeIpcMethod({
       const session = active;
       // No reply comes back: the pending listen turn answers with the take's text.
       if (session?.socket && session.id === id && session.senderId === event?.sender.id) {
-        session.socket.write(JSON.stringify({ action: "stop" }) + "\n");
+        session.socket.write(`{"action":"stop"}\n`);
       }
     }),
 });
