@@ -297,7 +297,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
 
   const listFooter = (
     <>
-      {canAddLocalModel && props.environmentId !== null && (
+      {canAddLocalModel && isMenuOpen && props.environmentId !== null && (
         <LocalModelCatalogSection
           environmentId={props.environmentId}
           onSelected={(instanceId, model) => {
