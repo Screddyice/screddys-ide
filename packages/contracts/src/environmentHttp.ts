@@ -89,6 +89,13 @@ import {
   RelayEnvironmentMintResponse,
   RelayLinkProofRequest,
 } from "./relay.ts";
+import {
+  TelegramAllowInput,
+  TelegramBridgeStatus,
+  TelegramPairingInput,
+  TelegramRemoveInput,
+  TelegramTokenInput,
+} from "./telegramBridge.ts";
 
 const OptionalBearerHeaders = Schema.Struct({
   authorization: Schema.optionalKey(Schema.String),
@@ -1046,6 +1053,47 @@ class EnvironmentLocalModelsHttpApi extends HttpApiGroup.make("localModels")
     }).middleware(EnvironmentAuthenticatedAuth),
   ) {}
 
+class EnvironmentTelegramHttpApi extends HttpApiGroup.make("telegram")
+  .add(
+    HttpApiEndpoint.get("status", "/api/telegram", {
+      headers: OptionalBearerHeaders,
+      success: TelegramBridgeStatus,
+      error: EnvironmentScopedOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("saveToken", "/api/telegram/token", {
+      headers: OptionalBearerHeaders,
+      payload: TelegramTokenInput,
+      success: TelegramBridgeStatus,
+      error: EnvironmentScopedOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("confirmPairing", "/api/telegram/pairing", {
+      headers: OptionalBearerHeaders,
+      payload: TelegramPairingInput,
+      success: TelegramBridgeStatus,
+      error: EnvironmentScopedOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("allow", "/api/telegram/allowed", {
+      headers: OptionalBearerHeaders,
+      payload: TelegramAllowInput,
+      success: TelegramBridgeStatus,
+      error: EnvironmentScopedOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("remove", "/api/telegram/allowed/remove", {
+      headers: OptionalBearerHeaders,
+      payload: TelegramRemoveInput,
+      success: TelegramBridgeStatus,
+      error: EnvironmentScopedOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  ) {}
+
 export class EnvironmentHttpApi extends HttpApi.make("environment")
   .add(EnvironmentMetadataHttpApi)
   .add(EnvironmentAuthHttpApi)
@@ -1056,4 +1104,5 @@ export class EnvironmentHttpApi extends HttpApi.make("environment")
   .add(EnvironmentVoiceHttpApi)
   .add(EnvironmentLocalModelsHttpApi)
   .add(EnvironmentConnectHttpApi)
-  .add(EnvironmentWebhooksHttpApi) {}
+  .add(EnvironmentWebhooksHttpApi)
+  .add(EnvironmentTelegramHttpApi) {}

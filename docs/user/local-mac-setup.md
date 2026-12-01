@@ -37,6 +37,14 @@ The script refuses a checkout that is not `main` (or detached at `origin/main` w
 
 A local app can also POST plain text to the bridge's loopback `/notify` route. The URL is the webhook URL plus `/notify`. See the iMessage section of the [root README](../../README.md#text-screddy-over-imessage).
 
+## Telegram
+
+Settings → Telegram saves a bot token from BotFather and the Telegram user ids allowed to talk to this Mac. The token goes in the login Keychain when macOS allows it, otherwise in a file mode `0600` under `$T3CODE_HOME`. It is not written into logs. The bridge is off until a token is saved. It long-polls Telegram, so it does not open a port.
+
+The bridge runs inside the IDE server. The background service keeps that server up when the window is closed, and only one process polls at a time. It stays off if this server is pointed at the stock T3 Code home (`~/.t3`).
+
+In Telegram, `/start` from a new user replies with a pairing code. Confirm that code in Settings, or type the user id there. Other people are ignored. `/projects`, `/threads`, `/new`, `/send`, `/stop`, `/approve`, `/deny`, and `/answer` drive the same threads as the app. A plain reply answers the latest question or approval. Long replies are shortened and name the thread to open in the IDE.
+
 ## Context provider
 
 To let the `shawn_context_now` MCP tool read an owner-run local service, put a `context-provider.json` in `$T3CODE_HOME`:
@@ -54,7 +62,7 @@ See [`integrations/context-provider.json.example`](../../integrations/context-pr
 
 The server asks JEV to judge prompts it writes for itself (delegation, swarm parts, usage-limit resume, restart continuation, and automatic follow-ups in chats that started from a text) and to gate Smart Agents lesson lookups. Logs go to `$T3CODE_HOME/userdata/logs/self-prompt-decisions.jsonl` and, if set, beside `MODEL_ROUTING_LOG`.
 
-After a turn finishes in a chat that came from iMessage (a thread id recorded in `imessage-task-ledger.json`), the IDE writes one concrete next prompt toward that chat's goal — from the goal, the last reply, open questions, and recent files or errors — and sends it. It never sends a vague "continue" or "keep going". It stops when the goal is done, when the chat needs a decision from you (it texts you in plain language over the loopback `/notify` route instead of prompting itself), or after several follow-ups with no progress. The Texting assistant chat and internal checks are never self-prompted. Chats you drive yourself in the IDE never auto-send: they show a ghost follow-up of that same concrete next action in the composer, and Tab fills it in.
+After a turn finishes in a chat that came from iMessage (a thread id recorded in `imessage-task-ledger.json`), the IDE writes one concrete next prompt toward that chat's goal - from the goal, the last reply, open questions, and recent files or errors - and sends it. It never sends a vague "continue" or "keep going". It stops when the goal is done, when the chat needs a decision from you (it texts you in plain language over the loopback `/notify` route instead of prompting itself), or after several follow-ups with no progress. The Texting assistant chat and internal checks are never self-prompted. Chats you drive yourself in the IDE never auto-send: they show a ghost follow-up of that same concrete next action in the composer, and Tab fills it in.
 
 | Variable                       | Effect                                                                                                            |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
