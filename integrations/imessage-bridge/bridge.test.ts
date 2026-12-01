@@ -170,9 +170,7 @@ describe("model switching over iMessage", () => {
     await bridge.text("models");
     await bridge.text("use clade opsu");
     expect(bridge.texts).toEqual([
-      "You're on Grok 4.",
-      "Grok: grok-4 (current)\nClaude: Claude Sonnet 4.5, Claude Opus 4.1",
-      "Text use and a name to switch, like use claude.",
+      "You're on Grok 4.\n\nGrok: grok-4 (current)\nClaude: Claude Sonnet 4.5, Claude Opus 4.1\n\nText use and a name to switch, like use claude.",
       "I couldn't find that model. Did you mean Claude Opus 4.1?",
     ]);
   });
