@@ -17,6 +17,7 @@ import {
   resolveProviderInstanceDisplayName,
   shouldShowInstanceBadge,
 } from "@t3tools/client-runtime/state/provider-instance-display";
+import { isRetiredModelPickerDriver } from "@t3tools/shared/modelPicker";
 
 export { normalizeProviderAccentColor, shouldShowInstanceBadge };
 
@@ -45,11 +46,16 @@ export interface ProviderInstanceEntry {
 
 /** Disabled instances may retain ready status until reconciliation. */
 export function isProviderInstancePickerReady(entry: ProviderInstanceEntry): boolean {
-  return entry.enabled && entry.isAvailable && entry.status === "ready";
+  return (
+    entry.enabled &&
+    entry.isAvailable &&
+    entry.status === "ready" &&
+    !isRetiredModelPickerDriver(entry.driverKind)
+  );
 }
 
 export function isProviderInstancePickerVisible(entry: ProviderInstanceEntry): boolean {
-  return entry.enabled;
+  return entry.enabled && !isRetiredModelPickerDriver(entry.driverKind);
 }
 
 export function deriveProviderInstanceEntries(
@@ -209,7 +215,19 @@ export function getDefaultProviderInstanceModel(
 }
 
 const isSelectableProviderInstanceEntry = (entry: ProviderInstanceEntry): boolean =>
-  entry.enabled && entry.isAvailable;
+  entry.enabled && entry.isAvailable && !isRetiredModelPickerDriver(entry.driverKind);
+
+function retiredProviderReplacement(
+  entries: ReadonlyArray<ProviderInstanceEntry>,
+): ProviderInstanceEntry | undefined {
+  return (
+    entries.find(
+      (entry) => entry.driverKind === "cursor" && isProviderInstancePickerReady(entry),
+    ) ??
+    entries.find(isProviderInstancePickerReady) ??
+    entries.find((entry) => isSelectableProviderInstanceEntry(entry) && entry.status !== "error")
+  );
+}
 
 export function resolveSelectableProviderInstanceEntry(
   entries: ReadonlyArray<ProviderInstanceEntry>,
@@ -219,6 +237,9 @@ export function resolveSelectableProviderInstanceEntry(
     const requested = entries.find((entry) => entry.instanceId === instanceId);
     if (requested && isSelectableProviderInstanceEntry(requested)) {
       return requested;
+    }
+    if (requested && isRetiredModelPickerDriver(requested.driverKind)) {
+      return retiredProviderReplacement(entries);
     }
   }
   return (

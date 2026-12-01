@@ -22,6 +22,7 @@ import {
   getProviderOptionDescriptors,
 } from "@t3tools/shared/model";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
+import { isRetiredModelPickerDriver, retiredModelReplacement } from "@t3tools/shared/modelPicker";
 
 export type ModelOption = {
   readonly key: string;
@@ -235,6 +236,10 @@ export function resolveSelectableModelSelection(
   );
   const driver =
     provider?.driver ?? config.settings?.providerInstances[selection.instanceId]?.driver;
+  if (isRetiredModelPickerDriver(driver) || isRetiredModelPickerDriver(selection.instanceId)) {
+    const replacement = retiredModelReplacement(config.providers);
+    return replacement ? { instanceId: replacement.instanceId, model: replacement.model } : null;
+  }
   if (driver === "antigravity") {
     return isProjectDisabledOverride(config, selection.instanceId, projectId) ? null : selection;
   }
@@ -338,6 +343,7 @@ export function buildModelOptions(
 
   for (const provider of config?.providers ?? []) {
     if (
+      isRetiredModelPickerDriver(provider.driver) ||
       !matchesLockedProvider(provider) ||
       isDriverDisallowed(config, provider.driver) ||
       !isProviderEnabledForProject(config, provider, projectId) ||
@@ -425,6 +431,9 @@ export function buildModelOptions(
       );
       const providerDriver =
         provider?.driver ?? instanceConfig?.driver ?? fallbackModelSelection.instanceId;
+      if (isRetiredModelPickerDriver(providerDriver)) {
+        return [...options.values()];
+      }
       const providerLabel = providerDisplayLabel({
         driver: providerDriver,
         displayName: provider?.displayName ?? instanceConfig?.displayName,

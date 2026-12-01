@@ -177,12 +177,19 @@ Open a thread in a local project or worktree and choose **Open in → Xcode**. T
 
 Keep the IDE running while using its local environment from your phone. Direct pairing works over a shared LAN or a reachable private network such as Tailscale. For the optional hosted route, see the [upstream T3 Connect setup](./docs/user/remote-access.md#t3-connect).
 
-## Use a local model endpoint
+## Models in the picker
 
-- In a coding thread, open the model picker and choose **Add local model**. Enter the URL and exact model ID from your loopback OpenAI-compatible server, then select the saved model. This uses OpenCode on the local environment’s PATH. Enable tool calling only for models that support it.
-- For titles, commit messages, and similar text tasks, choose **Settings → Providers → Text generators → Add generator → Custom (OpenAI-compatible)**. Enter the base URL of a running local model server, such as `http://127.0.0.1:11434/v1` for Ollama.
+Cursor models, including Auto, stay in the picker. They share the Cursor quota. Grok is not offered for a new thread. A thread that already used Grok still opens, and its composer moves to Cursor Auto when Cursor is ready.
 
-The endpoint is relative to the machine running the IDE environment. Setup is opt-in.
+## Use a local model
+
+On the machine running the IDE, the model picker lists chat models from Ollama at `http://127.0.0.1:11434`. It reads `/api/tags` and hides embedding models such as `nomic-embed-text`. If Ollama is not running, the picker says so and can start `ollama serve`. A discovered model costs no quota. Tool calling is turned on only when that model reports it.
+
+Selecting one saves it for the local environment. The turn runs through OpenCode on that machine’s PATH, using Ollama’s OpenAI-compatible `/v1` endpoint.
+
+For any other loopback OpenAI-compatible server, choose **Add local model** and enter its URL and model ID.
+
+For titles, commit messages, and similar text tasks, choose **Settings → Providers → Text generators → Add generator → Custom (OpenAI-compatible)**. Enter the base URL of a running local model server, such as `http://127.0.0.1:11434/v1` for Ollama.
 
 ## Split workspace
 

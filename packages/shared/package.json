@@ -55,6 +55,14 @@
       "types": "./src/model.ts",
       "import": "./src/model.ts"
     },
+    "./localModels": {
+      "types": "./src/localModels.ts",
+      "import": "./src/localModels.ts"
+    },
+    "./modelPicker": {
+      "types": "./src/modelPicker.ts",
+      "import": "./src/modelPicker.ts"
+    },
     "./advertisedEndpoint": {
       "types": "./src/advertisedEndpoint.ts",
       "import": "./src/advertisedEndpoint.ts"

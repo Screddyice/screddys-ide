@@ -39,6 +39,7 @@ import { useManagedPolicy } from "../../state/managedPolicy";
 import { useEnvironmentScope } from "../../state/session";
 import { Button } from "../ui/button";
 import { AddLocalModelDialog } from "./AddLocalModelDialog";
+import { LocalModelCatalogSection } from "./LocalModelCatalogSection";
 import { LOCAL_MODEL_DRIVER } from "./localModel";
 
 /** Holds the page still behind the open picker; its lifetime is the popup element's. */
@@ -296,6 +297,15 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
 
   const listFooter = (
     <>
+      {canAddLocalModel && props.environmentId !== null && (
+        <LocalModelCatalogSection
+          environmentId={props.environmentId}
+          onSelected={(instanceId, model) => {
+            props.onInstanceModelChange(instanceId, model);
+            setIsMenuOpen(false);
+          }}
+        />
+      )}
       {canAddLocalModel && (
         <div className="border-t border-border/70 px-2 py-1">
           <Button

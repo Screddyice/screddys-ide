@@ -45,15 +45,28 @@ describe("local model picker configuration", () => {
     expect(saved.instance.driver).toBe("opencode");
   });
 
-  it.each([
-    "qwen3.5:4b-256k",
-    "qwen3.5:4b",
-    "qwen3.8:27b-obliterated",
-    "hf.co/OBLITERATUS/Qwen3.8-27B-OBLITERATED:Q4_K_M",
-    "nomic-embed-text:latest",
-  ])("rejects unsuitable local model %s", (modelId) => {
-    expect(() => localModelSlug(modelId)).toThrow();
+  it.each(["qwen3.5:4b-256k", "qwen3.5:4b", "qwen3.8:27b-obliterated"])(
+    "accepts installed chat model %s",
+    (modelId) => {
+      expect(localModelSlug(modelId)).toBe(modelId);
+    },
+  );
+
+  it("keeps a longer context when the local server reports one", () => {
+    const result = localModelRuntimeConfig({
+      ...local,
+      modelId: "qwen3.5:4b-256k",
+      context: 262144,
+    });
+    expect(result.provider["screddy-local"].models["qwen3.5:4b-256k"]?.limit.context).toBe(262144);
   });
+
+  it.each(["nomic-embed-text:latest", "vendor/embeddings/text"])(
+    "rejects embedding model %s",
+    (modelId) => {
+      expect(() => localModelSlug(modelId)).toThrow(/chat model/i);
+    },
+  );
 
   it.each([
     "https://remote.example/v1",

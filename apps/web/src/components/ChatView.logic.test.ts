@@ -573,6 +573,41 @@ describe("resolveComposerProviderSelection", () => {
     ).toBe(sessionEntry.driverKind);
   });
 
+  it("opens a started Grok thread on Cursor Auto", () => {
+    const grok = entry("grok", "grok", {
+      models: [{ slug: "grok-4.7", name: "Grok 4.7", isCustom: false, capabilities: null }],
+    });
+    const cursor = entry("cursor", "cursor", {
+      models: [
+        { slug: "auto", name: "Auto", isCustom: false, isDefault: true, capabilities: null },
+        { slug: "composer-2", name: "Composer 2", isCustom: false, capabilities: null },
+      ],
+    });
+    const thread = {
+      ...importedThread(grok.instanceId),
+      runtime: {
+        ...readySession,
+        providerName: grok.driverKind,
+        providerInstanceId: grok.instanceId,
+      },
+    };
+    const lockedProvider = deriveLockedProvider({
+      thread,
+      selectedProvider: grok.instanceId,
+      threadProvider: grok.instanceId,
+      providers: [grok.snapshot, cursor.snapshot],
+    });
+    expect(lockedProvider).toBeNull();
+    expect(
+      resolveComposerProviderSelection({
+        entries: [grok, cursor],
+        candidateInstanceIds: [grok.instanceId],
+        lockedProvider,
+        lockedInstanceId: grok.instanceId,
+      }).selectedProviderEntry?.instanceId,
+    ).toBe(cursor.instanceId);
+  });
+
   it.each(["missing", "disabled"] as const)(
     "does not move imported history to another driver when its instance is %s",
     (state) => {
