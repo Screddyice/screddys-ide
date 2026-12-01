@@ -82,8 +82,8 @@ it("counts agents running outside Screddy in the Running tile and lists them", a
     nextCursor: null,
   });
   const row = {
-    provider: "claude",
-    source: "Claude Code · workspace",
+    provider: "grok",
+    source: "Grok Build on this Mac",
     detail: "",
     updatedAt: null,
     url: null,
@@ -93,8 +93,8 @@ it("counts agents running outside Screddy in the Running tile and lists them", a
     .mockResolvedValue({
       checkedAt: null,
       rows: [
-        { ...row, id: "claude:1", title: "Fix the build", status: "running" },
-        { ...row, id: "claude:2", title: "Old session", status: "recent" },
+        { ...row, id: "grok-local:1", title: "Fix the build", status: "running" },
+        { ...row, id: "grok-local:2", title: "Old session", status: "recent" },
       ],
       sources: [],
     });

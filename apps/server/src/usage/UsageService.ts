@@ -58,6 +58,7 @@ import {
 import {
   grokContextRates,
   mergeIdeSwarmAgents,
+  readIdeNativeSessionIds,
   readIdeSwarmTurns,
   rememberIdeLevel,
   type IdeLevelSample,
@@ -108,6 +109,8 @@ const MAX_HOURLY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 const CACHE_RETENTION_DAYS = 92;
 const STALE_TEMP_DIRECTORY_MS = 60 * 60 * 1000;
+// Longer than Agent Sync lists a working session, so a long turn still matches its thread.
+const SCREDDY_SESSION_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000;
 
 const TRANSCRIPT_READ_CONCURRENCY = 4;
 
@@ -1062,7 +1065,16 @@ export const make = Effect.gen(function* () {
       ...(input.modelFilter === undefined ? {} : { modelFilter: input.modelFilter }),
       ...(agentSyncEvents === null
         ? {}
-        : { agentSessions: agentSessions(agentSyncEvents, finishedAtMs) }),
+        : {
+            agentSessions: agentSessions(
+              agentSyncEvents,
+              finishedAtMs,
+              readIdeNativeSessionIds(
+                config.dbPath,
+                DateTime.formatIso(DateTime.makeUnsafe(finishedAtMs - SCREDDY_SESSION_LOOKBACK_MS)),
+              ),
+            ),
+          }),
     } satisfies UsageSummary;
   });
 
