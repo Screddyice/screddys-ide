@@ -3363,13 +3363,18 @@ export default function ChatView(props: ChatViewProps) {
             ref={threadPanelPopoverAnchorRef}
             data-chat-header
             data-split-pane-header={primarySplitPaneSelector ? "" : undefined}
+            {...primarySplitPaneSelector?.headerAttrs}
             className={cn(
               "relative bg-background [[data-panel-animations=true]_&]:motion-safe:transition-[padding-left] [[data-panel-animations=true]_&]:motion-safe:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:motion-safe:ease-out",
               chatHeaderLayoutClass({
                 electron: isElectron,
                 splitPane: Boolean(primarySplitPaneSelector),
-                reserveControlInset: reserveTitleBarControlInset && !inlineRightPanelOwnsTitleBar,
+                reserveControlInset:
+                  reserveTitleBarControlInset &&
+                  !inlineRightPanelOwnsTitleBar &&
+                  !primarySplitPaneSelector,
               }),
+              primarySplitPaneSelector?.headerClassName,
             )}
           >
             {isElectron && rightPanelControlsAtRoot ? (
