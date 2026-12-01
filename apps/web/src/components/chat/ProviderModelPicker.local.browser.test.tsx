@@ -39,7 +39,7 @@ vi.mock(import("../../hooks/useSettings"), async (original) => ({
   }) as never,
 }));
 
-it("adds a loopback model from the normal composer picker and blocks reserved models", async () => {
+it("adds a loopback chat model and blocks embedding models", async () => {
   calls.persist.mockClear();
   const activeInstanceId = ProviderInstanceId.make("codex");
   const model = { slug: "gpt-test", name: "Cloud test model", isCustom: false, capabilities: {} };
@@ -74,10 +74,12 @@ it("adds a loopback model from the normal composer picker and blocks reserved mo
   await screen.getByRole("button", { name: "Cloud test model" }).click();
   await page.getByRole("button", { name: "Add local model" }).click();
   const dialog = page.getByRole("dialog", { name: "Add local model" });
-  await dialog.getByLabelText("Model ID").fill("qwen3.5:4b-256k");
+  await dialog.getByLabelText("Model ID").fill("nomic-embed-text:latest");
   await dialog.getByRole("button", { name: "Add model" }).click();
   await expect
-    .element(dialog.getByText("This Qwen model is reserved for standalone terminal use."))
+    .element(
+      dialog.getByText("Choose a chat model. Embedding models cannot answer a conversation."),
+    )
     .toBeVisible();
   expect(calls.persist).not.toHaveBeenCalled();
 

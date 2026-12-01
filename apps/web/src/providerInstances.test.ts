@@ -13,6 +13,7 @@ import {
   deriveProviderInstanceEntries,
   getDefaultProviderInstanceModel,
   isProviderInstancePickerReady,
+  isProviderInstancePickerVisible,
   resolveDefaultProviderModelSelection,
   resolveSelectableProviderInstance,
   shouldShowInstanceBadge,
@@ -589,5 +590,40 @@ describe("provider icon metadata", () => {
     expect(restoredEntry?.acpRegistryAgentId).toBe("swe-agent");
     expect(restoredEntry?.acpRegistryIconUrl).toBe(iconUrl);
     expect(restoredEntry?.enabled).toBe(true);
+  });
+});
+
+describe("retired Grok picker", () => {
+  const cursorModels = [model("auto", false, true), model("grok-4.7"), model("composer-2")];
+
+  function ready(driver: string, instanceId = driver, models = cursorModels) {
+    return provider({
+      provider: ProviderDriverKind.make(driver),
+      instanceId,
+      enabled: true,
+      models: driver === "grok" ? [model("grok-4.7", false, true)] : models,
+    });
+  }
+
+  it("hides Grok and keeps every Cursor model, including Auto", () => {
+    const [cursor, grok] = deriveProviderInstanceEntries([ready("cursor"), ready("grok", "grok")]);
+    expect(isProviderInstancePickerVisible(cursor!)).toBe(true);
+    expect(isProviderInstancePickerVisible(grok!)).toBe(false);
+    expect(isProviderInstancePickerReady(grok!)).toBe(false);
+    expect(cursor?.models.map((entry) => entry.slug)).toEqual(["auto", "grok-4.7", "composer-2"]);
+  });
+
+  it("switches a new-thread Grok default to Cursor Auto", () => {
+    const providers = [
+      ready("codex", "codex", [model("gpt-6-astra", false, true)]),
+      ready("cursor"),
+      ready("grok", "grok"),
+    ];
+    expect(
+      resolveDefaultProviderModelSelection(providers, {
+        instanceId: ProviderInstanceId.make("grok"),
+        model: "grok-4.7",
+      }),
+    ).toEqual({ instanceId: ProviderInstanceId.make("cursor"), model: "auto" });
   });
 });

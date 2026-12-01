@@ -30,6 +30,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
   showInstanceBadge: boolean;
   showNewBadge?: boolean;
   unavailable?: boolean;
+  quotaLabel?: string | undefined;
   jumpLabel?: string | null;
   disabledReason?: string | null;
   onToggleFavorite: (instanceId: ProviderInstanceId, slug: string) => void;
@@ -92,6 +93,11 @@ export const ModelListRow = memo(function ModelListRow(props: {
           >
             New
           </span>
+        ) : null}
+        {props.quotaLabel ? (
+          <Badge variant="outline" size="sm">
+            {props.quotaLabel}
+          </Badge>
         ) : null}
         {props.unavailable ? (
           <Badge variant="outline" size="sm">
