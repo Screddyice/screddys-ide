@@ -76,6 +76,7 @@ import {
   markDone,
   markStepFinished,
   openLedger,
+  recordIdleNudges,
   recordMilestoneSent,
   recordReminders,
   recordResume,
@@ -761,6 +762,9 @@ async function trackLedger(context, chatGuid, list) {
     for (const event of tick.milestones) next = recordMilestoneSent(next, event.task.id);
   }
   if (tick.idleNudges.length) {
+    // Record before sending: a failed send must not turn into a retry every tick.
+    next = recordIdleNudges(next, tick.idleNudges);
+    context.ledger.write(next);
     await sendLedgerTexts(context, chatGuid, [tick.idleNudges.map((item) => formatIdleNudge(item)).join(" ")]);
   }
   for (const item of tick.resumes) {

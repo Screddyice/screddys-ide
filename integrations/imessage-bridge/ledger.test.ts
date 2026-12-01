@@ -27,6 +27,7 @@ import {
   parseLedger,
   progressFromThread,
   recordReminders,
+  recordIdleNudges,
   recordResume,
   sampleTrackerText,
   shouldIntake,
@@ -358,6 +359,37 @@ describe("reminders, quiet hours and idle nudges", () => {
     const queued = addTasks(emptyLedger(), splitTasks("Set up a weekly harness check"), { now: noon, id: () => "t_a" });
     const unstarted = idleDecisions(queued.ledger.tasks, [], noon + 16 * 60 * 1000);
     expect(unstarted).toEqual([expect.objectContaining({ action: "text", reason: "unstarted" })]);
+  });
+});
+
+describe("idle nudges", () => {
+  it("texts once per quiet stretch instead of on every autopilot tick", () => {
+    const queued = addTasks(emptyLedger(), splitTasks("Set up a weekly harness check"), { now: noon, id: () => "t_a" });
+    const first = idleDecisions(queued.ledger.tasks, [], noon + 16 * 60 * 1000);
+    expect(first).toEqual([expect.objectContaining({ action: "text", reason: "unstarted" })]);
+    const nudged = recordIdleNudges(queued.ledger, first, { now: noon + 16 * 60 * 1000 });
+    expect(nudged.tasks[0].lastActivityAt).toBe(queued.ledger.tasks[0].lastActivityAt);
+    // The next 20 s tick, and hours later, stay quiet.
+    expect(idleDecisions(nudged.tasks, [], noon + 16 * 60 * 1000 + 20_000)).toEqual([]);
+    expect(idleDecisions(nudged.tasks, [], noon + 6 * 60 * 60 * 1000)).toEqual([]);
+    // Survives a bridge restart.
+    const reloaded = parseLedger(JSON.parse(JSON.stringify(nudged)));
+    expect(idleDecisions(reloaded.tasks, [], noon + 6 * 60 * 60 * 1000)).toEqual([]);
+    // New activity starts a new stretch, which may earn one more text.
+    const active = { ...nudged, tasks: [{ ...nudged.tasks[0], lastActivityAt: new Date(noon + 7 * 60 * 60 * 1000).toISOString() }] };
+    expect(idleDecisions(active.tasks, [], noon + 8 * 60 * 60 * 1000)).toEqual([
+      expect.objectContaining({ action: "text", reason: "unstarted" }),
+    ]);
+  });
+
+  it("does not repeat a stuck text for a running chat", () => {
+    const added = addTasks(emptyLedger(), splitTasks("Set up a weekly harness check"), { now: noon, id: () => "t_a" });
+    const running = [thread({ status: "running", updatedAt: new Date(noon).toISOString() })];
+    const working = applySync(added.ledger, running, { now: noon }).ledger;
+    const stuck = idleDecisions(working.tasks, running, noon + 16 * 60 * 1000);
+    expect(stuck).toEqual([expect.objectContaining({ reason: "stuck" })]);
+    const nudged = recordIdleNudges(working, stuck, { now: noon + 16 * 60 * 1000 });
+    expect(idleDecisions(nudged.tasks, running, noon + 40 * 60 * 1000)).toEqual([]);
   });
 });
 

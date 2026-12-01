@@ -8,7 +8,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { offeredPromptSuggestion } from "./usePromptSuggestion";
+import { localPromptSuggestion, offeredPromptSuggestion } from "./usePromptSuggestion";
 
 const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
 const run = (
@@ -67,5 +67,53 @@ describe("offeredPromptSuggestion", () => {
     // Cached detail that predates the shell's cancelled run cannot vouch for what ran in between.
     const unseen = run(RunId.make("run-3"), 3, "cancelled", false);
     expect(offeredPromptSuggestion(suggestion, summary(unseen), [turn])).toBeNull();
+  });
+});
+
+describe("localPromptSuggestion", () => {
+  it("builds a Tab suggestion from the thread goal and last reply, and does not send it", () => {
+    const runId = RunId.make("run-1");
+    const suggestion = localPromptSuggestion(
+      runId,
+      [],
+      [
+        {
+          item: {
+            type: "assistant_message",
+            runId,
+            streaming: false,
+            text: "The CLI is signed in. Next I'll store the API key in the Keychain.",
+          },
+        } as never,
+      ],
+      {
+        title: "Unlock Bitwarden",
+        goal: { objective: "Unlock Bitwarden on this Mac", status: "active" },
+      },
+    );
+    expect(suggestion).toBe(
+      "Continue toward this goal: Unlock Bitwarden on this Mac. Next, store the API key in the Keychain.",
+    );
+  });
+
+  it("offers no suggestion when the assistant is asking the user a question", () => {
+    const runId = RunId.make("run-1");
+    expect(
+      localPromptSuggestion(
+        runId,
+        [],
+        [
+          {
+            item: {
+              type: "assistant_message",
+              runId,
+              streaming: false,
+              text: "Do you want me to revoke the old key now?",
+            },
+          } as never,
+        ],
+        { title: "Rotate the key", goal: null },
+      ),
+    ).toBeNull();
   });
 });

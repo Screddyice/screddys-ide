@@ -105,6 +105,7 @@ function normalizeTask(raw) {
           : null
         : raw.waitingSince,
     lastResumeAt: raw.lastResumeAt ?? null,
+    lastNudgeAt: raw.lastNudgeAt ?? null,
     resumeCount: Number(raw.resumeCount ?? 0) || 0,
     activityPulses: Number(raw.activityPulses ?? 0) || 0,
     stepFinished: Boolean(raw.stepFinished),
@@ -607,19 +608,23 @@ export function idleDecisions(tasks, threads, now = Date.now, { idleMs = IDLE_MS
     if (at - last < idleMs) continue;
     const thread = task.threadId ? byId.get(task.threadId) : null;
     const lastResume = Date.parse(task.lastResumeAt || "") || 0;
+    // One idle text per quiet stretch. Without this the same nudge went out on every
+    // autopilot tick (every 20 s) until Apple rejected the flood on 2026-11-30.
+    const lastNudge = Date.parse(task.lastNudgeAt || "") || 0;
+    const nudged = lastNudge > 0 && lastNudge >= last;
     if (thread && WORK_STATUSES.has(thread.status) && thread.status !== "waiting") {
-      decisions.push({ action: "text", reason: "stuck", task });
+      if (!nudged) decisions.push({ action: "text", reason: "stuck", task });
       continue;
     }
     if (thread && (thread.status === "idle" || thread.status === "completed" || thread.status === "failed" || !WORK_STATUSES.has(thread.status))) {
       if ((task.resumeCount ?? 0) === 0 || (lastResume && at - lastResume >= idleMs && (task.resumeCount ?? 0) < 1)) {
         decisions.push({ action: "resume", reason: "idle", task, threadId: thread.threadId });
-      } else if (lastResume && at - lastResume >= idleMs) {
+      } else if (lastResume && at - lastResume >= idleMs && !nudged) {
         decisions.push({ action: "text", reason: "still-idle", task });
       }
       continue;
     }
-    if (!thread && task.status === "queued") {
+    if (!thread && task.status === "queued" && !nudged) {
       decisions.push({ action: "text", reason: "unstarted", task });
     }
   }
@@ -655,6 +660,14 @@ export function recordWaitingNotified(ledger, tasksToMark, { now = Date.now } = 
     };
   });
   return { version: 1, tasks: next };
+}
+
+/** Marks idle texts as sent so the next tick does not repeat them. Leaves activity untouched. */
+export function recordIdleNudges(ledger, nudged, { now = Date.now } = {}) {
+  const at = asTime(now);
+  const ids = new Set((nudged ?? []).map((item) => item.task?.id ?? item.id));
+  const tasks = (ledger.tasks ?? []).map((task) => (ids.has(task.id) ? { ...task, lastNudgeAt: iso(at) } : task));
+  return { version: 1, tasks };
 }
 
 export function recordResume(ledger, taskId, { now = Date.now } = {}) {

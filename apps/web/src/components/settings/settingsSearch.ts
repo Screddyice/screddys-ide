@@ -649,6 +649,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     scope: "project-defaults",
   },
   {
+    id: "auto-settle-finished-threads",
+    title: "Auto-settle finished threads",
+    to: "/settings/threads",
+    searchTerms: ["done complete finished task automatically settle checks green merged sidebar"],
+    requiresThreadAutoSettlement: true,
+    scope: "project-defaults",
+  },
+  {
     id: "keep-threads-with-pull-requests",
     title: "Keep threads with a PR",
     to: "/settings/threads",

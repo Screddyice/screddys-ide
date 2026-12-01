@@ -5,6 +5,7 @@ import {
   type OrchestrationV2ProviderCapabilities,
 } from "@t3tools/contracts";
 import { copySorted } from "@t3tools/shared/Array";
+import { modelTargetChanged } from "@t3tools/shared/model";
 
 import type { ThreadStructure } from "./models.ts";
 
@@ -21,6 +22,9 @@ const MERGE_BACK_BLOCKING_RUN_STATUSES = new Set<Run["status"]>([
   "running",
 ]);
 
+/** How a queued row can leave the queue while another turn may still be running. */
+export type QueuedRunSendAction = "start" | "steer" | "stop-and-send";
+
 export interface QueuedThreadRun {
   readonly run: Run;
   readonly text: string;
@@ -29,6 +33,8 @@ export interface QueuedThreadRun {
   readonly context?: Message["context"];
   /** Carries the attribution a sent message shows: automation, agent sender, or guest. */
   readonly message?: Message;
+  /** `stop-and-send` stops the active turn; a different model cannot join it. */
+  readonly sendAction: QueuedRunSendAction | null;
 }
 
 export interface ThreadQueueWorkflowState {
@@ -143,6 +149,15 @@ export function deriveThreadQueueWorkflowState(projection: Projection): ThreadQu
     projection.providerTurns.some(
       (turn) => turn.runAttemptId === activeRun.activeAttemptId && turn.status === "running",
     );
+  const canSendNow =
+    activeRun === null &&
+    projection.thread.archivedAt == null &&
+    projection.thread.deletedAt == null;
+  const canPromoteToSteer =
+    promoteSkipsCompaction ||
+    (hasSteerableProviderTurn &&
+      (capabilities?.supportsActiveSteering === true ||
+        capabilities?.supportsSteeringByInterruptRestart === true));
   const queuedRuns = copySorted(
     getUserQueuedThreadRuns(projection),
     (left, right) =>
@@ -150,12 +165,26 @@ export function deriveThreadQueueWorkflowState(projection: Projection): ThreadQu
       left.ordinal - right.ordinal,
   ).map((run) => {
     const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+    const changesModel =
+      activeRun !== null && modelTargetChanged(activeRun.modelSelection, run.modelSelection);
+    const sendAction: QueuedRunSendAction | null = canSendNow
+      ? "start"
+      : run.freshContext === true && !promoteSkipsCompaction
+        ? null
+        : promoteSkipsCompaction
+          ? "steer"
+          : changesModel
+            ? "stop-and-send"
+            : canPromoteToSteer
+              ? "steer"
+              : null;
     return {
       run,
       // A queued guest message shows the guest's words; the agent still gets the attributed text.
       text: message?.context?.guest?.text ?? message?.text ?? "Queued message",
       attachments: message?.attachments ?? [],
       messageId: run.userMessageId,
+      sendAction,
       ...(message?.context ? { context: message.context } : {}),
       ...(message ? { message } : {}),
     };
@@ -165,15 +194,8 @@ export function deriveThreadQueueWorkflowState(projection: Projection): ThreadQu
     activeRun,
     queuedRuns,
     isHeld: projection.runs.some((run) => run.status === "queued" && run.queueHeld === true),
-    canSendNow:
-      activeRun === null &&
-      projection.thread.archivedAt == null &&
-      projection.thread.deletedAt == null,
-    canPromoteToSteer:
-      promoteSkipsCompaction ||
-      (hasSteerableProviderTurn &&
-        (capabilities?.supportsActiveSteering === true ||
-          capabilities?.supportsSteeringByInterruptRestart === true)),
+    canSendNow,
+    canPromoteToSteer,
     promoteSkipsCompaction,
   };
 }
