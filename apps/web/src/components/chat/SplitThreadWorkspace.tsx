@@ -43,6 +43,7 @@ import { isElectron } from "../../env";
 import { useEnsureProjectFolder } from "../../hooks/useEnsureProjectFolder";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { useNowSecond } from "../../hooks/useNowSecond";
+import { useWorkspaceChromeHidden } from "../../workspaceChromeHidden";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../../workspaceTitlebar";
 import {
   readThreadShell,
@@ -59,6 +60,7 @@ import { useEnvironmentThread, useOpenThreadFamily } from "../../state/threads";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { resolveWorkingStartedAt } from "../Sidebar.logic";
 import ChatView from "../ChatView";
+import { WorkspaceChromeHideButton } from "../WorkspaceChromeHideButton";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { AppearanceToggleButton } from "./AppearanceToggleButton";
@@ -97,6 +99,8 @@ const gridClasses = {
 const stackedRowBoundaries = [0, 1, 2];
 
 function SplitWorkspaceLeadingControls() {
+  const [chromeHidden] = useWorkspaceChromeHidden();
+  if (chromeHidden) return null;
   return (
     <div
       data-split-workspace-controls
@@ -189,7 +193,9 @@ export function SplitThreadWorkspace({
   );
   const panes = slots.filter((slot): slot is Pane => !slot.primary);
   const [openPickerId, setOpenPickerId] = useState<string | null>(null);
-  const [primarySelectorHidden, setPrimarySelectorHidden] = useState(false);
+  const [chromeHidden] = useWorkspaceChromeHidden();
+  if (chromeHidden && openPickerId !== null) setOpenPickerId(null);
+  const visiblePickerId = chromeHidden ? null : openPickerId;
   const primaryPickerId = useId();
   const primarySelectorRef = useRef<HTMLButtonElement>(null);
   const navigate = useNavigate();
@@ -197,7 +203,7 @@ export function SplitThreadWorkspace({
   const paneCount = slots.length as SplitPaneCount;
   const stackedTracks = `--split-stack-${paneCount}` as const;
   const primaryKey = currentThread ? scopedThreadKey(currentThread) : null;
-  const primaryPickerOpen = openPickerId === primarySlot.id;
+  const primaryPickerOpen = visiblePickerId === primarySlot.id;
   const snapEnabled = !standalone && paneCount === 1 && primaryKey !== null;
   const promotions = useComposerDraftStore((store) => store.promotedDraftRedirects);
   const drafts = useComposerDraftStore((store) => store.draftThreadsByThreadKey);
@@ -437,12 +443,7 @@ export function SplitThreadWorkspace({
                     paneNumber: index + 1,
                     pickerId: primaryPickerId,
                     open: primaryPickerOpen,
-                    hidden: primarySelectorHidden,
                     onToggle: () => setOpenPickerId(primaryPickerOpen ? null : primarySlot.id),
-                    onToggleHidden: () => {
-                      closePrimaryPicker();
-                      setPrimarySelectorHidden((hidden) => !hidden);
-                    },
                   },
                   headerClassName: cn(
                     splitPaneChromeClass(index, paneCount),
@@ -528,7 +529,7 @@ export function SplitThreadWorkspace({
                   fillsRow={paneCount === 3 && index === 0}
                   move={moveInfo(pane.id, index)}
                   threads={threads}
-                  pickerOpen={openPickerId === pane.id}
+                  pickerOpen={visiblePickerId === pane.id}
                   onPickerOpenChange={(open) =>
                     setOpenPickerId((current) =>
                       open ? pane.id : current === pane.id ? null : current,
@@ -766,6 +767,7 @@ function SplitPane({
     thread?.title ??
     (!unavailable ? unlistedThread?.title : undefined) ??
     (promoted || draft ? "New thread" : null);
+  const [chromeHidden] = useWorkspaceChromeHidden();
   useThreadContextDrop(dropTarget, null, pickerId, (refs) => {
     if (!blank) return;
     const key = refs
@@ -797,64 +799,67 @@ function SplitPane({
         fillsRow && "@min-[36rem]/split-workspace:col-span-2",
       )}
     >
-      <div
-        data-split-pane-header
-        {...splitPaneChromeAttrs(index, paneCount, {
-          leadingControls: (standalone || paneCount > 1) && index === 0,
-        })}
-        className={cn(
-          splitPaneHeaderClass,
-          splitPaneChromeClass(index, paneCount),
-          (standalone || isElectron) && "drag-region",
-          index === 0 && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
-        )}
-      >
-        {move && !blank && <SplitPaneMoveHandle move={move} title={paneTitle ?? "Thread"} />}
-        <SplitPaneThreadSelector
-          ref={selectorRef}
-          paneNumber={paneNumber}
-          title={paneTitle}
-          pickerId={pickerId}
-          open={pickerOpen}
-          onToggle={() => onPickerOpenChange(!pickerOpen)}
-        />
-        {(standalone && openThreadRef) || (draftId && draft) ? (
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            render={
-              openThreadRef ? (
-                <Link
-                  to="/$environmentId/$threadId"
-                  params={{
-                    environmentId: openThreadRef.environmentId,
-                    threadId: openThreadRef.threadId,
-                  }}
-                  aria-label={`Open pane ${paneNumber} thread in full view`}
-                />
-              ) : draftId ? (
-                <Link
-                  to="/draft/$draftId"
-                  params={{ draftId }}
-                  aria-label={`Open pane ${paneNumber} draft in full view`}
-                />
-              ) : undefined
-            }
-          >
-            <ArrowUpRightIcon />
-          </Button>
-        ) : null}
-        {close ? (
-          <Button
-            size="icon-sm"
-            variant="ghost"
-            aria-label={`Close pane ${paneNumber}`}
-            onClick={close}
-          >
-            <XIcon />
-          </Button>
-        ) : null}
-      </div>
+      {chromeHidden ? null : (
+        <div
+          data-split-pane-header
+          {...splitPaneChromeAttrs(index, paneCount, {
+            leadingControls: (standalone || paneCount > 1) && index === 0,
+          })}
+          className={cn(
+            splitPaneHeaderClass,
+            splitPaneChromeClass(index, paneCount),
+            (standalone || isElectron) && "drag-region",
+            index === 0 && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+          )}
+        >
+          {move && !blank && <SplitPaneMoveHandle move={move} title={paneTitle ?? "Thread"} />}
+          <SplitPaneThreadSelector
+            ref={selectorRef}
+            paneNumber={paneNumber}
+            title={paneTitle}
+            pickerId={pickerId}
+            open={pickerOpen}
+            onToggle={() => onPickerOpenChange(!pickerOpen)}
+          />
+          {(standalone && openThreadRef) || (draftId && draft) ? (
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              render={
+                openThreadRef ? (
+                  <Link
+                    to="/$environmentId/$threadId"
+                    params={{
+                      environmentId: openThreadRef.environmentId,
+                      threadId: openThreadRef.threadId,
+                    }}
+                    aria-label={`Open pane ${paneNumber} thread in full view`}
+                  />
+                ) : draftId ? (
+                  <Link
+                    to="/draft/$draftId"
+                    params={{ draftId }}
+                    aria-label={`Open pane ${paneNumber} draft in full view`}
+                  />
+                ) : undefined
+              }
+            >
+              <ArrowUpRightIcon />
+            </Button>
+          ) : null}
+          {close ? (
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={`Close pane ${paneNumber}`}
+              onClick={close}
+            >
+              <XIcon />
+            </Button>
+          ) : null}
+          {standalone && index === 0 ? <WorkspaceChromeHideButton /> : null}
+        </div>
+      )}
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div
           className={cn("flex min-h-0 flex-1 flex-col", pickerOpen && "invisible")}

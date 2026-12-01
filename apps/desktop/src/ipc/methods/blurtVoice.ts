@@ -5,6 +5,7 @@ import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as Electron from "electron";
+import { BlurtDictationStatus } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -60,14 +61,11 @@ function privateOwned(stats: NodeFS.Stats) {
   );
 }
 
+const blurtSupportPath = (home: string, file: string) =>
+  NodePath.join(home, "Library", "Application Support", "blurt", file);
+
 function readBlurtEndpoint() {
-  const file = NodePath.join(
-    NodeOS.homedir(),
-    "Library",
-    "Application Support",
-    "blurt",
-    "agent-bridge.json",
-  );
+  const file = blurtSupportPath(NodeOS.homedir(), "agent-bridge.json");
   const fd = NodeFS.openSync(
     file,
     NodeFS.constants.O_RDONLY | NodeFS.constants.O_NOFOLLOW | NodeFS.constants.O_NONBLOCK,
@@ -178,6 +176,101 @@ async function openConnection(signal: AbortSignal) {
   }
   throw new Error("Blurt did not open its local voice connection.");
 }
+
+const MODEL_TEXT = /^[\w .:/()+-]{1,80}$/;
+const displayable = (value: unknown) =>
+  typeof value === "string" && MODEL_TEXT.test(value.trim()) ? value.trim() : null;
+
+/** Names the model Blurt dictates with, from its non-secret dictation settings only. */
+export function describeBlurtDictationModel(settings: unknown): string | null {
+  if (typeof settings !== "object" || settings === null) return null;
+  const field = (key: string) => displayable((settings as Record<string, unknown>)[key]);
+  const provider = field("provider");
+  if (provider === "local") {
+    const engine = field("localDictationEngine");
+    if (engine === "whisper") {
+      const model = field("localWhisperModel");
+      return model ? `Whisper ${model} on this Mac` : "Whisper on this Mac";
+    }
+    return engine ? `${engine} on this Mac` : "On this Mac";
+  }
+  const model = field("model");
+  return model && provider ? `${model} via ${provider}` : model;
+}
+
+function readJsonFile(path: string, maxBytes: number): unknown {
+  const fd = NodeFS.openSync(
+    path,
+    NodeFS.constants.O_RDONLY | NodeFS.constants.O_NOFOLLOW | NodeFS.constants.O_NONBLOCK,
+  );
+  try {
+    const info = NodeFS.fstatSync(fd);
+    if (!info.isFile() || info.uid !== process.getuid?.() || info.size > maxBytes)
+      throw new Error("Unreadable Blurt file.");
+    return JSON.parse(NodeFS.readFileSync(fd, "utf8"));
+  } finally {
+    NodeFS.closeSync(fd);
+  }
+}
+
+/** Reads Blurt's public files without launching it; never touches its secrets. */
+export function readBlurtDictationStatus(
+  home: string,
+  apps = ["/Applications/Blurt.app", NodePath.join(home, "Applications", "Blurt.app")],
+): BlurtDictationStatus {
+  let endpoint: unknown;
+  try {
+    endpoint = readJsonFile(blurtSupportPath(home, "agent-bridge.json"), 4_096);
+  } catch {
+    endpoint = undefined;
+  }
+  const installed = endpoint !== undefined || apps.some((app) => NodeFS.existsSync(app));
+  if (!installed)
+    return {
+      available: false,
+      reason: "not-installed",
+      message: "Install the Blurt Mac app to transcribe with Blurt.",
+    };
+  if (
+    typeof endpoint === "object" &&
+    endpoint !== null &&
+    !(
+      "ideVoiceToken" in endpoint &&
+      typeof endpoint.ideVoiceToken === "string" &&
+      endpoint.ideVoiceToken.length > 0
+    )
+  )
+    return {
+      available: false,
+      reason: "outdated",
+      message: "Update Blurt to a version that supports IDE voice mode.",
+    };
+  let model: string | null = null;
+  try {
+    const config = readJsonFile(blurtSupportPath(home, "config.json"), 1_000_000);
+    if (typeof config === "object" && config !== null && "settings" in config)
+      model = describeBlurtDictationModel(config.settings);
+  } catch {
+    model = null;
+  }
+  return { available: true, model };
+}
+
+export const getBlurtDictationStatus = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.GET_BLURT_DICTATION_STATUS_CHANNEL,
+  payload: Schema.Void,
+  result: BlurtDictationStatus,
+  handler: Effect.fn("desktop.ipc.blurtVoice.dictationStatus")(function* () {
+    const platform = yield* HostProcess.Platform;
+    if (platform !== "darwin")
+      return {
+        available: false as const,
+        reason: "unsupported-platform" as const,
+        message: "Blurt transcription needs the IDE desktop app on macOS.",
+      };
+    return yield* Effect.sync(() => readBlurtDictationStatus(NodeOS.homedir()));
+  }),
+});
 
 export const openBlurtVoice = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.OPEN_BLURT_VOICE_CHANNEL,

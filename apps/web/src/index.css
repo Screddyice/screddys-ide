@@ -127,6 +127,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --workspace-native-controls-inset: 0px;
   --workspace-titlebar-control-size: 1.75rem;
   --workspace-titlebar-control-gap: 0.75rem;
+  --workspace-chrome-hide-inset: calc(var(--workspace-titlebar-control-size) + 0.5rem);
   --workspace-titlebar-scroll-fade-height: 1.5rem;
   --chat-content-max-width: 46rem;
   --thread-details-panel-width: 17.5rem;
@@ -392,6 +393,63 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
   @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
     background: var(--background) !important;
+  }
+}
+
+@utility pr-workspace-page-chrome {
+  padding-right: calc(var(--workspace-gutter-end) + var(--workspace-chrome-hide-inset));
+}
+
+@utility pr-workspace-page-chrome-native {
+  padding-right: calc(var(--workspace-native-controls-inset) + var(--workspace-chrome-hide-inset));
+}
+
+@utility chrome-glass-button {
+  background: color-mix(in srgb, var(--background) 58%, transparent);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
+  border: 1px solid color-mix(in srgb, var(--color-white) 52%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 62%),
+    inset 0 -1px 0 rgb(255 255 255 / 8%),
+    0 0 0 4px rgb(255 255 255 / 8%),
+    0 1px 2px rgb(0 0 0 / 10%),
+    0 8px 20px rgb(0 0 0 / 16%);
+  transition:
+    background-color 120ms ease,
+    box-shadow 120ms ease,
+    scale 120ms ease;
+
+  &:hover {
+    background: color-mix(in srgb, var(--background) 72%, transparent);
+  }
+
+  &:active {
+    scale: 0.94;
+    background: color-mix(in srgb, var(--background) 80%, transparent);
+  }
+
+  @variant dark {
+    background: color-mix(in srgb, var(--background) 42%, transparent);
+    border-color: color-mix(in srgb, var(--color-white) 22%, transparent);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 18%),
+      inset 0 -1px 0 rgb(0 0 0 / 25%),
+      0 0 0 4px rgb(0 0 0 / 18%),
+      0 1px 2px rgb(0 0 0 / 45%),
+      0 10px 24px rgb(0 0 0 / 40%);
+
+    &:hover {
+      background: color-mix(in srgb, var(--background) 58%, transparent);
+    }
+
+    &:active {
+      background: color-mix(in srgb, var(--background) 70%, transparent);
+    }
+  }
+
+  @supports not ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+    background: var(--background);
   }
 }
 

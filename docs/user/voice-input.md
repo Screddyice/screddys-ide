@@ -24,6 +24,11 @@ Set it back to **Off** at any time; a recording in progress is discarded.
 If the chosen environment goes offline, voice input waits for it. T3 Code never
 substitutes another environment.
 
+In the desktop app on macOS, **Blurt** (under **On this Mac**) sends dictation to the
+Blurt Mac app instead. Blurt records the take and transcribes it with whatever model
+its own dictation uses; audio stays on this Mac. Blurt ends the take when you stop
+talking. If Blurt is missing or too old, the option explains why and can't be chosen.
+
 For cloud dictation, choose **OpenAI** or **Grok Voice Transcribe** via the environment
 you want to use. If it needs a key, enter one and choose **Save and enable**.
 You can also choose a [secret provider](secrets.md) instead of **Value** and enter a

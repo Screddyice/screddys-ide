@@ -14,6 +14,7 @@ import { AdvertisedEndpoint } from "./remoteAccess.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
 import { type ClientSettings, type QuitConfirmationMode, SnapShotShortcut } from "./settings.ts";
 import type { EditorId } from "./editor.ts";
+import type { BlurtDictationStatus } from "./speech.ts";
 import { KeybindingShortcut, type PreviewForwardedShortcut } from "./keybindings.ts";
 
 import type {
@@ -1496,6 +1497,7 @@ export interface DesktopBridge {
     request: { action: "listen" } | { action: "speak"; text: string };
   }) => Promise<{ ok: true } | { text: string } | { error: string }>;
   closeBlurtVoice?: (id: string) => Promise<void>;
+  getBlurtDictationStatus?: () => Promise<BlurtDictationStatus>;
   /** Reads http(s) media in the main process, outside renderer CORS and CSP; null on network failure. */
   readMedia: (url: string) => Promise<DesktopMediaRead | null>;
   openSystemSettings: (pane: SystemSettingsPane) => Promise<boolean>;

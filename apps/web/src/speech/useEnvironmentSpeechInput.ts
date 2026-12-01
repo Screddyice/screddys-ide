@@ -37,6 +37,7 @@ import {
 } from "../hooks/useSettings";
 import { useEnvironment } from "../state/environments";
 import { useEnvironmentScope, usePreparedConnection } from "../state/session";
+import { blurtDictationBridge, createBlurtVoiceInputPlatform } from "./blurtVoiceInput";
 import { createBrowserVoiceInputPlatform } from "./browserVoiceInput";
 import { preferredSpeechLanguages } from "./preferredSpeechLanguages";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
@@ -116,7 +117,11 @@ export function useVoiceTranscriptionDestination() {
   const hydrated = useClientSettingsHydrated();
   const choice = useAudioChoice();
   const grant = choice === "off" ? null : choice;
-  const environmentId = hydrated && grant ? grant.destination.environmentId : null;
+  const blurt = hydrated && grant?.destination.kind === "blurt";
+  const environmentId =
+    hydrated && grant && grant.destination.kind !== "blurt"
+      ? grant.destination.environmentId
+      : null;
   const environment = useEnvironment(environmentId);
   const connection = Option.getOrNull(usePreparedConnection(environmentId));
   const canDictate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -129,12 +134,14 @@ export function useVoiceTranscriptionDestination() {
     ] === true;
   return {
     ...(hydrated && choice === null ? { offerFirstRunSetup: true } : {}),
+    blurt,
     environmentId,
     ...(provider ? { cloudProvider: provider } : {}),
     ...(model ? { cloudModel: model } : {}),
     grantId: grant?.id ?? null,
-    label:
-      provider && environment
+    label: blurt
+      ? "Blurt"
+      : provider && environment
         ? `${CLOUD_SPEECH_LABELS[provider]} via ${environment.label}`
         : (environment?.label ?? null),
     prepared: supported && canDictate ? connection : null,
@@ -148,6 +155,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const grantId = destination.grantId;
   const cloudProvider = destination.cloudProvider;
   const cloudModel = destination.cloudModel;
+  const blurt = destination.blurt ? blurtDictationBridge() : null;
   const draftCapabilities = useEnvironment(input.environmentId)?.serverConfig?.environment
     .capabilities;
   const originatingConnection = Option.getOrNull(usePreparedConnection(input.environmentId));
@@ -226,7 +234,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the recording controller bound to the consented destination; it is disposed with the consent
   useEffect(() => {
-    if (!prepared || !grantId || typeof navigator === "undefined") return;
+    if ((!prepared && !blurt) || !grantId || typeof navigator === "undefined") return;
     const hasAudioConsent = bindAudioGrant(grantId);
     let disposed = false;
     let controller: VoiceInputController;
@@ -256,56 +264,66 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         revision: draftRevisionRef.current.revision,
       };
     };
-    const platform = createBrowserVoiceInputPlatform({
-      prepared,
-      cloudProvider,
-      cloudModel,
-      hasAudioConsent,
-      getTranscriptionOptions: (): SpeechTranscriptionOptions => {
-        const {
-          clientSettings: settings,
-          projectWords: project,
-          input: current,
-        } = latestRef.current;
-        const cleanupGrant = current.cleanup === false ? null : readCleanupGrant();
-        const cleanupEnabled = cleanupGrant !== null;
-        const cue =
-          cleanupEnabled && latestRef.current.cleanupPrepared ? settings.speechCorrectionWord : "";
-        const speechCustomWords = resolveSpeechVocabulary({
-          personal: settings.speechCustomWords,
-          project,
-          hints: [cue, current.projectName ?? ""],
+    const platform = blurt
+      ? createBlurtVoiceInputPlatform({
+          bridge: blurt,
+          hasAudioConsent,
+          onTakeEnded: () => {
+            if (!disposed && controller.currentState.phase === "recording") void controller.stop();
+          },
+        })
+      : createBrowserVoiceInputPlatform({
+          prepared: prepared!,
+          cloudProvider,
+          cloudModel,
+          hasAudioConsent,
+          getTranscriptionOptions: (): SpeechTranscriptionOptions => {
+            const {
+              clientSettings: settings,
+              projectWords: project,
+              input: current,
+            } = latestRef.current;
+            const cleanupGrant = current.cleanup === false ? null : readCleanupGrant();
+            const cleanupEnabled = cleanupGrant !== null;
+            const cue =
+              cleanupEnabled && latestRef.current.cleanupPrepared
+                ? settings.speechCorrectionWord
+                : "";
+            const speechCustomWords = resolveSpeechVocabulary({
+              personal: settings.speechCustomWords,
+              project,
+              hints: [cue, current.projectName ?? ""],
+            });
+            recordingPreferences = {
+              cleanupGrant,
+              environmentId: current.environmentId,
+              cleanup: cleanupEnabled
+                ? {
+                    speechCustomWords,
+                    speechPostProcessingPrompt: settings.speechPostProcessingPrompt,
+                    ...(cue.trim() ? { speechCorrectionWord: cue } : {}),
+                  }
+                : null,
+            };
+            return {
+              speechLanguage: settings.speechLanguage,
+              speechTranslateToEnglish: settings.speechTranslateToEnglish,
+              speechCustomWords,
+              speechRemoveFillerWords: settings.speechRemoveFillerWords,
+              ...(cue.trim() ? { speechCorrectionWord: cue } : {}),
+              speechSilenceFiltering: settings.speechSilenceFiltering,
+            };
+          },
+          getMicrophoneId: () => latestRef.current.clientSettings.voiceMicrophone,
+          onLevel: setLevel,
+          onDurationLimit: () => void controller.stop(),
+          onText: (text) => {
+            if (!disposed) setPreview(text);
+          },
+          onError: (message) => {
+            if (!disposed) void controller.interruptRecording(message);
+          },
         });
-        recordingPreferences = {
-          cleanupGrant,
-          environmentId: current.environmentId,
-          cleanup: cleanupEnabled
-            ? {
-                speechCustomWords,
-                speechPostProcessingPrompt: settings.speechPostProcessingPrompt,
-                ...(cue.trim() ? { speechCorrectionWord: cue } : {}),
-              }
-            : null,
-        };
-        return {
-          speechLanguage: settings.speechLanguage,
-          speechTranslateToEnglish: settings.speechTranslateToEnglish,
-          speechCustomWords,
-          speechRemoveFillerWords: settings.speechRemoveFillerWords,
-          ...(cue.trim() ? { speechCorrectionWord: cue } : {}),
-          speechSilenceFiltering: settings.speechSilenceFiltering,
-        };
-      },
-      getMicrophoneId: () => latestRef.current.clientSettings.voiceMicrophone,
-      onLevel: setLevel,
-      onDurationLimit: () => void controller.stop(),
-      onText: (text) => {
-        if (!disposed) setPreview(text);
-      },
-      onError: (message) => {
-        if (!disposed) void controller.interruptRecording(message);
-      },
-    });
     const postProcess: NonNullable<VoiceInputControllerDependencies["postProcess"]> = (
       transcript,
       options,
@@ -373,7 +391,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       controller.dispose();
       if (controllerRef.current === controller) controllerRef.current = null;
     };
-  }, [prepared, grantId, cloudProvider, cloudModel]);
+  }, [prepared, grantId, cloudProvider, cloudModel, blurt]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- probes the chosen environment's speech status once its connection is available
   useEffect(() => {
@@ -485,8 +503,8 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     const request = ++startRequestRef.current;
     const controller = controllerRef.current;
     const owner = latestRef.current.input.ownerKey;
-    if (!controller || !prepared) return;
-    if (cloudProvider) {
+    if (!controller || (!prepared && !blurt)) return;
+    if (cloudProvider || !prepared) {
       setLevel(0);
       await controller.start();
       return;
@@ -593,15 +611,17 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   const destinationReady =
     grantId === null
       ? Boolean(destination.offerFirstRunSetup) && input.offerSetup !== false
-      : prepared !== null &&
-        (cloudProvider !== undefined ||
-          (status?.prepared === prepared && status.value?.supported !== false));
+      : blurt !== null ||
+        (prepared !== null &&
+          (cloudProvider !== undefined ||
+            (status?.prepared === prepared && status.value?.supported !== false)));
   return {
     available:
       destinationReady &&
-      typeof navigator !== "undefined" &&
-      Boolean(navigator.mediaDevices?.getUserMedia) &&
-      typeof AudioWorkletNode !== "undefined",
+      (blurt !== null ||
+        (typeof navigator !== "undefined" &&
+          Boolean(navigator.mediaDevices?.getUserMedia) &&
+          typeof AudioWorkletNode !== "undefined")),
     status: currentStatus,
     transcriptionEnvironmentId: destination.environmentId,
     transcriptionEnvironmentLabel: destination.label,

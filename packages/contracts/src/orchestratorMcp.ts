@@ -37,6 +37,7 @@ import { hasOnlyPairedSurrogates } from "./threadMetadataMcp.ts";
 import { ThreadTitleRegeneration } from "./threadTitle.ts";
 import {
   OrchestrationV2Actor,
+  OrchestrationV2CheckRole,
   OrchestrationV2CreationSource,
   OrchestrationV2RunStatus,
   OrchestrationV2TurnItemStatus,
@@ -171,6 +172,12 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   target: Schema.optional(OrchestratorMcpTarget),
   title: Schema.optional(OrchestratorMcpTitle),
   role: Schema.optional(OrchestratorMcpTaskRole),
+  checkRole: Schema.optional(
+    OrchestrationV2CheckRole.annotate({
+      description:
+        "Run this task as a hidden Secondary or Third model check. The child thread stays out of the thread list and split panes. When it finishes, only a labeled result is posted back to this chat. Use this instead of creating a visible thread for a second-model review.",
+    }),
+  ),
   isolation: Schema.optional(
     Schema.Literals(["shared", "worktree"]).annotate({
       description:

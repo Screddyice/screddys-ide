@@ -1,4 +1,4 @@
-import { VoiceTranscriptionDestination } from "@t3tools/contracts";
+import { ClientVoiceTranscriptionDestination } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { useSyncExternalStore } from "react";
 import { randomUUID } from "../lib/utils";
@@ -13,7 +13,10 @@ import {
 // Separate keys: a stale window saving ordinary preferences must not restore either grant.
 const AUDIO_KEY = "t3code:voice-audio-grant:v1";
 const CLEANUP_KEY = "t3code:voice-cleanup-grant:v1";
-const Grant = Schema.Struct({ id: Schema.String, destination: VoiceTranscriptionDestination });
+const Grant = Schema.Struct({
+  id: Schema.String,
+  destination: ClientVoiceTranscriptionDestination,
+});
 const AudioGrant = Schema.NullOr(Grant);
 const sameGrant = Schema.toEquivalence(AudioGrant);
 const SavedChoice = Schema.Union([AudioGrant, Schema.Literal("off")]);
@@ -62,12 +65,12 @@ function replaceChoice(choice: AudioChoice, previous = readChoice()) {
     window.localStorage.removeItem(savedKey(old.id));
 }
 
-export function chooseAudioDestination(destination: VoiceTranscriptionDestination | null) {
+export function chooseAudioDestination(destination: ClientVoiceTranscriptionDestination | null) {
   replaceChoice(destination ? { id: randomUUID(), destination } : "off");
 }
 
 export function pendingCloudAudioChoice(
-  destination: Extract<VoiceTranscriptionDestination, { kind: "cloud" }>,
+  destination: Extract<ClientVoiceTranscriptionDestination, { kind: "cloud" }>,
 ) {
   const choice = readChoice();
   const pending = { id: randomUUID(), destination };
