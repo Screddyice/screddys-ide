@@ -149,6 +149,7 @@ function makeFakeBrowserWindow() {
     send: webContents.send,
     setZoomLevel: webContents.setZoomLevel,
     setWindowButtonPosition: window.setWindowButtonPosition,
+    getURL: webContents.getURL,
     setBackgroundThrottling: webContents.setBackgroundThrottling,
     setAutoHideCursor: window.setAutoHideCursor,
     setFullScreen: window.setFullScreen,
@@ -646,6 +647,102 @@ describe("DesktopWindow", () => {
           ),
         );
       }),
+  );
+
+  it.effect("shows the macOS window when the document finishes if ready-to-show never fires", () =>
+    Effect.gen(function* () {
+      const fake = makeFakeBrowserWindow();
+      fake.getURL.mockReturnValue(getDesktopUrl(true));
+      const createCount = yield* Ref.make(0);
+      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+      const reveal = vi.fn();
+      const painted = Promise.withResolvers<void>();
+      yield* Effect.gen(function* () {
+        const windows = yield* DesktopWindow.DesktopWindow;
+        yield* windows.ensureMain;
+        assert.equal(reveal.mock.calls.length, 0);
+        assert.equal(fake.setWindowButtonPosition.mock.calls.length, 0);
+        fake.webContentsListeners.get("did-finish-load")?.();
+        yield* Effect.promise(() => painted.promise);
+        assert.equal(reveal.mock.calls.length, 1);
+        assert.equal(fake.setWindowButtonPosition.mock.calls.length, 1);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            window: fake.window,
+            createCount,
+            mainWindow,
+            onReveal: () => {
+              reveal();
+              painted.resolve();
+            },
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("shows the window when the main frame fails to load", () =>
+    Effect.gen(function* () {
+      const fake = makeFakeBrowserWindow();
+      const createCount = yield* Ref.make(0);
+      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+      const reveal = vi.fn();
+      const painted = Promise.withResolvers<void>();
+      yield* Effect.gen(function* () {
+        const windows = yield* DesktopWindow.DesktopWindow;
+        yield* windows.ensureMain;
+        const fail = fake.webContentsListeners.get("did-fail-load");
+        if (!fail) return yield* Effect.die("did-fail-load listener was not registered");
+        fail({}, -6, "ERR_FILE_NOT_FOUND", "screddys-ide://app/missing", false);
+        assert.equal(reveal.mock.calls.length, 0);
+        fail({}, -6, "ERR_FILE_NOT_FOUND", "screddys-ide://app/", true);
+        yield* Effect.promise(() => painted.promise);
+        assert.equal(reveal.mock.calls.length, 1);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            window: fake.window,
+            createCount,
+            mainWindow,
+            onReveal: () => {
+              reveal();
+              painted.resolve();
+            },
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("shows the window when the hidden renderer never paints", () =>
+    Effect.gen(function* () {
+      const fake = makeFakeBrowserWindow();
+      const createCount = yield* Ref.make(0);
+      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+      const reveal = vi.fn();
+      const painted = Promise.withResolvers<void>();
+      yield* Effect.gen(function* () {
+        const windows = yield* DesktopWindow.DesktopWindow;
+        yield* windows.ensureMain;
+        assert.equal(reveal.mock.calls.length, 0);
+        yield* TestClock.adjust(DesktopWindow.MAIN_WINDOW_REVEAL_FALLBACK_MS);
+        yield* Effect.promise(() => painted.promise);
+        assert.equal(reveal.mock.calls.length, 1);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            window: fake.window,
+            createCount,
+            mainWindow,
+            onReveal: () => {
+              reveal();
+              painted.resolve();
+            },
+          }),
+        ),
+      );
+    }),
   );
 
   it.effect("leaves Cmd+W to the renderer and blocks repeated presses", () =>

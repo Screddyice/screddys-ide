@@ -132,3 +132,22 @@ export function buildProjectPickerChoices<T extends ProjectPickerSource>(
   }
   return choices;
 }
+
+/**
+ * Projects offered by the main New thread chooser: the same scratch, observer, and
+ * temporary workspaces the split-pane chooser hides stay out. The project you are in
+ * stays, so the chooser can still mark it as current.
+ */
+export function newThreadChooserProjects<T extends { readonly workspaceRoot: string }>(
+  projects: readonly T[],
+  options: {
+    readonly isScratch: (project: T) => boolean;
+    readonly isCurrent: (project: T) => boolean;
+  },
+): T[] {
+  return projects.filter(
+    (project) =>
+      !options.isScratch(project) &&
+      (options.isCurrent(project) || !isIncidentalProjectWorkspace(project.workspaceRoot)),
+  );
+}
