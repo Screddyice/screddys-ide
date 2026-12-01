@@ -44,6 +44,7 @@ import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "../../hooks/useSettings";
+import { WorkspaceChromeHideButton } from "../WorkspaceChromeHideButton";
 import { AppearanceToggleButton } from "./AppearanceToggleButton";
 import { SplitContext, SplitThreadButton } from "./SplitThreadButton";
 import { PrimarySplitPaneMoveContext, SplitPaneMoveHandle } from "./SplitPaneMoveHandle";
@@ -281,6 +282,7 @@ export const ChatHeader = memo(function ChatHeader({
       >
         {movePane && <SplitPaneMoveHandle move={movePane} title={activeThreadTitle} />}
         {titleEditor || splitPaneControls}
+        <WorkspaceChromeHideButton />
         {parentThreadLink ? (
           <Button
             variant="ghost"
@@ -438,10 +440,13 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
-      {splitWorkspaceHasTitlebar ? null : (
+      {splitWorkspaceHasTitlebar ? (
+        <WorkspaceChromeHideButton />
+      ) : (
         <div className="flex shrink-0 items-center gap-1">
           <SplitThreadButton />
           <AppearanceToggleButton />
+          <WorkspaceChromeHideButton />
         </div>
       )}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}

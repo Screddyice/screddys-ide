@@ -1,4 +1,4 @@
-import { ChevronDownIcon, EyeIcon, EyeOffIcon } from "lucide-react";
+import { ChevronDownIcon } from "lucide-react";
 import { createContext, type ReactNode, type Ref } from "react";
 
 import { Button } from "../ui/button";
@@ -50,10 +50,7 @@ interface SplitPaneThreadSelectorProps {
   readonly ref?: Ref<HTMLButtonElement>;
 }
 
-interface PrimarySplitPaneControlsProps extends SplitPaneThreadSelectorProps {
-  readonly hidden: boolean;
-  readonly onToggleHidden: () => void;
-}
+type PrimarySplitPaneControlsProps = SplitPaneThreadSelectorProps;
 
 export const PrimarySplitPaneSelectorContext = createContext<{
   readonly controls: Omit<PrimarySplitPaneControlsProps, "title">;
@@ -65,26 +62,8 @@ export const PrimarySplitPaneSelectorContext = createContext<{
   };
 } | null>(null);
 
-export function PrimarySplitPaneControls({
-  hidden,
-  onToggleHidden,
-  ...selector
-}: PrimarySplitPaneControlsProps) {
-  const visibilityLabel = hidden ? "Show primary thread selector" : "Hide primary thread selector";
-  return (
-    <>
-      {hidden ? <div className="flex-1" /> : <SplitPaneThreadSelector {...selector} />}
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label={visibilityLabel}
-        title={visibilityLabel}
-        onClick={onToggleHidden}
-      >
-        {hidden ? <EyeIcon aria-hidden /> : <EyeOffIcon aria-hidden />}
-      </Button>
-    </>
-  );
+export function PrimarySplitPaneControls(selector: PrimarySplitPaneControlsProps) {
+  return <SplitPaneThreadSelector {...selector} />;
 }
 
 export function SplitPaneThreadSelector({
