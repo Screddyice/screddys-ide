@@ -97,6 +97,8 @@ const DEVELOPMENT_LOAD_RETRY_DELAYS_MS = [100, 250, 500, 1_000, 2_000] as const;
 const RENDERER_RECOVERY_RELOAD_DELAY_MS = 500;
 const RENDERER_RECOVERY_MAX_ATTEMPTS = 3;
 const RENDERER_RECOVERY_WINDOW_MS = 60_000;
+/** Show anyway if the hidden window never paints. Electron can drop that first frame. */
+export const MAIN_WINDOW_REVEAL_FALLBACK_MS = 2_000;
 const DEVELOPMENT_RETRYABLE_LOAD_ERROR_CODES = new Set([-2, -7, -9, -102, -105, -106, -118]);
 
 type WindowTitleBarOptions = Pick<
@@ -816,6 +818,8 @@ export const make = Effect.gen(function* () {
       return retryInMs;
     };
 
+    // Assigned once revealWhenReady exists. Listeners only run after that.
+    let markRendererReady = () => {};
     window.webContents.on("did-finish-load", () => {
       if (
         environment.isDevelopment &&
@@ -829,7 +833,9 @@ export const make = Effect.gen(function* () {
       clearDevelopmentLoadRetry();
       developmentLoadRetryIndex = 0;
       window.setTitle(environment.displayName);
-      if (environment.platform === "darwin") syncMacosWindowButtons(window);
+      // Traffic-light geometry while still hidden can drop the first macOS frame,
+      // so ready-to-show never fires. Reveal first; move the buttons after show.
+      markRendererReady();
     });
     window.webContents.on(
       "did-fail-load",
@@ -855,6 +861,8 @@ export const make = Effect.gen(function* () {
             ...(retryInMs === undefined ? {} : { retryInMs }),
           }),
         );
+        // A failed document never reaches ready-to-show. Show the window anyway.
+        markRendererReady();
       },
     );
     window.webContents.on("render-process-gone", (_event, details) => {
@@ -892,9 +900,6 @@ export const make = Effect.gen(function* () {
     });
 
     const revealSubscribers: RevealSubscription[] = [(fire) => window.once("ready-to-show", fire)];
-    if (environment.platform === "linux") {
-      revealSubscribers.push((fire) => window.webContents.once("did-finish-load", fire));
-    }
     let rendererReady = false;
     let firstRevealComplete = false;
     const revealWhenReady = Effect.gen(function* () {
@@ -910,17 +915,29 @@ export const make = Effect.gen(function* () {
       window.webContents.setBackgroundThrottling(true);
       if (persistedSettings.mainWindowMaximized) window.maximize();
       yield* electronWindow.reveal(window);
+      if (environment.platform === "darwin") syncMacosWindowButtons(window);
       yield* dismissConnectingSplash;
     });
     pendingMainReveals.set(window, revealWhenReady);
-    bindFirstRevealTrigger(revealSubscribers, () => {
+    markRendererReady = () => {
       rendererReady = true;
       void runPromise(revealWhenReady);
-    });
+    };
+    bindFirstRevealTrigger(revealSubscribers, markRendererReady);
 
     // Desktop IPC only answers the main window, so register it before its renderer can call in.
     yield* electronWindow.setMain(window);
     loadApplication();
+    // ready-to-show is skipped when the hidden window's first frame is dropped.
+    runFork(
+      Effect.sleep(MAIN_WINDOW_REVEAL_FALLBACK_MS).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            if (!firstRevealComplete && !window.isDestroyed()) markRendererReady();
+          }),
+        ),
+      ),
+    );
     if (environment.isDevelopment) {
       window.webContents.openDevTools({ mode: "detach" });
     }
