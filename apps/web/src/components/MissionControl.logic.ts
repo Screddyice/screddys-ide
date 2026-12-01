@@ -131,40 +131,46 @@ const agentSyncProviders: Partial<
   claude: ["claude", "Claude Code"],
   codex: ["openai", "Codex"],
   cursor: ["cursor", "Cursor"],
+  grok: ["grok", "Grok Build"],
 };
 
 /**
- * Agents working outside Screddy. Claude Code, Codex and Cursor are the Agent Sync sessions the
- * Usage page lists, minus those running Screddy's own threads; the desktop feeds add only the
- * sources no hook covers (Grok Build, the cloud accounts and NEBOS).
+ * Agents working outside Screddy. Claude Code, Codex, Cursor and Grok Build are the Agent Sync
+ * sessions the Usage page lists, minus those running Screddy's own threads. Desktop feeds add
+ * sources no hook covers. A Grok session the hooks already reported is not listed again from
+ * its local history.
  */
 export function outsideAgentRows(
   desktopRows: readonly MissionControlAgentRow[],
   environments: Parameters<typeof agentSessionList>[0],
 ): MissionControlAgentRow[] {
-  const synced = (agentSessionList(environments)?.rows ?? []).flatMap(
-    (row): MissionControlAgentRow[] => {
-      const provider = agentSyncProviders[row.provider];
-      if (!provider || row.screddyThread) return [];
-      return [
-        {
-          id: `agent-sync:${row.key}`,
-          provider: provider[0],
-          source: `${provider[1]} · ${row.environment}`,
-          title: row.project,
-          detail: [row.model, `${row.turns} ${row.turns === 1 ? "turn" : "turns"}`]
-            .filter(Boolean)
-            .join(" · "),
-          status: row.state === "working" ? "running" : "recent",
-          updatedAt: row.lastEventAt,
-          url: null,
-        },
-      ];
-    },
+  const syncedRows = agentSessionList(environments)?.rows ?? [];
+  const syncedGrokIds = new Set(
+    syncedRows.filter((row) => row.provider === "grok").map((row) => row.sessionId),
   );
-  const uncovered = desktopRows.filter(
-    (row) => !AGENT_SYNC_COVERED.some((prefix) => row.id.startsWith(prefix)),
-  );
+  const synced = syncedRows.flatMap((row): MissionControlAgentRow[] => {
+    const provider = agentSyncProviders[row.provider];
+    if (!provider || row.screddyThread) return [];
+    return [
+      {
+        id: `agent-sync:${row.key}`,
+        provider: provider[0],
+        source: `${provider[1]} · ${row.environment}`,
+        title: row.project,
+        detail: [row.model, `${row.turns} ${row.turns === 1 ? "turn" : "turns"}`]
+          .filter(Boolean)
+          .join(" · "),
+        status: row.state === "working" ? "running" : "recent",
+        updatedAt: row.lastEventAt,
+        url: null,
+      },
+    ];
+  });
+  const uncovered = desktopRows.filter((row) => {
+    if (AGENT_SYNC_COVERED.some((prefix) => row.id.startsWith(prefix))) return false;
+    if (!row.id.startsWith("grok-local:")) return true;
+    return !syncedGrokIds.has(row.id.slice("grok-local:".length));
+  });
   return [...uncovered, ...synced];
 }
 

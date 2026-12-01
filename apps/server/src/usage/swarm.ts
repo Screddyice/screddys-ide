@@ -1,7 +1,7 @@
 import type { SwarmRoute, UsageProviderKind } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { isPeerReviewFolder, type AgentSyncEvent } from "./agentSync.ts";
+import { isPeerReviewFolder, providerFromSyncEvent, type AgentSyncEvent } from "./agentSync.ts";
 
 /** Rates cover this much of the recent past; long enough to span a reply, short enough to feel live. */
 export const SWARM_WINDOW_MS = 30_000;
@@ -26,16 +26,6 @@ export interface SwarmCandidate {
 }
 
 const nonEmpty = (value: string | undefined) => (value?.trim() ? value.trim() : null);
-
-/**
- * Grok Build reuses Claude Code's hooks, so Agent Sync records its sessions as `claude`; its
- * transcripts live under `.grok`.
- */
-function swarmProvider(event: Pick<AgentSyncEvent, "provider" | "transcriptPath">) {
-  const path = event.transcriptPath ?? "";
-  if (/[/\\]\.grok[/\\]/u.test(path)) return "grok" as const;
-  return event.provider;
-}
 
 /**
  * Agent Sync sessions whose latest turn started and has not stopped, plus sessions whose turn
@@ -76,7 +66,10 @@ export function workingSwarmSessions(
     }
     if (isPeerReviewFolder(cwd)) continue;
     working.push({
-      provider: swarmProvider({ provider: last.provider, transcriptPath: transcriptPath ?? "" }),
+      provider: providerFromSyncEvent({
+        provider: last.provider,
+        transcriptPath: transcriptPath ?? "",
+      }),
       sessionId: last.sessionId,
       startedAtMs: list[0]!.at,
       lastEventMs: last.at,

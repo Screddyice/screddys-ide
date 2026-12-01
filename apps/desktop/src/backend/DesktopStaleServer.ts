@@ -35,14 +35,31 @@ const kept: TakeOverResult = { _tag: "Kept" };
 /** About ten seconds at the real pause: a server gets that long to shut down and free the lock. */
 const EXIT_CHECKS = 100;
 
+const directoryPrefix = (dir: string) =>
+  dir.endsWith("/") || dir.endsWith("\\") ? dir : `${dir}/`;
+
+/** The app bundle's server, or this home's background-service runtime. Nothing else. */
+function commandIsOwnServer(
+  command: string,
+  backendEntryPath: string,
+  serviceRuntimeDir: string,
+): boolean {
+  if (backendEntryPath.length > 0 && command.includes(backendEntryPath)) return true;
+  if (serviceRuntimeDir.length === 0) return false;
+  const prefix = directoryPrefix(serviceRuntimeDir);
+  const windowsPrefix = directoryPrefix(serviceRuntimeDir.replaceAll("/", "\\"));
+  return command.includes(prefix) || command.includes(windowsPrefix);
+}
+
 /**
- * A server that outlives the app (a launchd background service) owns the data folder's lock, and
- * the app's own server cannot start beside it. Opening the app takes over: it stops a live server
- * that this install's entry point started, whatever version it runs, and waits for it to exit. The
- * service starts it again once the app quits. A server from any other program is never touched.
+ * A launchd background service owns the data folder until the app opens. Takeover stops a live
+ * server this install started, from the app bundle or this home's service runtime, and waits for
+ * it to exit. The service starts again once the app quits. Any other program is left alone.
  */
 export const takeOverLocalServer = Effect.fn("desktop.staleServer.takeOver")(function* (input: {
   readonly backendEntryPath: string;
+  /** `<T3 home>/runtime/versions`, where the background service runs `t3`. Empty skips that check. */
+  readonly serviceRuntimeDir?: string;
   readonly probe: StaleServerProbe;
 }) {
   const contents = yield* input.probe.readRuntimeState;
@@ -52,7 +69,10 @@ export const takeOverLocalServer = Effect.fn("desktop.staleServer.takeOver")(fun
   const { pid, serverVersion } = state.value;
   if (!(yield* input.probe.isAlive(pid))) return kept;
   const command = yield* input.probe.commandOf(pid);
-  if (command === undefined || !command.includes(input.backendEntryPath)) {
+  if (
+    command === undefined ||
+    !commandIsOwnServer(command, input.backendEntryPath, input.serviceRuntimeDir ?? "")
+  ) {
     return { _tag: "Foreign", pid } satisfies TakeOverResult;
   }
   yield* input.probe.terminate(pid);
@@ -130,7 +150,8 @@ const commandOf = (pid: number) =>
   Effect.callback<string | undefined>((resume) => {
     NodeChildProcess.execFile(
       "ps",
-      ["-o", "command=", "-p", String(pid)],
+      // Without -ww, macOS ps cuts the command at the terminal width and the entry path is lost.
+      ["-ww", "-o", "command=", "-p", String(pid)],
       { timeout: 2_000 },
       (error, stdout) => resume(Effect.succeed(error ? undefined : stdout.trim() || undefined)),
     );
@@ -156,6 +177,7 @@ export const takeOverLocalServerForThisApp = Effect.fn("desktop.staleServer.forT
     const runtimeStatePath = environment.path.join(environment.stateDir, "server-runtime.json");
     const result = yield* takeOverLocalServer({
       backendEntryPath: environment.backendEntryPath,
+      serviceRuntimeDir: environment.path.join(environment.baseDir, "runtime", "versions"),
       probe: {
         readRuntimeState: fileSystem
           .readFileString(runtimeStatePath)

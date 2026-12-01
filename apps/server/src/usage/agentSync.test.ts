@@ -109,6 +109,29 @@ describe("agentSessions", () => {
     ]);
   });
 
+  it("names Grok Build sessions that arrive through Claude's hooks", () => {
+    const sessions = agentSessions(
+      [
+        event("g", "promptSubmit", 2, {
+          transcriptPath: "/Users/me/.grok/sessions/repo/g/updates.jsonl",
+          cwd: "/repo",
+        }),
+        event("plain", "promptSubmit", 3, {
+          transcriptPath: "/Users/me/.claude/projects/p/c.jsonl",
+        }),
+        event("windows", "stop", 4, {
+          transcriptPath: "C:\\Users\\me\\.grok\\sessions\\s\\updates.jsonl",
+        }),
+      ],
+      NOW,
+    );
+    expect(sessions.map(({ sessionId, provider }) => [sessionId, provider])).toEqual([
+      ["g", "grok"],
+      ["plain", "claude"],
+      ["windows", "grok"],
+    ]);
+  });
+
   it("keeps a Claude and a Cursor session with the same id apart", () => {
     const sessions = agentSessions(
       [event("same", "stop", 1), event("same", "stop", 2, { provider: "cursor" })],

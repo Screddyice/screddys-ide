@@ -248,6 +248,29 @@ describe("scan cache round trip", () => {
     },
   );
 
+  it("re-parses Grok transcripts cached before prompt ids stayed unique across resumes", () => {
+    const original = cacheWith([["/claude.jsonl", 100, [record()]]]);
+    original.set("/grok.jsonl", {
+      size: 40,
+      mtimeMs: 300,
+      provider: "grok",
+      records: [record({ provider: "grok", model: "grok-4.5-build", dedupeKey: "s:p:grok" })],
+      tailRecords: [],
+      malformedRecords: 0,
+      position: position({ resumeOffset: 30, guardLength: 30, guardHash: 123 }),
+    });
+    const encoded = parse(makeScanCacheWriter()(original, {}));
+    const restored = decodeScanCache({ ...encoded, version: 11 }, TEST_FORMAT_MAP);
+    expect(restored.get("/grok.jsonl")).toMatchObject({
+      size: -1,
+      position: { resumeOffset: 0, guardLength: 0, guardHash: 0, state: null },
+    });
+    expect(restored.get("/claude.jsonl")?.size).toBe(original.get("/claude.jsonl")?.size);
+    const current = decodeScanCache(encoded, TEST_FORMAT_MAP);
+    expect(current.get("/grok.jsonl")?.size).toBe(40);
+    expect(current.get("/grok.jsonl")?.position.resumeOffset).toBe(30);
+  });
+
   it("re-parses a Claude transcript cached before advisor usage was counted", () => {
     const original = cacheWith([["/claude.jsonl", 100, [record()]]]);
     const v9 = { ...parse(makeScanCacheWriter()(original, {})), version: 9 };

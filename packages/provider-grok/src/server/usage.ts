@@ -110,6 +110,12 @@ function parseGrokRecord(parsed: unknown): readonly UsageRecord[] {
   }
   if (timestampMs === null) return [];
 
+  // Prompt ids restart at `t3-xai-prompt-1` when a session resumes, so the id alone
+  // collides across turns. The timestamp keeps those turns apart and still collapses
+  // a second copy of the same completion.
+  const dedupeKey = (model: string) =>
+    promptId === null ? null : `${sessionId}:${promptId}:${timestampMs}:${model}`;
+
   const topLevel = readGrokUsageTotals(usageRecord);
   if (topLevel === null) return [];
 
@@ -136,7 +142,7 @@ function parseGrokRecord(parsed: unknown): readonly UsageRecord[] {
         reportedCostUsd: grokCostTicksToUsd(topLevel.costUsdTicks),
         speed: "standard",
         // No prompt id means we cannot tell two same-second updates apart.
-        dedupeKey: promptId === null ? null : `${sessionId}:${promptId}:grok`,
+        dedupeKey: dedupeKey("grok"),
       },
     ];
   }
@@ -174,7 +180,7 @@ function parseGrokRecord(parsed: unknown): readonly UsageRecord[] {
       totals,
       reportedCostUsd,
       speed: "standard",
-      dedupeKey: promptId === null ? null : `${sessionId}:${promptId}:${entry.model}`,
+      dedupeKey: dedupeKey(entry.model),
     });
   }
   return results;
