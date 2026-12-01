@@ -37,8 +37,14 @@ async function readMarker(file, now) {
   }
 }
 
-// Screddy's menu bar shows Token Monitor's numbers from this file (tokenMonitorSection.ts).
-const snapshotEveryMs = 30000;
+// Screddy's menu bar and Agent Swarm read Token Monitor's live rate from this file.
+// The rate is rewritten every few seconds; today's totals stay on the slower pass.
+const snapshotEveryMs = 2000;
+const totalsEveryMs = 30000;
+// A host data.query has no deadline of its own. Token Monitor also stops a backend
+// until the user restarts it if this process throws, so a hung query must time out
+// inside the tick instead of freezing the file or escaping the interval.
+const queryTimeoutMs = 8000;
 const finite = (value) => (typeof value === "number" && Number.isFinite(value) ? value : null);
 const text = (...values) =>
   values
@@ -71,20 +77,68 @@ function limitsFrom(result) {
   });
 }
 
-async function writeSnapshot(host, directory, trayIcon) {
-  const [usage, limits] = await Promise.all(
-    ["usage", "limits"].map((resource) =>
-      host.call("data.query", { resource, period: "today" }).catch(() => null),
-    ),
-  );
-  const snapshot = {
+// Idle keeps Token Monitor's last speed on the row. The speedometer shows 0 for
+// that state, and so does Screddy: a retained speed is not the current rate.
+function liveRateFrom(result) {
+  const row = result?.availability === "available" ? result.rows?.[0] : undefined;
+  const activeAgents =
+    Number.isInteger(row?.activeAgents) && row.activeAgents >= 0 && row.activeAgents <= 10000
+      ? row.activeAgents
+      : null;
+  if (!row || (row.state !== "live" && row.state !== "idle" && row.state !== "unavailable")) {
+    return { state: "unavailable", reason: "missingData", speed: null, burn: null, activeAgents };
+  }
+  if (row.state === "idle") return { state: "idle", reason: null, speed: 0, burn: 0, activeAgents };
+  const speed = finite(row.speed);
+  const burn = finite(row.burn);
+  if (row.state === "live" && speed !== null && speed >= 0) {
+    return {
+      state: "live",
+      reason: null,
+      speed,
+      burn: burn !== null && burn >= 0 ? burn : null,
+      activeAgents,
+    };
+  }
+  const reason =
+    typeof row.reason === "string" && row.reason ? row.reason.slice(0, 40) : "missingData";
+  return { state: "unavailable", reason, speed: null, burn: null, activeAgents };
+}
+
+function settleQuery(host, query, timeoutMs = queryTimeoutMs) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    const timer = setTimeout(() => finish({ ok: false, error: "timed out" }), timeoutMs);
+    timer.unref?.();
+    Promise.resolve()
+      .then(() => host.call("data.query", query))
+      .then((result) => finish({ ok: true, result }))
+      .catch((error) =>
+        finish({ ok: false, error: String(error?.message || error).slice(0, 160) }),
+      );
+  });
+}
+
+function buildSharedSnapshot({ now, trayIcon, today, limits, liveRate, error }) {
+  return {
     version: 1,
-    writtenAt: Date.now(),
-    // While true, Screddy leaves its own SR icon out so this one opens Token Monitor.
+    writtenAt: now,
+    // While true, Screddy knows the speedometer has drawn its menu-bar icon.
     trayIcon,
-    today: todayFrom(usage),
-    limits: limitsFrom(limits),
+    today,
+    limits,
+    liveRate,
+    error,
   };
+}
+
+async function writeSnapshotFile(directory, snapshot) {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const file = join(directory, "snapshot.json");
   const staging = `${file}.${process.pid}.tmp`;
@@ -92,6 +146,9 @@ async function writeSnapshot(host, directory, trayIcon) {
   await rename(staging, file);
 }
 
+exports.liveRateFrom = liveRateFrom;
+exports.settleQuery = settleQuery;
+exports.buildSharedSnapshot = buildSharedSnapshot;
 exports.activate = ({ host, log } = {}) => {
   const configuredHome = process.env.T3CODE_HOME?.trim();
   const home =
@@ -101,14 +158,75 @@ exports.activate = ({ host, log } = {}) => {
   const directory = join(home, "userdata", "computer-use-activity");
   const snapshotDirectory = join(home, "userdata", "token-monitor");
   let trayIcon = false;
-  const share = () =>
-    host?.call
-      ? writeSnapshot(host, snapshotDirectory, trayIcon).catch((error) =>
-          log?.(`Could not share Token Monitor numbers with Screddy: ${error?.message ?? error}`),
-        )
-      : undefined;
+  let today = null;
+  let limits = [];
+  let totalsError = null;
+  let lastTotalsAt = 0;
+  let running = null;
+  let pending = false;
+  async function writeOnce() {
+    const now = Date.now();
+    const refreshTotals = lastTotalsAt === 0 || now - lastTotalsAt >= totalsEveryMs;
+    const rateSettled = await settleQuery(host, { resource: "liveRate" });
+    const liveRate = rateSettled.ok
+      ? liveRateFrom(rateSettled.result)
+      : {
+          state: "unavailable",
+          reason: "queryFailed",
+          speed: null,
+          burn: null,
+          activeAgents: null,
+        };
+    const rateError = rateSettled.ok ? null : `Could not read the live rate (${rateSettled.error})`;
+    if (refreshTotals) {
+      const [usageSettled, limitsSettled] = await Promise.all([
+        settleQuery(host, { resource: "usage", period: "today" }),
+        settleQuery(host, { resource: "limits", period: "today" }),
+      ]);
+      lastTotalsAt = Date.now();
+      const failures = [];
+      if (usageSettled.ok) {
+        const next = todayFrom(usageSettled.result);
+        if (next) today = next;
+        else failures.push("Token Monitor returned no usage total");
+      } else failures.push(`Could not read today's usage (${usageSettled.error})`);
+      if (limitsSettled.ok) limits = limitsFrom(limitsSettled.result);
+      else failures.push(`Could not read plan limits (${limitsSettled.error})`);
+      totalsError = failures.length > 0 ? failures.join("; ") : null;
+    }
+    const error = [rateError, totalsError].filter(Boolean).join("; ") || null;
+    await writeSnapshotFile(
+      snapshotDirectory,
+      buildSharedSnapshot({ now: Date.now(), trayIcon, today, limits, liveRate, error }),
+    );
+  }
+  // One write at a time. A tick that arrives while a query is still settling
+  // runs immediately afterwards, so a slow totals read cannot skip the rate.
+  function share() {
+    if (!host?.call) return undefined;
+    if (running) {
+      pending = true;
+      return running;
+    }
+    running = (async () => {
+      try {
+        do {
+          pending = false;
+          try {
+            await writeOnce();
+          } catch (error) {
+            log?.(`Could not share Token Monitor numbers with Screddy: ${error?.message ?? error}`);
+          }
+        } while (pending);
+      } finally {
+        running = null;
+      }
+    })();
+    return running;
+  }
   void share();
   const timer = setInterval(share, snapshotEveryMs);
+  timer.unref?.();
   return {
     dispose() {
       clearInterval(timer);

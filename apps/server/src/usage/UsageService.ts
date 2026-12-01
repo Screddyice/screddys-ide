@@ -32,6 +32,7 @@ import * as Semaphore from "effect/Semaphore";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { interpretTokenMonitorForSwarm } from "@t3tools/shared/tokenMonitorSnapshot";
 import { formatMalformedUsageWarning } from "@t3tools/shared/usageFormat";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -1234,6 +1235,16 @@ export const make = Effect.gen(function* () {
 
   const readSwarm = Effect.gen(function* () {
     const nowMs = yield* Clock.currentTimeMillis;
+    const snapshotPath = path.join(config.stateDir, "token-monitor", "snapshot.json");
+    const snapshotExists = yield* fileSystem
+      .exists(snapshotPath)
+      .pipe(Effect.orElseSucceed(() => false));
+    // A missing file means Token Monitor is not sharing, so transcripts still apply.
+    // An unreadable file is passed through as empty text and stays unavailable.
+    const snapshotText = snapshotExists
+      ? yield* fileSystem.readFileString(snapshotPath).pipe(Effect.orElseSucceed(() => ""))
+      : null;
+    const tokenMonitor = interpretTokenMonitorForSwarm(snapshotText, nowMs);
     const events = yield* readAgentSyncEvents().pipe(Effect.orElseSucceed(() => null));
     const agents: SwarmAgent[] = [];
     const touched = new Set<string>();
@@ -1360,12 +1371,14 @@ export const make = Effect.gen(function* () {
           }
         : { id: "routing", status: "ok", detail: null },
     ];
+    if (tokenMonitor.source) sources.push(tokenMonitor.source);
     return {
       readAt: isoAt(nowMs),
       windowMs: SWARM_WINDOW_MS,
       agents,
       routes: routes ?? [],
       sources,
+      liveRate: tokenMonitor.liveRate,
     } satisfies SwarmSnapshot;
   }).pipe(swarmLock.withPermit, Effect.withSpan("UsageService.readSwarm"));
 

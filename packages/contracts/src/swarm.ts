@@ -54,7 +54,25 @@ export const SwarmRoute = Schema.Struct({
 });
 export type SwarmRoute = typeof SwarmRoute.Type;
 
-export const SwarmSourceId = Schema.Literals(["agentSync", "claude", "codex", "grok", "routing"]);
+/** Token Monitor's live output rate, the same reading as the speedometer. */
+export const SwarmLiveRate = Schema.Struct({
+  status: Schema.Literals(["measured", "sampling", "unavailable"]),
+  /** Output tok/s. Present only while `measured`, including a measured 0. */
+  tokensPerSecond: Schema.NullOr(Schema.Number),
+  /** Every matched token per second. Null when Token Monitor did not report a burn. */
+  burnTokensPerSecond: Schema.NullOr(Schema.Number),
+  reason: Schema.NullOr(Schema.String),
+});
+export type SwarmLiveRate = typeof SwarmLiveRate.Type;
+
+export const SwarmSourceId = Schema.Literals([
+  "agentSync",
+  "claude",
+  "codex",
+  "grok",
+  "routing",
+  "tokenMonitor",
+]);
 export type SwarmSourceId = typeof SwarmSourceId.Type;
 
 export const SwarmSource = Schema.Struct({
@@ -72,5 +90,10 @@ export const SwarmSnapshot = Schema.Struct({
   /** Routing decisions from the last few minutes, newest first. */
   routes: ForwardCompatibleArray(SwarmRoute),
   sources: ForwardCompatibleArray(SwarmSource),
+  /**
+   * Null when Token Monitor has not written a snapshot, so the view may sum
+   * transcripts. Any other status is Token Monitor's own reading.
+   */
+  liveRate: Schema.NullOr(SwarmLiveRate),
 });
 export type SwarmSnapshot = typeof SwarmSnapshot.Type;

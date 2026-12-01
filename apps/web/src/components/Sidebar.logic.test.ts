@@ -324,6 +324,45 @@ describe("resolveSidebarThreadStatus", () => {
       "waiting",
     );
   });
+
+  it("marks a question or a finished turn with no answer as needs_you and does not recede it", () => {
+    const asking = {
+      ...idle,
+      runtime: { ...runtime, status: "completed" as const },
+      source: {
+        latestVisibleMessage: { role: "assistant" as const, text: "Should I open a PR?" },
+      },
+    };
+    expect(resolveSidebarThreadStatus(asking)).toBe("needs_you");
+    expect(
+      shouldRecedeSidebarThread({
+        status: "needs_you",
+        isUnread: false,
+        isWoke: false,
+        isActive: false,
+        isSelected: false,
+      }),
+    ).toBe(false);
+
+    const silent = {
+      ...idle,
+      runtime: { ...runtime, status: "completed" as const },
+      latestRun: { status: "completed" as const },
+      source: {
+        latestVisibleMessage: { role: "user" as const, text: "Please fix the login bug." },
+      },
+    };
+    expect(resolveSidebarThreadStatus(silent)).toBe("needs_you");
+
+    const approve = {
+      ...idle,
+      runtime: { ...runtime, status: "completed" as const },
+      source: {
+        latestVisibleMessage: { role: "assistant" as const, text: "Please approve the deploy." },
+      },
+    };
+    expect(resolveSidebarThreadStatus(approve)).toBe("needs_you");
+  });
 });
 
 describe("searchSidebarThreads", () => {
@@ -564,6 +603,34 @@ describe("resolveThreadStatusPill", () => {
         },
       }),
     ).toBeNull();
+  });
+
+  it("shows Needs you when the last reply asks a question or the finished turn has no answer", () => {
+    expect(
+      resolveThreadStatusPill({
+        thread: {
+          ...baseThread,
+          interactionMode: "default",
+          latestRun: makeLatestRun(),
+          runtime: { ...baseThread.runtime, status: "completed", activeRunId: null },
+          source: {
+            latestVisibleMessage: { role: "assistant", text: "Need you to paste the token." },
+          },
+        },
+      }),
+    ).toMatchObject({ label: "Needs you", pulse: false });
+    expect(
+      resolveThreadStatusPill({
+        thread: {
+          ...baseThread,
+          interactionMode: "default",
+          latestRun: makeLatestRun(),
+          lastVisitedAt: "2026-03-09T10:04:00.000Z",
+          runtime: { ...baseThread.runtime, status: "completed", activeRunId: null },
+          source: { latestVisibleMessage: { role: "user", text: "Please fix the login bug." } },
+        },
+      }),
+    ).toMatchObject({ label: "Needs you", pulse: false });
   });
 });
 

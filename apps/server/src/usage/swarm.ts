@@ -105,8 +105,9 @@ export interface SwarmTokenSample {
 }
 
 export interface SwarmTokenRates {
-  readonly outputTokensPerSecond: number;
-  readonly burnTokensPerSecond: number;
+  /** Null when the window has no sample. A sample of zero is a measured 0, not an empty window. */
+  readonly outputTokensPerSecond: number | null;
+  readonly burnTokensPerSecond: number | null;
   readonly sessionTokens: number;
   /** The model of the newest sample, which names what the agent runs right now. */
   readonly latestModel: string | null;
@@ -126,11 +127,13 @@ export function swarmTokenRates(
   let windowOutput = 0;
   let windowTotal = 0;
   let sessionTokens = 0;
+  let measured = false;
   let latest: SwarmTokenSample | null = null;
   for (const sample of samples) {
     if (sample.timestampMs > nowMs) continue;
     if (sample.timestampMs >= sinceMs) sessionTokens += sample.totalTokens;
     if (sample.timestampMs > nowMs - windowMs) {
+      measured = true;
       windowOutput += sample.outputTokens;
       windowTotal += sample.totalTokens;
     }
@@ -138,8 +141,8 @@ export function swarmTokenRates(
   }
   const seconds = windowMs / 1000;
   return {
-    outputTokensPerSecond: windowOutput / seconds,
-    burnTokensPerSecond: windowTotal / seconds,
+    outputTokensPerSecond: measured ? windowOutput / seconds : null,
+    burnTokensPerSecond: measured ? windowTotal / seconds : null,
     sessionTokens,
     latestModel: latest?.model ?? null,
   };
