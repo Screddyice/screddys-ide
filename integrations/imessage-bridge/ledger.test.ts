@@ -246,6 +246,26 @@ describe("sync with live sessions", () => {
     expect(events.some((event) => event.type === "ingested")).toBe(true);
   });
 
+  it("never ingests an already-finished thread, so repeated ticks do not grow the ledger", () => {
+    const finished = thread({ title: "Browsing fallback", status: "completed", settled: true });
+    let ledger = emptyLedger();
+    for (let tick = 0; tick < 3; tick += 1) {
+      ledger = applySync(ledger, [finished], { now: noon + tick * 20_000 }).ledger;
+    }
+    expect(ledger.tasks).toHaveLength(0);
+
+    let tracked = applySync(emptyLedger(), [{ ...finished, status: "running", settled: false }], {
+      now: noon,
+    }).ledger;
+    tracked = markDone(tracked, finished.threadId, { now: noon + 1_000 }).ledger;
+    for (let tick = 1; tick <= 3; tick += 1) {
+      const synced = applySync(tracked, [finished], { now: noon + tick * 20_000 });
+      expect(synced.events).toHaveLength(0);
+      tracked = synced.ledger;
+    }
+    expect(tracked.tasks).toHaveLength(1);
+  });
+
   it("skips the texting assistant and automated chats", () => {
     const { ledger } = applySync(
       emptyLedger(),
