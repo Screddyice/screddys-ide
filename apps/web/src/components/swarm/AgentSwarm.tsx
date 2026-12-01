@@ -1,6 +1,7 @@
 import type { SwarmModelFamily } from "@t3tools/contracts";
 import {
   buildSwarmView,
+  formatSwarmRate,
   formatTokensPerSecond,
   SWARM_FAMILY_LABELS,
   swarmBurnLevel,
@@ -231,7 +232,7 @@ export function AgentSwarmView({
         />
         <Figure
           label="Output"
-          value={formatTokensPerSecond(view.outputTokensPerSecond)}
+          value={formatSwarmRate(view.rateStatus, view.outputTokensPerSecond)}
           detail={
             view.burnTokensPerSecond === null
               ? "burn n/a"
@@ -313,8 +314,9 @@ export function AgentSwarmView({
         </ul>
       ) : null}
       <p className="border-t border-border px-3 py-1.5 text-3xs text-muted-foreground">
-        Rates add per agent over the last {windowSeconds ?? 30}s. Cursor transcripts carry no token
-        counts.
+        {view.rateSource === "tokenMonitor"
+          ? "Output rate is Token Monitor's live tok/s and includes Cursor and Grok Bot."
+          : `Output rate adds per agent over the last ${windowSeconds ?? 30}s. An empty window is not counted as zero.`}
       </p>
     </section>
   );
@@ -327,7 +329,6 @@ export function AgentSwarmView({
 export function AgentSwarmRowLabel({ view }: { readonly view: SwarmView }) {
   if (view.running === 0) return <span className="min-w-0 truncate">Agent Swarm</span>;
   const flowing = (view.outputTokensPerSecond ?? 0) > 0;
-  const rate = view.outputTokensPerSecond;
   return (
     <span className="flex min-w-0 flex-col">
       <span className="truncate">Agent Swarm</span>
@@ -335,7 +336,7 @@ export function AgentSwarmRowLabel({ view }: { readonly view: SwarmView }) {
         <PulseDot active={flowing} className="size-1.5" />
         <span className="truncate">
           {view.running} {view.running === 1 ? "agent" : "agents"} running
-          {rate === null ? "" : ` · ${formatTokensPerSecond(rate)}`}
+          {` · ${formatSwarmRate(view.rateStatus, view.outputTokensPerSecond)}`}
         </span>
       </span>
     </span>

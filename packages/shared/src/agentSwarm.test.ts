@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildSwarmView,
+  formatSwarmRate,
   formatTokensPerSecond,
   swarmBurnLevel,
   swarmModelFamily,
@@ -31,6 +32,7 @@ const snapshot = (agents: SwarmAgent[], overrides: Partial<SwarmSnapshot> = {}):
   agents,
   routes: [],
   sources: [{ id: "agentSync", status: "ok", detail: null }],
+  liveRate: null,
   ...overrides,
 });
 
@@ -128,7 +130,57 @@ describe("buildSwarmView", () => {
     const view = buildSwarmView(null, [thread()]);
     expect(view.serverReported).toBe(false);
     expect(view.outputTokensPerSecond).toBeNull();
+    expect(view.rateStatus).toBe("unavailable");
     expect(view.sessionTokens).toBeNull();
+  });
+
+  it("uses Token Monitor's live tok/s, including Cursor and a measured idle zero", () => {
+    const cursor = agent({
+      sessionId: "c",
+      provider: "cursor",
+      key: "cursor:c",
+      model: "composer-2.5",
+      outputTokensPerSecond: null,
+      burnTokensPerSecond: null,
+      sessionTokens: null,
+    });
+    const live = buildSwarmView(
+      snapshot([cursor], {
+        liveRate: {
+          status: "measured",
+          tokensPerSecond: 80,
+          burnTokensPerSecond: 10,
+          reason: null,
+        },
+      }),
+      [],
+    );
+    expect(live.outputTokensPerSecond).toBe(80);
+    expect(live.burnTokensPerSecond).toBe(10);
+    expect(live.rateSource).toBe("tokenMonitor");
+    expect(formatSwarmRate(live.rateStatus, live.outputTokensPerSecond)).toBe("80 tok/s");
+
+    const idle = buildSwarmView(
+      snapshot([cursor], {
+        liveRate: { status: "measured", tokensPerSecond: 0, burnTokensPerSecond: 0, reason: null },
+      }),
+      [],
+    );
+    expect(formatSwarmRate(idle.rateStatus, idle.outputTokensPerSecond)).toBe("0 tok/s");
+
+    const sampling = buildSwarmView(
+      snapshot([agent({ sessionId: "a", outputTokensPerSecond: 40 })], {
+        liveRate: {
+          status: "sampling",
+          tokensPerSecond: null,
+          burnTokensPerSecond: null,
+          reason: null,
+        },
+      }),
+      [],
+    );
+    expect(sampling.outputTokensPerSecond).toBeNull();
+    expect(formatSwarmRate(sampling.rateStatus, sampling.outputTokensPerSecond)).toBe("Sampling");
   });
 
   it("surfaces unavailable sources", () => {
@@ -156,6 +208,7 @@ describe("burn presentation", () => {
 
   it("formats rates for the pill", () => {
     expect(formatTokensPerSecond(null)).toBe("n/a");
+    expect(formatTokensPerSecond(0)).toBe("0 tok/s");
     expect(formatTokensPerSecond(4.25)).toBe("4.3 tok/s");
     expect(formatTokensPerSecond(312.4)).toBe("312 tok/s");
     expect(formatTokensPerSecond(1_250)).toBe("1.3k tok/s");

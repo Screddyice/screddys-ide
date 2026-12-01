@@ -3,9 +3,12 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 vi.mock("electron", () => ({}));
 
+import type { PresentedTokenRate } from "@t3tools/shared/tokenMonitorSnapshot";
+
 import {
   TOKEN_MONITOR_OPEN_ARGS,
   compactCount,
+  formatTrayTokensPerSecond,
   usageMenuTemplate,
   usageTrayTitle,
   usageTrayTooltip,
@@ -32,32 +35,55 @@ const summary = (tokensPerMinute?: number): DesktopTokenUsageSummary => ({
   ...(tokensPerMinute === undefined ? {} : { tokensPerMinute }),
 });
 
+const measured = (tokensPerSecond: number): PresentedTokenRate => ({
+  status: "measured",
+  tokensPerSecond,
+  burnTokensPerSecond: null,
+});
+const sampling: PresentedTokenRate = { status: "sampling" };
+const unavailable: PresentedTokenRate = { status: "unavailable", detail: null };
+
 describe("usageTrayTooltip", () => {
-  it("shows today's tokens and, once measured, the throughput", () => {
-    expect(usageTrayTooltip({ loading: true, summary: null })).toBe("Screddy Token Usage");
-    expect(usageTrayTooltip({ loading: false, summary: summary() })).toBe("2.73B tokens");
-    expect(usageTrayTooltip({ loading: false, summary: summary(1_200_000) })).toBe(
-      "2.73B tokens · 1.20M/min",
+  it("shows today's tokens and Token Monitor's tok/s once that rate is measured", () => {
+    expect(usageTrayTooltip({ loading: true, summary: null }, unavailable)).toBe(
+      "Screddy Token Usage",
     );
-    expect(usageTrayTooltip({ loading: false, summary: summary(0) })).toBe("2.73B tokens · 0/min");
+    expect(usageTrayTooltip({ loading: false, summary: summary() }, unavailable)).toBe(
+      "2.73B tokens",
+    );
+    expect(usageTrayTooltip({ loading: false, summary: summary() }, sampling)).toBe(
+      "2.73B tokens · Sampling",
+    );
+    expect(usageTrayTooltip({ loading: false, summary: summary() }, measured(120))).toBe(
+      "2.73B tokens · 120 tok/s",
+    );
+    expect(usageTrayTooltip({ loading: false, summary: summary() }, measured(0))).toBe(
+      "2.73B tokens · 0 tok/s",
+    );
   });
 });
 
 describe("usageTrayTitle", () => {
-  it("shows only the compact throughput beside the logo, once it is measured", () => {
-    expect(usageTrayTitle({ loading: true, summary: null })).toBe("");
-    expect(usageTrayTitle({ loading: false, summary: summary() })).toBe("");
-    expect(usageTrayTitle({ loading: false, summary: summary(4_420_000) })).toBe("4.4M/m");
-    expect(usageTrayTitle({ loading: false, summary: summary(1_200_000) })).toBe("1.2M/m");
-    expect(usageTrayTitle({ loading: false, summary: summary(0) })).toBe("0/m");
+  it("shows only the compact tok/s beside the logo, and nothing until it is measured", () => {
+    expect(usageTrayTitle(unavailable)).toBe("");
+    expect(usageTrayTitle(sampling)).toBe("");
+    expect(usageTrayTitle(measured(0))).toBe("0/s");
+    expect(usageTrayTitle(measured(4.25))).toBe("4.3/s");
+    expect(usageTrayTitle(measured(120))).toBe("120/s");
+    expect(usageTrayTitle(measured(1_200))).toBe("1.2K/s");
   });
 
   it("stays short enough to keep the item out of the menu bar overflow", () => {
-    for (const rate of [0, 7, 999, 9_960, 99_500, 999_600, 4_420_000, 12_345_678, 9.99e11, 5e13]) {
-      expect(usageTrayTitle({ loading: false, summary: summary(rate) }).length).toBeLessThanOrEqual(
-        6,
-      );
+    for (const rate of [0, 7, 42.5, 999, 1_200, 99_500, 4_420_000, 12_345_678]) {
+      expect(usageTrayTitle(measured(rate)).length).toBeLessThanOrEqual(8);
     }
+  });
+});
+
+describe("formatTrayTokensPerSecond", () => {
+  it("uses tok/s, with a measured zero distinct from a blank unmeasured rate", () => {
+    expect(formatTrayTokensPerSecond(0)).toBe("0/s");
+    expect(formatTrayTokensPerSecond(Number.NaN)).toBe("");
   });
 });
 

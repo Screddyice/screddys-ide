@@ -1,4 +1,10 @@
-import type { SwarmAgent, SwarmModelFamily, SwarmSnapshot, SwarmSource } from "@t3tools/contracts";
+import type {
+  SwarmAgent,
+  SwarmLiveRate,
+  SwarmModelFamily,
+  SwarmSnapshot,
+  SwarmSource,
+} from "@t3tools/contracts";
 
 /** Which maker's mark an agent shows, from its model name first and its harness second. */
 export function swarmModelFamily(
@@ -100,9 +106,15 @@ export interface SwarmView {
   readonly running: number;
   readonly subagents: number;
   readonly groups: readonly SwarmModelGroup[];
-  /** Summed per agent, so overlapping agents add instead of averaging. Null when nothing reports tokens. */
+  /**
+   * Output tok/s. Token Monitor's live rate when it has written a snapshot;
+   * otherwise the per-agent sum. Null when that source has no measurement.
+   */
   readonly outputTokensPerSecond: number | null;
   readonly burnTokensPerSecond: number | null;
+  /** `sampling` is waiting for Token Monitor's first sample, which is not zero. */
+  readonly rateStatus: "measured" | "sampling" | "unavailable";
+  readonly rateSource: "tokenMonitor" | "transcripts";
   readonly sessionTokens: number | null;
   /** Agents whose token counts can be read. */
   readonly measuredAgents: number;
@@ -201,6 +213,10 @@ export function buildSwarmView(
     else groups.set(id, { family: agent.family, model: agent.model, count: 1 });
   }
 
+  const transcriptOutput = sumOrNull(agents.map((agent) => agent.outputTokensPerSecond));
+  const transcriptBurn = sumOrNull(agents.map((agent) => agent.burnTokensPerSecond));
+  const headline = headlineRate(snapshot?.liveRate ?? null, transcriptOutput, transcriptBurn);
+
   return {
     agents,
     running: running.length,
@@ -208,13 +224,61 @@ export function buildSwarmView(
     groups: [...groups.values()].sort(
       (a, b) => b.count - a.count || (a.model ?? "").localeCompare(b.model ?? ""),
     ),
-    outputTokensPerSecond: sumOrNull(agents.map((agent) => agent.outputTokensPerSecond)),
-    burnTokensPerSecond: sumOrNull(agents.map((agent) => agent.burnTokensPerSecond)),
+    outputTokensPerSecond: headline.outputTokensPerSecond,
+    burnTokensPerSecond: headline.burnTokensPerSecond,
+    rateStatus: headline.rateStatus,
+    rateSource: headline.rateSource,
     sessionTokens: sumOrNull(running.map((agent) => agent.sessionTokens)),
     measuredAgents: running.filter((agent) => agent.outputTokensPerSecond !== null).length,
     windowMs: snapshot?.windowMs ?? null,
     unavailableSources: snapshot?.sources.filter((source) => source.status === "unavailable") ?? [],
     serverReported: snapshot !== null,
+  };
+}
+
+function headlineRate(
+  liveRate: SwarmLiveRate | null,
+  transcriptOutput: number | null,
+  transcriptBurn: number | null,
+): {
+  readonly outputTokensPerSecond: number | null;
+  readonly burnTokensPerSecond: number | null;
+  readonly rateStatus: SwarmView["rateStatus"];
+  readonly rateSource: SwarmView["rateSource"];
+} {
+  if (liveRate === null) {
+    return {
+      outputTokensPerSecond: transcriptOutput,
+      burnTokensPerSecond: transcriptBurn,
+      rateStatus: transcriptOutput === null ? "unavailable" : "measured",
+      rateSource: "transcripts",
+    };
+  }
+  if (
+    liveRate.status === "measured" &&
+    liveRate.tokensPerSecond !== null &&
+    liveRate.tokensPerSecond >= 0
+  ) {
+    return {
+      outputTokensPerSecond: liveRate.tokensPerSecond,
+      burnTokensPerSecond: liveRate.burnTokensPerSecond,
+      rateStatus: "measured",
+      rateSource: "tokenMonitor",
+    };
+  }
+  if (liveRate.status === "sampling") {
+    return {
+      outputTokensPerSecond: null,
+      burnTokensPerSecond: null,
+      rateStatus: "sampling",
+      rateSource: "tokenMonitor",
+    };
+  }
+  return {
+    outputTokensPerSecond: null,
+    burnTokensPerSecond: null,
+    rateStatus: "unavailable",
+    rateSource: "tokenMonitor",
   };
 }
 
@@ -229,11 +293,19 @@ export function swarmBurnLevel(outputTokensPerSecond: number | null): number {
   );
 }
 
-/** "312 tok/s", "1.2k tok/s"; one decimal under 10. */
+/** "312 tok/s", "1.2k tok/s"; one decimal under 10. A measured zero is "0 tok/s". */
 export function formatTokensPerSecond(rate: number | null): string {
   if (rate === null) return "n/a";
+  if (rate === 0) return "0 tok/s";
   if (rate >= 1_000_000) return `${(rate / 1_000_000).toFixed(1)}M tok/s`;
   if (rate >= 1_000) return `${(rate / 1_000).toFixed(1)}k tok/s`;
   if (rate >= 10) return `${Math.round(rate)} tok/s`;
   return `${rate.toFixed(1)} tok/s`;
+}
+
+/** The swarm's one rate: Token Monitor's tok/s, "Sampling" while it warms up, or "n/a". */
+export function formatSwarmRate(status: SwarmView["rateStatus"], rate: number | null): string {
+  if (status === "sampling") return "Sampling";
+  if (rate === null) return "n/a";
+  return formatTokensPerSecond(rate);
 }
