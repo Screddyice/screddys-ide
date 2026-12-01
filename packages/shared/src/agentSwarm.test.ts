@@ -82,8 +82,9 @@ describe("buildSwarmView", () => {
       [],
     );
     expect(view.running).toBe(3);
-    expect(view.outputTokensPerSecond).toBe(100);
-    expect(view.burnTokensPerSecond).toBe(1_000);
+    expect(view.outputTokensPerSecond).toBeNull();
+    expect(view.rateStatus).toBe("unavailable");
+    expect(view.agents[0]?.outputTokensPerSecond).toBe(60);
     expect(view.sessionTokens).toBe(240_000);
     expect(view.measuredAgents).toBe(2);
     expect(view.groups).toEqual([
@@ -122,7 +123,7 @@ describe("buildSwarmView", () => {
     expect(view.running).toBe(2);
     expect(view.subagents).toBe(2);
     expect(view.measuredAgents).toBe(1);
-    expect(view.outputTokensPerSecond).toBe(40);
+    expect(view.outputTokensPerSecond).toBeNull();
     expect(view.agents.find((entry) => entry.origin === "session")?.label).toBe("Subagent · app");
   });
 
@@ -228,8 +229,8 @@ describe("burn presentation", () => {
       [],
     );
     expect(view.running).toBe(1);
-    expect(view.outputTokensPerSecond).toBe(40);
-    expect(view.burnTokensPerSecond).toBe(52);
+    expect(view.outputTokensPerSecond).toBeNull();
+    expect(view.agents.find((entry) => entry.finishing)?.outputTokensPerSecond).toBe(30);
     expect(view.agents.map((entry) => entry.finishing)).toEqual([false, true]);
     expect(view.groups.reduce((sum, group) => sum + group.count, 0)).toBe(1);
   });

@@ -3,8 +3,9 @@ import * as NodeChildProcess from "node:child_process";
 
 import { DesktopTokenUsageMenuState, type DesktopTokenUsagePeriod } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { formatTokensPerSecond } from "@t3tools/shared/agentSwarm";
+import { activeThroughputLabel } from "@t3tools/shared/agentSwarm";
 import {
+  ACTIVE_THROUGHPUT_REFRESH_MS,
   presentTokenMonitorRate,
   type PresentedTokenRate,
 } from "@t3tools/shared/tokenMonitorSnapshot";
@@ -42,7 +43,7 @@ interface UsageMenuActions {
   readonly refresh: () => void;
 }
 
-const SNAPSHOT_POLL = "2 seconds";
+const SNAPSHOT_POLL = ACTIVE_THROUGHPUT_REFRESH_MS;
 
 /**
  * Token Monitor's tray mode ignores plain activation (`open -b`), so the SR logo relaunches it
@@ -116,34 +117,22 @@ export function compactCount(value: number): string {
   return `${out.text}${COMPACT_UNITS[unit]![0]}`;
 }
 
-/**
- * The text beside the menu bar logo: Token Monitor's output tok/s, compact ("312/s"),
- * so the item stays narrow enough to keep out of the menu bar's overflow. Nothing until
- * that rate is a measurement. Idle is "0/s"; sampling and a missing rate stay blank.
- */
-export function formatTrayTokensPerSecond(speed: number): string {
-  if (!Number.isFinite(speed) || speed < 0) return "";
-  if (speed === 0) return "0/s";
-  if (speed >= 1_000) return `${compactCount(speed)}/s`;
-  if (speed >= 10) return `${Math.round(speed)}/s`;
-  return `${speed.toFixed(1).replace(/\.0$/, "")}/s`;
-}
-
+/** The text beside the menu bar logo. Same string as the Agent Swarm sidebar rate. */
 export function usageTrayTitle(rate: PresentedTokenRate): string {
-  return rate.status === "measured" ? formatTrayTokensPerSecond(rate.tokensPerSecond) : "";
+  return activeThroughputLabel(
+    rate.status,
+    rate.status === "measured" ? rate.tokensPerSecond : null,
+  );
 }
 
-/** The menu bar icon's tooltip: today's tokens, then Token Monitor's tok/s once it is measured. */
+/** The menu bar icon's tooltip: today's tokens, then the same active throughput as the title. */
 export function usageTrayTooltip(
   { summary }: DesktopTokenUsageMenuState,
   rate: PresentedTokenRate,
 ): string {
   const today =
     summary === null ? "Screddy Token Usage" : `${formatTokens(summary.today.totalTokens)} tokens`;
-  if (rate.status === "measured")
-    return `${today} · ${formatTokensPerSecond(rate.tokensPerSecond)}`;
-  if (rate.status === "sampling") return `${today} · Sampling`;
-  return today;
+  return `${today} · ${usageTrayTitle(rate)}`;
 }
 
 export function usageMenuTemplate(

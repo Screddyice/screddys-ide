@@ -213,9 +213,7 @@ export function buildSwarmView(
     else groups.set(id, { family: agent.family, model: agent.model, count: 1 });
   }
 
-  const transcriptOutput = sumOrNull(agents.map((agent) => agent.outputTokensPerSecond));
-  const transcriptBurn = sumOrNull(agents.map((agent) => agent.burnTokensPerSecond));
-  const headline = headlineRate(snapshot?.liveRate ?? null, transcriptOutput, transcriptBurn);
+  const headline = headlineRate(snapshot?.liveRate ?? null);
 
   return {
     agents,
@@ -236,22 +234,20 @@ export function buildSwarmView(
   };
 }
 
-function headlineRate(
-  liveRate: SwarmLiveRate | null,
-  transcriptOutput: number | null,
-  transcriptBurn: number | null,
-): {
+function headlineRate(liveRate: SwarmLiveRate | null): {
   readonly outputTokensPerSecond: number | null;
   readonly burnTokensPerSecond: number | null;
   readonly rateStatus: SwarmView["rateStatus"];
   readonly rateSource: SwarmView["rateSource"];
 } {
+  // The sidebar total is Token Monitor's active throughput, the same reading as
+  // the menu bar. Per-agent transcript rates stay on each row and are not summed here.
   if (liveRate === null) {
     return {
-      outputTokensPerSecond: transcriptOutput,
-      burnTokensPerSecond: transcriptBurn,
-      rateStatus: transcriptOutput === null ? "unavailable" : "measured",
-      rateSource: "transcripts",
+      outputTokensPerSecond: null,
+      burnTokensPerSecond: null,
+      rateStatus: "unavailable",
+      rateSource: "tokenMonitor",
     };
   }
   if (
@@ -303,9 +299,22 @@ export function formatTokensPerSecond(rate: number | null): string {
   return `${rate.toFixed(1)} tok/s`;
 }
 
-/** The swarm's one rate: Token Monitor's tok/s, "Sampling" while it warms up, or "n/a". */
-export function formatSwarmRate(status: SwarmView["rateStatus"], rate: number | null): string {
+/**
+ * The one active-throughput string. The menu bar title and the Agent Swarm
+ * sidebar both render this, so a snapshot cannot produce two different rates.
+ */
+export function activeThroughputLabel(
+  status: "measured" | "sampling" | "unavailable",
+  tokensPerSecond: number | null,
+): string {
   if (status === "sampling") return "Sampling";
-  if (rate === null) return "n/a";
-  return formatTokensPerSecond(rate);
+  if (status === "measured" && tokensPerSecond !== null && tokensPerSecond >= 0) {
+    return formatTokensPerSecond(tokensPerSecond);
+  }
+  return "n/a";
+}
+
+/** The swarm's one rate: the same string as the menu bar title. */
+export function formatSwarmRate(status: SwarmView["rateStatus"], rate: number | null): string {
+  return activeThroughputLabel(status, rate);
 }

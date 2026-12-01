@@ -208,7 +208,6 @@ export function AgentSwarmView({
   readonly routes: ReadonlyArray<{ at: string; model: string; taskClass: string | null }>;
   readonly failed: boolean;
 }) {
-  const windowSeconds = view.windowMs === null ? null : Math.round(view.windowMs / 1000);
   return (
     <section
       className="w-full max-w-3xl overflow-hidden rounded-xl border border-border bg-card text-card-foreground"
@@ -314,9 +313,8 @@ export function AgentSwarmView({
         </ul>
       ) : null}
       <p className="border-t border-border px-3 py-1.5 text-3xs text-muted-foreground">
-        {view.rateSource === "tokenMonitor"
-          ? "Output rate is Token Monitor's live tok/s and includes Cursor and Grok Bot."
-          : `Output rate adds per agent over the last ${windowSeconds ?? 30}s. An empty window is not counted as zero.`}
+        Output rate is the active throughput beside the menu bar logo: Token Monitor's live tok/s,
+        including Cursor and Grok Bot.
       </p>
     </section>
   );

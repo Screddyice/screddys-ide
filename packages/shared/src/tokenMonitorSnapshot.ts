@@ -3,6 +3,8 @@
  * (`integrations/token-monitor-speedometer/activity.cjs`) so Screddy's menu bar
  * and Agent Swarm can show Token Monitor's own live rate.
  */
+/** How often the menu bar and the Agent Swarm re-read this snapshot. Both use this interval. */
+export const ACTIVE_THROUGHPUT_REFRESH_MS = 2_000;
 export const TOKEN_MONITOR_RATE_MAX_AGE_MS = 15_000;
 /** Today's totals stay on the menu longer than the rate; a rate this old is not "now". */
 export const TOKEN_MONITOR_TOTALS_MAX_AGE_MS = 10 * 60_000;
