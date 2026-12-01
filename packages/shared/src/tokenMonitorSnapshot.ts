@@ -6,6 +6,11 @@
 /** How often the menu bar and the Agent Swarm re-read this snapshot. Both use this interval. */
 export const ACTIVE_THROUGHPUT_REFRESH_MS = 2_000;
 export const TOKEN_MONITOR_RATE_MAX_AGE_MS = 15_000;
+/**
+ * Token Monitor reports idle whenever no output arrived in the last few seconds, which happens
+ * between tool calls while agents are still working; keep the last live rate that long.
+ */
+export const TOKEN_MONITOR_IDLE_HOLD_MS = 30_000;
 /** Today's totals stay on the menu longer than the rate; a rate this old is not "now". */
 export const TOKEN_MONITOR_TOTALS_MAX_AGE_MS = 10 * 60_000;
 
@@ -17,6 +22,8 @@ export const TOKEN_MONITOR_AWAITING_APPROVAL =
 export interface TokenMonitorPresentOptions {
   /** The installed speedometer is not the revision Token Monitor's user approved. */
   readonly awaitingApproval?: boolean;
+  /** The caller's memory of the last live rate, updated in place; see holdLiveRateThroughIdle. */
+  readonly liveRateMemory?: { current: TokenMonitorLiveRateMemory | null };
 }
 
 /** The live rate is too old to show, so the caller may check whether the plug-in is blocked. */
@@ -216,7 +223,12 @@ export function interpretTokenMonitorForSwarm(
   options: TokenMonitorPresentOptions = {},
 ): SwarmTokenMonitorReading {
   if (text === null) return { liveRate: null, source: null };
-  const snapshot = parseTokenMonitorSnapshot(text);
+  const parsed = parseTokenMonitorSnapshot(text);
+  const held = options.liveRateMemory
+    ? holdLiveRateThroughIdle(parsed, options.liveRateMemory.current)
+    : { snapshot: parsed, memory: null };
+  if (options.liveRateMemory) options.liveRateMemory.current = held.memory;
+  const snapshot = held.snapshot;
   if (snapshot === null) {
     const detail = "Token Monitor's snapshot could not be read.";
     return {
@@ -263,5 +275,46 @@ export function interpretTokenMonitorForSwarm(
       reason: detail,
     },
     source: { id: "tokenMonitor", status: "unavailable", detail },
+  };
+}
+
+/** The last live rate a reader saw, so a brief idle gap does not read as zero. */
+export interface TokenMonitorLiveRateMemory {
+  readonly speed: number;
+  readonly burn: number | null;
+  readonly writtenAt: number;
+}
+
+/**
+ * Replaces an idle rate with the last live one while Token Monitor still counts active agents and
+ * the gap is within TOKEN_MONITOR_IDLE_HOLD_MS. Readers keep the returned memory for the next read.
+ */
+export function holdLiveRateThroughIdle(
+  snapshot: TokenMonitorSnapshot | null,
+  memory: TokenMonitorLiveRateMemory | null,
+): {
+  readonly snapshot: TokenMonitorSnapshot | null;
+  readonly memory: TokenMonitorLiveRateMemory | null;
+} {
+  const rate = snapshot?.liveRate;
+  if (!snapshot || !rate) return { snapshot, memory };
+  if (rate.state === "live" && rate.speed !== null) {
+    return {
+      snapshot,
+      memory: { speed: rate.speed, burn: rate.burn, writtenAt: snapshot.writtenAt },
+    };
+  }
+  if (rate.state !== "idle") return { snapshot, memory };
+  const holding =
+    memory !== null &&
+    (rate.activeAgents ?? 0) > 0 &&
+    snapshot.writtenAt - memory.writtenAt <= TOKEN_MONITOR_IDLE_HOLD_MS;
+  if (!holding) return { snapshot, memory: null };
+  return {
+    snapshot: {
+      ...snapshot,
+      liveRate: { ...rate, state: "live", speed: memory.speed, burn: memory.burn },
+    },
+    memory,
   };
 }

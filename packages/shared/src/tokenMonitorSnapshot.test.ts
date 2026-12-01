@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  TOKEN_MONITOR_IDLE_HOLD_MS,
   TOKEN_MONITOR_RATE_MAX_AGE_MS,
+  holdLiveRateThroughIdle,
   interpretTokenMonitorForSwarm,
   parseTokenMonitorSnapshot,
   presentTokenMonitorRate,
@@ -144,5 +146,36 @@ describe("interpretTokenMonitorForSwarm", () => {
     const broken = interpretTokenMonitorForSwarm("{", NOW);
     expect(broken.liveRate?.status).toBe("unavailable");
     expect(broken.source?.detail).toContain("could not be read");
+  });
+});
+
+describe("holdLiveRateThroughIdle", () => {
+  const idle = (writtenAt: number, activeAgents: number) =>
+    snapshot({
+      writtenAt,
+      liveRate: { state: "idle", reason: null, speed: 0, burn: 0, activeAgents },
+    });
+
+  it("keeps the last live rate through a short idle gap while agents are active", () => {
+    const live = holdLiveRateThroughIdle(snapshot({ writtenAt: NOW - 10_000 }), null);
+    const held = holdLiveRateThroughIdle(idle(NOW, 7), live.memory);
+    expect(presentTokenMonitorRate(held.snapshot, NOW)).toMatchObject({
+      status: "measured",
+      tokensPerSecond: 42.5,
+    });
+  });
+
+  it("shows idle once the gap outlasts the hold or no agent is active", () => {
+    const live = holdLiveRateThroughIdle(snapshot({ writtenAt: NOW - 10_000 }), null);
+    const late = idle(NOW - 10_000 + TOKEN_MONITOR_IDLE_HOLD_MS + 1, 7);
+    const noAgents = idle(NOW, 0);
+    for (const next of [late, noAgents]) {
+      expect(
+        presentTokenMonitorRate(
+          holdLiveRateThroughIdle(next, live.memory).snapshot,
+          next.writtenAt,
+        ),
+      ).toMatchObject({ status: "measured", tokensPerSecond: 0 });
+    }
   });
 });
