@@ -1675,14 +1675,11 @@ it.effect("steers a promoted queued message with the selection it was queued wit
   ),
 );
 
-it.effect("marks the model switch on a promoted message that restarts the turn", () =>
+it.effect("stops the running turn when a promoted message changes model", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { started, layer, startFirstTurn } = yield* nextTurnSelectionHarness(
-        "promote-restart-switch",
-        true,
-        false,
-      );
+      const { started, steered, interrupted, layer, startFirstTurn } =
+        yield* nextTurnSelectionHarness("promote-model-switch", true, false);
       const otherSelection = { ...runSelection, model: "other-model" };
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -1712,6 +1709,12 @@ it.effect("marks the model switch on a promoted message that restarts the turn",
         });
         yield* worker.drain();
 
+        assert.deepEqual(steered, []);
+        assert.lengthOf(interrupted, 1);
+        assert.deepEqual(
+          started.map((turn) => turn.message.text),
+          ["first", "queued"],
+        );
         const promoted = (yield* orchestrator.getThreadProjection(threadId)).turnItems.find(
           (item) => item.type === "user_message" && item.messageId === "message:queued",
         );
@@ -1719,6 +1722,7 @@ it.effect("marks the model switch on a promoted message that restarts the turn",
           from: runSelection,
           to: otherSelection,
         });
+        assert.notEqual(promoted?.runId, started[0]?.runId);
       }).pipe(Effect.provide(layer));
     }),
   ),

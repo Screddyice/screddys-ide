@@ -29,14 +29,13 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as FollowUpDraft from "./FollowUpDraft.ts";
 import * as SelfPromptJudge from "./SelfPromptJudge.ts";
-import { selfPromptGoal } from "./SelfPromptCore.ts";
+import { selfPromptGoal, sha } from "./SelfPromptCore.ts";
 import {
   countTrailingSelfPrompts,
   decideContinuation,
   isSelfPromptMessageId,
   parseImessageLedgerOrigins,
   selfPromptCommandId,
-  sha,
   type ImessageLedgerOrigin,
 } from "./threadSelfPrompt.ts";
 

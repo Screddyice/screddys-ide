@@ -1,5 +1,13 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
+import {
+  deriveThreadQueueWorkflowState,
+  type QueuedRunSendAction,
+} from "@t3tools/client-runtime/state/thread-workflows";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
 import {
   isAttachmentOnlyBootstrapPrompt,
@@ -33,6 +41,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { isImageAttachment, type ChatMessage } from "../../types";
 import { cn } from "~/lib/utils";
 import { Button, InlineButton } from "../ui/button";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { GuestMessageName } from "./guestMessageStyle";
@@ -54,6 +63,37 @@ interface QueuedRowThumbnail {
 
 // A longer queue shows its first messages and a button that shows the rest.
 const QUEUE_VISIBLE_ROWS = 3;
+
+function reportQueuedSendFailure(result: AtomCommandResult<unknown, unknown>) {
+  if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+  const error = squashAtomCommandFailure(result);
+  const message = error instanceof Error ? error.message.trim() : "";
+  toastManager.add(
+    stackedThreadToast({
+      type: "error",
+      title: "Could not send the queued message",
+      description:
+        message.length > 0 && !message.startsWith("Failed to dispatch")
+          ? message
+          : "The queued message was not sent.",
+    }),
+  );
+}
+
+function resolveQueuedSendAction(input: {
+  readonly sendAction: QueuedRunSendAction | null | undefined;
+  readonly freshContext: boolean;
+  readonly canSendNow: boolean;
+  readonly canPromoteToSteer: boolean;
+  readonly promoteSkipsCompaction: boolean;
+}): QueuedRunSendAction | null {
+  if (input.sendAction !== undefined) return input.sendAction;
+  if (input.canSendNow) return "start";
+  if (input.canPromoteToSteer && (!input.freshContext || input.promoteSkipsCompaction)) {
+    return "steer";
+  }
+  return null;
+}
 
 export interface QueuedRunsControlHandle {
   steerNext: (repeat: boolean) => boolean;
@@ -113,11 +153,17 @@ export function QueuedRunsControl({
   const workflow = projection ? deriveThreadQueueWorkflowState(projection) : null;
   const queued = workflow?.queuedRuns ?? [];
   const activeRun = workflow?.activeRun ?? null;
-  // A fresh message starts its own turn: it may skip compaction, but not steer into a turn.
-  const canSendRun = (freshContext: boolean) =>
-    workflow?.canSendNow === true ||
-    (workflow?.canPromoteToSteer === true &&
-      (!freshContext || workflow.promoteSkipsCompaction === true));
+  const sendActionFor = (
+    freshContext: boolean,
+    sendAction: QueuedRunSendAction | null | undefined,
+  ) =>
+    resolveQueuedSendAction({
+      sendAction,
+      freshContext,
+      canSendNow: workflow?.canSendNow === true,
+      canPromoteToSteer: workflow?.canPromoteToSteer === true,
+      promoteSkipsCompaction: workflow?.promoteSkipsCompaction === true,
+    });
   const queuedImageUrlById = new Map(
     queuedImageAttachmentUrls.flatMap((url, index) => {
       const resource = queuedImageAttachmentResources[index];
@@ -128,12 +174,13 @@ export function QueuedRunsControl({
     (message) => message.inputIntent === "queued_turn" && !acknowledgedMessageIds.has(message.id),
   );
   const items = [
-    ...queued.map(({ run, text, attachments, context, message }, serverIndex) => ({
+    ...queued.map(({ run, text, attachments, context, message, sendAction }, serverIndex) => ({
       key: run.id,
       message,
       runId: run.id,
       messageId: run.userMessageId,
       freshContext: run.freshContext === true,
+      sendAction,
       serverIndex,
       text,
       // A guest's message keeps the guest's words; the owner can cancel it, not rewrite it.
@@ -154,6 +201,7 @@ export function QueuedRunsControl({
       runId: null,
       messageId: null,
       freshContext: false,
+      sendAction: undefined,
       serverIndex: null,
       text: message.text,
       editable: true,
@@ -170,23 +218,24 @@ export function QueuedRunsControl({
   ];
 
   const sendQueuedMessage = async (queuedRunId: RunId) => {
-    const freshContext = queued.some(
-      ({ run }) => run.id === queuedRunId && run.freshContext === true,
-    );
-    if (!canSendRun(freshContext) || steerInFlightRef.current) return;
+    const queuedRun = queued.find(({ run }) => run.id === queuedRunId);
+    const action = sendActionFor(queuedRun?.run.freshContext === true, queuedRun?.sendAction);
+    if (action === null || steerInFlightRef.current) return;
     steerInFlightRef.current = true;
     setBusyRunId(queuedRunId);
-    if (workflow?.canSendNow) {
-      await resume({
-        environmentId: props.environmentId,
-        input: { threadId: props.threadId, runId: queuedRunId },
-      });
-    } else if (activeRun !== null) {
-      await promote({
-        environmentId: props.environmentId,
-        input: { threadId: props.threadId, queuedRunId, targetRunId: activeRun.id },
-      });
-    }
+    const result =
+      action === "start"
+        ? await resume({
+            environmentId: props.environmentId,
+            input: { threadId: props.threadId, runId: queuedRunId },
+          })
+        : activeRun === null
+          ? null
+          : await promote({
+              environmentId: props.environmentId,
+              input: { threadId: props.threadId, queuedRunId, targetRunId: activeRun.id },
+            });
+    if (result !== null) reportQueuedSendFailure(result);
     steerInFlightRef.current = false;
     setBusyRunId(null);
   };
@@ -194,7 +243,9 @@ export function QueuedRunsControl({
   useImperativeHandle(ref, () => ({
     steerNext(repeat) {
       const next = queued[0];
-      if (!next || !canSendRun(next.run.freshContext === true)) return false;
+      if (!next || sendActionFor(next.run.freshContext === true, next.sendAction) === null) {
+        return false;
+      }
       if (!repeat && busyRunId === null) void sendQueuedMessage(next.run.id);
       return true;
     },
@@ -257,6 +308,16 @@ export function QueuedRunsControl({
                 ),
               ).trim();
           const isEditing = item.runId !== null && item.runId === props.editingRunId;
+          const action = isEditing ? null : sendActionFor(item.freshContext, item.sendAction);
+          const sendLabel = action === "stop-and-send" ? "Stop and send" : "Send now";
+          const sendHint =
+            action === "start"
+              ? "Start a turn with this message"
+              : action === "stop-and-send"
+                ? "Stop the current turn and send this message"
+                : workflow?.promoteSkipsCompaction
+                  ? "Skip compaction and send this message"
+                  : "Send into the current turn";
           return (
             <li
               key={item.key}
@@ -275,30 +336,28 @@ export function QueuedRunsControl({
                 timestampFormat={props.timestampFormat}
                 onOpenThread={props.onOpenThread}
               >
-                {canSendRun(item.freshContext) && !isEditing ? (
-                  <>
-                    <Tooltip>
-                      <TooltipTrigger render={<span className="flex shrink-0" />}>
-                        <Button
-                          size="xs"
-                          variant="ghost-muted"
-                          disabled={item.runId === null || busyRunId !== null}
-                          onClick={() => {
-                            if (item.runId !== null) {
-                              void sendQueuedMessage(item.runId);
-                            }
-                          }}
-                        >
-                          <ArrowUpIcon />
-                          Send now
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipPopup>
-                        {`${workflow?.canSendNow ? "Start a turn with this message" : workflow?.promoteSkipsCompaction ? "Skip compaction and send this message" : "Send into the current turn"}${item.serverIndex === 0 && props.steerShortcutLabel ? ` (${props.steerShortcutLabel})` : ""}`}
-                      </TooltipPopup>
-                    </Tooltip>
-                  </>
-                ) : null}
+                {action === null ? null : (
+                  <Tooltip>
+                    <TooltipTrigger render={<span className="flex shrink-0" />}>
+                      <Button
+                        size="xs"
+                        variant="ghost-muted"
+                        disabled={item.runId === null || busyRunId !== null}
+                        onClick={() => {
+                          if (item.runId !== null) {
+                            void sendQueuedMessage(item.runId);
+                          }
+                        }}
+                      >
+                        <ArrowUpIcon />
+                        {sendLabel}
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipPopup>
+                      {`${sendHint}${item.serverIndex === 0 && props.steerShortcutLabel ? ` (${props.steerShortcutLabel})` : ""}`}
+                    </TooltipPopup>
+                  </Tooltip>
+                )}
                 {item.pending ? (
                   <span className="flex items-center gap-1 px-1">
                     <Clock3Icon aria-hidden className="size-3" />
