@@ -95,12 +95,16 @@ export function tokensPerMinute(
 const MIN_THROUGHPUT_GAP_MS = 45_000;
 const KEEP_SAMPLES_MS = 5 * 60_000;
 
-/** Adds a read of today's total, keeping the last five minutes; a smaller total is a new day. */
+/**
+ * Adds a read of today's total, keeping the last five minutes. A smaller total is a new day.
+ * A read older than the newest one is ignored, so a dropped environment cannot erase the series.
+ */
 export function addTokenSample(
   samples: readonly TokenSample[],
   sample: TokenSample,
 ): readonly TokenSample[] {
   const latest = samples.at(-1);
+  if (latest !== undefined && sample.atMs < latest.atMs) return samples;
   if (latest !== undefined && sample.tokens < latest.tokens) return [sample];
   return [
     ...samples.filter(({ atMs }) => atMs < sample.atMs && sample.atMs - atMs <= KEEP_SAMPLES_MS),
@@ -109,8 +113,8 @@ export function addTokenSample(
 }
 
 /**
- * Tokens per minute since the newest read at least 45 seconds old. The menu bar, Mission Control
- * and the Usage page each re-read usage every minute, so consecutive reads can be seconds apart.
+ * Tokens per minute since the newest read at least 45 seconds old. Reads seconds apart stay
+ * out of the rate, so a burst of refreshes cannot show 0/min.
  */
 export function throughputFromSamples(samples: readonly TokenSample[]): number | null {
   const current = samples.at(-1);
@@ -162,4 +166,61 @@ export function outsideAgentRows(
     (row) => !AGENT_SYNC_COVERED.some((prefix) => row.id.startsWith(prefix)),
   );
   return [...uncovered, ...synced];
+}
+
+export type ThroughputActivity = "working" | "idle" | "unknown";
+
+/** One observation of today's total. A refreshing read is not settled, so it is not recorded. */
+export function noteThroughputSample(
+  samples: readonly TokenSample[],
+  sample: TokenSample,
+  options?: { readonly refreshing?: boolean },
+): readonly TokenSample[] {
+  if (options?.refreshing === true || !(sample.atMs > 0) || !Number.isFinite(sample.tokens)) {
+    return samples;
+  }
+  const latest = samples.at(-1);
+  if (latest !== undefined && sample.atMs < latest.atMs) return samples;
+  if (latest !== undefined && sample.atMs === latest.atMs) {
+    if (sample.tokens <= latest.tokens) return samples;
+    return addTokenSample(samples.slice(0, -1), sample);
+  }
+  if (
+    latest !== undefined &&
+    sample.tokens === latest.tokens &&
+    sample.atMs - latest.atMs < MIN_THROUGHPUT_GAP_MS
+  ) {
+    return samples;
+  }
+  return addTokenSample(samples, sample);
+}
+
+/** The measured rate, or 0 when nothing is running. Active work stays unmeasured until a minute of reads. */
+export function resolveThroughput(
+  samples: readonly TokenSample[],
+  activity: ThroughputActivity,
+): number | null {
+  const measured = throughputFromSamples(samples);
+  if (measured !== null) return measured;
+  return activity === "idle" ? 0 : null;
+}
+
+let retainedThroughput: readonly TokenSample[] = [];
+
+export function retainedThroughputSamples(): readonly TokenSample[] {
+  return retainedThroughput;
+}
+
+/** The one series behind every throughput reader, so closing the Usage page does not start over. */
+export function retainThroughputSample(
+  sample: TokenSample,
+  options?: { readonly refreshing?: boolean },
+): readonly TokenSample[] {
+  const next = noteThroughputSample(retainedThroughput, sample, options);
+  if (next !== retainedThroughput) retainedThroughput = next;
+  return retainedThroughput;
+}
+
+export function clearRetainedThroughputSamples(): void {
+  retainedThroughput = [];
 }

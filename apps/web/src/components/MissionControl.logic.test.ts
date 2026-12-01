@@ -2,6 +2,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   addTokenSample,
+  clearRetainedThroughputSamples,
+  noteThroughputSample,
+  resolveThroughput,
+  retainThroughputSample,
+  retainedThroughputSamples,
   throughputFromSamples,
   missionControlThreadView,
   outsideAgentRows,
@@ -137,5 +142,74 @@ describe("outsideAgentRows", () => {
       ["nebos:d", "grok", "running", "nebos:d"],
       ["agent-sync:Mac\0codex\0mine", "openai", "running", "app"],
     ]);
+  });
+});
+
+describe("noteThroughputSample", () => {
+  const at = (seconds: number) => Date.parse("2026-11-24T05:00:00Z") + seconds * 1000;
+
+  it("keeps a measured rate when a refreshing or older read is lower", () => {
+    const settled = [
+      { tokens: 1_000, atMs: at(0) },
+      { tokens: 4_000, atMs: at(60) },
+    ];
+    expect(throughputFromSamples(settled)).toBe(3_000);
+    // A source still refreshing can publish a smaller today total, and a dropped
+    // environment can move the newest readAt backward. Neither may erase the series.
+    expect(
+      throughputFromSamples(
+        noteThroughputSample(settled, { tokens: 100, atMs: at(62) }, { refreshing: true }),
+      ),
+    ).toBe(3_000);
+    expect(
+      throughputFromSamples(noteThroughputSample(settled, { tokens: 100, atMs: at(20) })),
+    ).toBe(3_000);
+  });
+
+  it("measures the settled minute when the in-flight read is the lower one", () => {
+    let samples = noteThroughputSample([], { tokens: 1_000, atMs: at(0) });
+    samples = noteThroughputSample(samples, { tokens: 200, atMs: at(60) }, { refreshing: true });
+    samples = noteThroughputSample(samples, { tokens: 4_000, atMs: at(63) });
+    expect(throughputFromSamples(samples)).toBe(Math.round(3_000 / (63 / 60)));
+  });
+
+  it("does not record the same total again until 45 seconds have passed", () => {
+    const samples = noteThroughputSample(noteThroughputSample([], { tokens: 1_000, atMs: at(0) }), {
+      tokens: 1_000,
+      atMs: at(5),
+    });
+    expect(samples).toEqual([{ tokens: 1_000, atMs: at(0) }]);
+  });
+});
+
+describe("resolveThroughput", () => {
+  const at = (seconds: number) => Date.parse("2026-11-24T05:00:00Z") + seconds * 1000;
+
+  it("is zero while idle and unmeasured while work is running until a minute of reads exist", () => {
+    const one = [{ tokens: 1_000, atMs: at(0) }];
+    expect(resolveThroughput(one, "idle")).toBe(0);
+    expect(resolveThroughput(one, "working")).toBeNull();
+    expect(resolveThroughput(one, "unknown")).toBeNull();
+    expect(
+      resolveThroughput(
+        [
+          { tokens: 1_000, atMs: at(0) },
+          { tokens: 1_000, atMs: at(50) },
+        ],
+        "working",
+      ),
+    ).toBe(0);
+  });
+});
+
+describe("retained throughput samples", () => {
+  const at = (seconds: number) => Date.parse("2026-11-24T05:00:00Z") + seconds * 1000;
+
+  it("keeps samples after the reader that recorded them is gone", () => {
+    clearRetainedThroughputSamples();
+    retainThroughputSample({ tokens: 1_000, atMs: at(0) });
+    retainThroughputSample({ tokens: 4_000, atMs: at(60) });
+    expect(resolveThroughput(retainedThroughputSamples(), "working")).toBe(3_000);
+    clearRetainedThroughputSamples();
   });
 });
