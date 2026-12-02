@@ -231,18 +231,22 @@ export function MissionControlPage() {
         className="@container scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto overscroll-contain"
       >
         <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-5 pt-4 pb-10 @sm:px-7 @xl:pt-7">
-          <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-4 border-b border-border pb-5">
+          <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-4 border-b border-border pr-chrome-hide-inset pb-5">
             <div className="flex min-w-0 items-center gap-3">
               <img src="/icon-192x192.png" alt="" className="size-11 shrink-0 object-contain" />
               <h1 className="text-2xl leading-tight font-semibold tracking-tight @xl:text-3xl">
                 Mission Control
               </h1>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button variant="outline" onClick={() => openCommandPalette({ open: "add-project" })}>
+            <div className="flex shrink-0 flex-wrap items-center gap-control-group">
+              <Button
+                variant="outline"
+                size="lg"
+                onClick={() => openCommandPalette({ open: "add-project" })}
+              >
                 <FolderPlusIcon /> Add project
               </Button>
-              <Button onClick={() => openCommandPalette({ open: "new-thread-in" })}>
+              <Button size="lg" onClick={() => openCommandPalette({ open: "new-thread-in" })}>
                 <PlusIcon /> New thread
               </Button>
             </div>

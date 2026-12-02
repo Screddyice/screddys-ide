@@ -10,7 +10,7 @@ import { cn } from "~/lib/utils";
 const Select = SelectPrimitive.Root;
 
 const selectTriggerVariants = cva(
-  "relative inline-flex cursor-pointer select-none items-center justify-between gap-2 border rounded-button text-left text-base outline-none transition-[color,box-shadow,background-color] data-disabled:pointer-events-none data-disabled:opacity-64 sm:text-sm [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4",
+  "relative inline-flex cursor-pointer select-none items-center justify-between gap-control-gap-regular border rounded-control-regular text-left text-base leading-none outline-none transition-[color,box-shadow,background-color] data-disabled:pointer-events-none data-disabled:opacity-64 sm:text-sm [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4",
   {
     defaultVariants: {
       size: "default",
@@ -25,11 +25,12 @@ const selectTriggerVariants = cva(
       },
       size: {
         compact:
-          "h-7 gap-1 px-[calc(--spacing(2)-1px)] text-xs [&_svg:not([class*='size-'])]:size-3.5",
-        default: "min-h-9 px-[calc(--spacing(3)-1px)] sm:min-h-8",
-        lg: "min-h-10 px-[calc(--spacing(3)-1px)] sm:min-h-9",
-        sm: "min-h-8 gap-1.5 px-[calc(--spacing(2.5)-1px)] sm:min-h-7",
-        xs: "h-7 gap-1 px-[calc(--spacing(2)-1px)] text-sm sm:h-6 sm:text-xs [&_svg:not([class*='size-'])]:size-4 sm:[&_svg:not([class*='size-'])]:size-3.5",
+          "h-control-regular gap-control-gap-small rounded-control-small px-control-pad-small text-xs [&_svg:not([class*='size-'])]:size-control-icon-small sm:h-control-small",
+        default:
+          "min-h-control-large rounded-button px-control-pad-large sm:min-h-control-regular sm:rounded-control-regular sm:px-control-pad-regular",
+        lg: "min-h-control-xl rounded-button px-control-pad-xl sm:min-h-control-large sm:px-control-pad-large",
+        sm: "min-h-control-regular gap-control-gap-regular rounded-control-regular px-control-pad-regular sm:min-h-control-small sm:rounded-control-small sm:px-control-pad-small",
+        xs: "h-control-small gap-control-gap-small rounded-control-small px-control-pad-small text-sm sm:h-control-mini sm:text-xs [&_svg:not([class*='size-'])]:size-control-icon-small sm:[&_svg:not([class*='size-'])]:size-control-icon-mini",
       },
     },
   },
