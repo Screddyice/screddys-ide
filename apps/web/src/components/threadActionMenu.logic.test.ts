@@ -1,6 +1,11 @@
+import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildThreadActionMenuItems, type ThreadActionMenuState } from "./threadActionMenu.logic";
+import {
+  buildThreadActionMenuItems,
+  threadActionRequiresOperate,
+  type ThreadActionMenuState,
+} from "./threadActionMenu.logic";
 
 const baseState: ThreadActionMenuState = {
   canOperate: true,
@@ -74,4 +79,27 @@ describe("buildThreadActionMenuItems", () => {
     expect(items.find((item) => item.id === "archive")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
   });
+});
+
+it("offers the other machines that hold the project, to any client that can read the thread", () => {
+  const targets = [
+    {
+      environmentId: EnvironmentId.make("cloud"),
+      projectId: ProjectId.make("p"),
+      label: "Cloud box",
+    },
+  ];
+  const withTargets = buildThreadActionMenuItems({
+    ...baseState,
+    canOperate: false,
+    transferTargets: targets,
+  });
+  const transfer = withTargets.find((item) => item.id === "transfer");
+  expect(transfer).toMatchObject({
+    label: "Continue on another machine",
+    children: [{ id: "transfer:cloud", label: "Cloud box" }],
+  });
+  expect(transfer?.disabled).toBeFalsy();
+  expect(threadActionRequiresOperate("transfer:cloud")).toBe(false);
+  expect(buildThreadActionMenuItems(baseState).some((item) => item.id === "transfer")).toBe(false);
 });
