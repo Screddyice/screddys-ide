@@ -32,7 +32,8 @@ it("keeps the last thing you said and the last reply it spoke, for a transcript"
     .fn<NonNullable<DesktopBridge["turnBlurtVoice"]>>()
     .mockResolvedValueOnce({ text: "What's waiting on me?" })
     .mockResolvedValueOnce({ ok: true })
-    .mockResolvedValueOnce({ text: "" });
+    .mockResolvedValueOnce({ text: "" })
+    .mockReturnValueOnce(new Promise(() => {}));
   const originalBridge = window.desktopBridge;
   window.desktopBridge = {
     ...originalBridge,
@@ -66,7 +67,31 @@ it("keeps the last thing you said and the last reply it spoke, for a transcript"
       />,
     );
     await expect.element(screen.getByText("spoke: Two chats need you.")).toBeVisible();
+    // A silent take does not pause the conversation: it listens again.
+    await vi.waitFor(() => expect(turnBlurtVoice).toHaveBeenCalledTimes(4));
+    await expect.element(screen.getByText("phase: listening")).toBeVisible();
+  } finally {
+    if (originalBridge) window.desktopBridge = originalBridge;
+    else Reflect.deleteProperty(window, "desktopBridge");
+  }
+});
+
+it("pauses after five minutes of silence so the microphone is not left open", async () => {
+  const turnBlurtVoice = vi
+    .fn<NonNullable<DesktopBridge["turnBlurtVoice"]>>()
+    .mockResolvedValue({ text: "" });
+  const originalBridge = window.desktopBridge;
+  window.desktopBridge = {
+    ...originalBridge,
+    openBlurtVoice: vi.fn().mockResolvedValue({ ok: true }),
+    closeBlurtVoice: vi.fn().mockResolvedValue(undefined),
+    turnBlurtVoice,
+  } as DesktopBridge;
+  try {
+    await using screen = await render(<Harness runs={[]} messages={[]} onSend={vi.fn()} />);
+    await screen.getByRole("button", { name: "toggle" }).click();
     await expect.element(screen.getByText("phase: paused")).toBeVisible();
+    expect(turnBlurtVoice).toHaveBeenCalledTimes(10);
   } finally {
     if (originalBridge) window.desktopBridge = originalBridge;
     else Reflect.deleteProperty(window, "desktopBridge");

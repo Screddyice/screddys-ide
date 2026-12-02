@@ -9,6 +9,8 @@ import { newMessageId } from "~/lib/utils";
 import { useStableCallback } from "../../hooks/useStableCallback";
 
 export type Phase = "connecting" | "listening" | "waiting" | "speaking" | "paused";
+// Blurt gives up on a silent take after 30 seconds, so this is about five minutes of quiet.
+const MAX_SILENT_TAKES = 10;
 export const phaseLabel = {
   connecting: "Connecting to Blurt",
   listening: "Blurt is listening",
@@ -48,7 +50,8 @@ function getReply(
 
 /**
  * One Blurt voice session against a thread: listen, send what you said as a turn, wait for that
- * turn's reply, speak it, and listen again. It pauses when the thread needs your attention.
+ * turn's reply, speak it, and listen again. It stays on through silence and pauses when the
+ * thread needs your attention or nothing has been said for about five minutes.
  */
 export function useBlurtVoiceSession({
   canStart,
@@ -68,6 +71,7 @@ export function useBlurtVoiceSession({
   const turn = bridge?.turnBlurtVoice;
   const close = bridge?.closeBlurtVoice;
   const active = useRef<string | null>(null);
+  const silentTakes = useRef(0);
   const [phase, setPhase] = useState<Phase | null>(null);
   const [error, setError] = useState<string | null>(null);
   // The last thing you said and the last reply it spoke, for a transcript.
@@ -92,24 +96,32 @@ export function useBlurtVoiceSession({
   async function listen(id: string) {
     if (!turn || active.current !== id) return;
     setPhase("listening");
-    const result = await turn({ id, request: { action: "listen" } }).catch(() => ({
-      error: "Could not receive audio from Blurt.",
-    }));
-    if (active.current !== id) return;
-    if ("error" in result) {
-      end(result.error);
-      return;
+    let said = "";
+    // Quiet is part of a conversation: keep listening, until the quiet has gone on too long.
+    while (!said) {
+      const result = await turn({ id, request: { action: "listen" } }).catch(() => ({
+        error: "Could not receive audio from Blurt.",
+      }));
+      if (active.current !== id) return;
+      if ("error" in result) {
+        end(result.error);
+        return;
+      }
+      said = "text" in result ? result.text.trim() : "";
+      if (said) break;
+      silentTakes.current += 1;
+      if (silentTakes.current >= MAX_SILENT_TAKES) {
+        setPhase("paused");
+        return;
+      }
     }
-    if (!("text" in result) || !result.text.trim()) {
-      setPhase("paused");
-      return;
-    }
+    silentTakes.current = 0;
     setPhase("waiting");
-    setHeard(result.text.trim());
+    setHeard(said);
     const messageId = newMessageId();
     setPending({ id: messageId, accepted: false });
     try {
-      await onSend(messageId, result.text.trim());
+      await onSend(messageId, said);
     } catch {
       if (active.current === id) end("Could not send the voice turn to this IDE thread.");
       return;
@@ -121,6 +133,7 @@ export function useBlurtVoiceSession({
     if (!open || !canStart || active.current) return;
     const id = newMessageId();
     active.current = id;
+    silentTakes.current = 0;
     setError(null);
     setPhase("connecting");
     const result = await open(id, fromShortcut).catch(() => ({
@@ -185,6 +198,7 @@ export function useBlurtVoiceSession({
     typeof window !== "undefined" &&
     /mac/i.test(window.navigator.platform);
   const resume = () => {
+    silentTakes.current = 0;
     if (active.current) void listen(active.current);
   };
   return { available, phase, error, heard, spoke, toggle: toggleVoice, resume };
