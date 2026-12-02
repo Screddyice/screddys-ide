@@ -151,6 +151,29 @@ function stop(session: VoiceConnection) {
   if (active === session) active = undefined;
 }
 
+/** Whether a Blurt is answering on this socket; a quit Blurt can leave the file behind. */
+export function blurtListening(path: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const probe = NodeNet.connect(path);
+    const settle = (listening: boolean) => {
+      probe.destroy();
+      resolve(listening);
+    };
+    probe.setTimeout(500, () => settle(false));
+    probe.once("connect", () => settle(true));
+    probe.once("error", () => settle(false));
+  });
+}
+
+function runningBlurtEndpoint() {
+  try {
+    return readBlurtEndpoint();
+  } catch {
+    return null;
+  }
+}
+
+// -g starts Blurt in the background. Only used when Blurt is not running.
 async function launchBlurt(signal: AbortSignal) {
   await new Promise<void>((resolve, reject) => {
     NodeChildProcess.execFile(
@@ -164,11 +187,15 @@ async function launchBlurt(signal: AbortSignal) {
 }
 
 async function openConnection(signal: AbortSignal) {
+  // `open` on a running Blurt makes it show its window, so a running one is used as it is.
+  const running = runningBlurtEndpoint();
+  if (running && (await blurtListening(running.path))) return running;
   await launchBlurt(signal);
   for (let attempt = 0; attempt < 30; attempt++) {
     signal.throwIfAborted();
     try {
-      return readBlurtEndpoint();
+      const endpoint = readBlurtEndpoint();
+      if (await blurtListening(endpoint.path)) return endpoint;
     } catch (error) {
       if (error instanceof Error && !("code" in error)) throw error;
     }

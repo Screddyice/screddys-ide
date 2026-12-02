@@ -1,12 +1,17 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Builds a fake Blurt support folder on disk.
 import * as NodeFS from "node:fs";
+import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { expect, it, vi } from "vite-plus/test";
 
 vi.mock("electron", () => ({ webContents: { fromId: () => null } }));
 
-import { describeBlurtDictationModel, readBlurtDictationStatus } from "./blurtVoice.ts";
+import {
+  blurtListening,
+  describeBlurtDictationModel,
+  readBlurtDictationStatus,
+} from "./blurtVoice.ts";
 
 function blurtHome(files: Record<string, unknown>) {
   const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "blurt-home-"));
@@ -65,4 +70,20 @@ it("reports whether Blurt is missing, too old, or ready, with its model", () => 
       model: "Whisper large-v3-turbo-q5_0 on this Mac",
     });
   }
+});
+
+it("tells a running Blurt from a socket file a quit Blurt left behind", async () => {
+  using fake = blurtHome({});
+  const path = NodePath.join(fake.home, "bridge.sock");
+  expect(await blurtListening(path)).toBe(false);
+  const server = NodeNet.createServer((socket) => socket.destroy());
+  await new Promise<void>((resolve) => server.listen(path, resolve));
+  try {
+    expect(await blurtListening(path)).toBe(true);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+  // Closed, as after a quit: the IDE must start Blurt, not trust the old file.
+  NodeFS.writeFileSync(path, "");
+  expect(await blurtListening(path)).toBe(false);
 });
