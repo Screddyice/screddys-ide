@@ -4,10 +4,11 @@
 //   node integrations/remote-usage/pull.mjs [--days N] [--accounts]
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
 import * as NodeURL from "node:url";
+
+import { syncDirectory } from "../agent-sync/agent-sync.mjs";
 
 const PROVIDERS = {
   claude: { folder: "projects", label: "Claude" },
@@ -149,8 +150,8 @@ function pullSource(remote, source, days, baseDir) {
 }
 
 async function main(args) {
-  const baseDir =
-    process.env.T3CODE_HOME?.trim() || NodePath.join(NodeOS.homedir(), ".screddys-ide");
+  // Agent Sync already resolves Screddy's data folder (T3CODE_HOME or ~/.screddys-ide).
+  const baseDir = NodePath.resolve(syncDirectory(), "..", "..");
   const configPath = NodePath.join(baseDir, "remote-usage.json");
   const remotes = loadConfig(JSON.parse(NodeFS.readFileSync(configPath, "utf8")));
   if (args.includes("--accounts")) {

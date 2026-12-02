@@ -13,7 +13,7 @@ const claudeLine = JSON.stringify({
   timestamp: "2026-12-01T10:00:00.000Z",
   requestId: "req_1",
   sessionId: "s1",
-  cwd: "/home/hermes/clients/acme",
+  cwd: "/srv/work/clients/acme",
   message: {
     id: "msg_1",
     model: "claude-opus-5-5",
@@ -31,7 +31,7 @@ const codexLines = [
   {
     timestamp: "2026-12-01T10:00:00.000Z",
     type: "session_meta",
-    payload: { id: "c1", model_provider: "openai", cwd: "/home/hermes/clients/acme" },
+    payload: { id: "c1", model_provider: "openai", cwd: "/srv/work/clients/acme" },
   },
   {
     timestamp: "2026-12-01T10:00:01.000Z",

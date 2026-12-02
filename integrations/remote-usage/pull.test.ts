@@ -61,8 +61,8 @@ it("reads its config strictly and names the usage accounts to add", () => {
         label: "src box (hermes)",
         ssh: "src",
         sources: [
-          { provider: "claude", path: "/home/hermes/.claude/projects" },
-          { provider: "codex", path: "/home/hermes/.codex/sessions" },
+          { provider: "claude", path: "/srv/agent/.claude/projects" },
+          { provider: "codex", path: "/srv/agent/.codex/sessions" },
         ],
       },
     ],
