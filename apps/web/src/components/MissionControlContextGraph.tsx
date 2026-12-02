@@ -1,6 +1,8 @@
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { MissionControlItem } from "@t3tools/contracts";
 import { useEffect, useRef, useState } from "react";
 
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 
 import {
@@ -10,7 +12,15 @@ import {
   type ContextNode,
 } from "./MissionControlContextGraph.logic";
 import { ContextTopicCard, ContextTopicList } from "./MissionControlContextTopicCard";
-import { contextTopicDetail, contextTopics, facingView } from "./MissionControlContextTopics.logic";
+import type { MissionControlThreadStatus } from "./MissionControl.logic";
+import {
+  contextTopicDetail,
+  contextTopics,
+  contextVoiceTurn,
+  facingView,
+} from "./MissionControlContextTopics.logic";
+import { phaseLabel } from "./chat/useBlurtVoiceSession";
+import { useAssistantVoice } from "./voice/useAssistantVoice";
 import { buildCoreGraph } from "./voice/jarvisCoreGeometry";
 
 // Screddy's green, as on the Jarvis core.
@@ -159,11 +169,13 @@ function usePriorityItems() {
  * drag it, so the home screen never runs a continuous animation.
  */
 export function MissionControlContextGraph({
-  onTalk,
+  assistant,
+  assistantStatus,
   ...props
 }: Omit<ContextGraphInput, "items"> & {
-  /** Clicking the centre of the map: talk to Jarvis. */
-  readonly onTalk?: () => void;
+  /** The Texting assistant chat that Blurt mode, started from the map's centre, talks to. */
+  readonly assistant: EnvironmentThreadShell | undefined;
+  readonly assistantStatus: MissionControlThreadStatus | null;
 }) {
   const items = usePriorityItems();
   const input = {
@@ -178,6 +190,9 @@ export function MissionControlContextGraph({
   const [focusId, setFocusId] = useState<string | null>(null);
   const focusIndex = focusId === null ? -1 : graph.nodes.findIndex((node) => node.id === focusId);
   const detail = focusIndex < 0 ? null : contextTopicDetail(graph, focusIndex);
+  const frame = useStableCallback((said: string) => contextVoiceTurn(graph, focusIndex, said));
+  const { voice, availability } = useAssistantVoice({ assistant, assistantStatus, frame });
+  const canToggle = voice.available && (voice.phase !== null || availability.canStart);
   const state = useRef({
     view: { yaw: 0.6, pitch: HOME_PITCH, zoom: 1 } as View,
     focus: null as number | null,
@@ -258,7 +273,7 @@ export function MissionControlContextGraph({
     );
   };
 
-  // A click, not a drag: the centre talks to Jarvis; a point opens its card; empty space zooms out.
+  // A click, not a drag: the centre turns Blurt mode on or off; a point opens its card; empty space zooms out.
   const onPick = (point: { x: number; y: number }, size: number) => {
     const current = state.current;
     const centre = size / 2;
@@ -267,7 +282,7 @@ export function MissionControlContextGraph({
       index === 0 ||
       (index === null && Math.hypot(point.x - centre, point.y - centre) < size * 0.08)
     ) {
-      onTalk?.();
+      if (canToggle) voice.toggle(false);
       return;
     }
     focusTopic(index);
@@ -354,10 +369,25 @@ export function MissionControlContextGraph({
       <p className="-mt-6 font-mono text-3xl font-light tracking-widest text-white drop-shadow-md @xl:text-4xl">
         CONTEXT
       </p>
-      {onTalk ? (
-        <p className="mt-0.5 font-mono text-2xs tracking-wider text-zinc-25/50">
-          Click the centre to talk to Jarvis
-        </p>
+      <p
+        role={voice.error ? "alert" : "status"}
+        className="mt-0.5 font-mono text-2xs tracking-wider text-zinc-25/50"
+      >
+        {!voice.available
+          ? "Blurt mode needs Blurt on macOS"
+          : voice.phase
+            ? `Blurt mode · ${phaseLabel[voice.phase]} · click the centre to end`
+            : (voice.error ??
+              (availability.canStart ? "Click the centre for Blurt mode" : availability.note))}
+      </p>
+      {voice.phase === "paused" && availability.canStart ? (
+        <button
+          type="button"
+          className="mt-0.5 font-mono text-2xs tracking-wider text-primary underline-offset-4 hover:underline"
+          onClick={voice.resume}
+        >
+          Resume listening
+        </button>
       ) : null}
       <p
         aria-live="polite"

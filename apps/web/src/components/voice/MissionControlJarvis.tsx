@@ -1,27 +1,13 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import type {
-  MessageId,
-  MissionControlItem,
-  OrchestrationV2ConversationMessage,
-  OrchestrationV2Run,
-} from "@t3tools/contracts";
+import type { MissionControlItem } from "@t3tools/contracts";
 import { formatTokens } from "@t3tools/shared/usageFormat";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
-import { resolveThreadDetailRef, useQuietThreadProjection } from "../../state/entities";
-import { threadEnvironment } from "../../state/threads";
-import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import { DEFAULT_INTERACTION_MODE } from "../../types";
-import { useStableCallback } from "../../hooks/useStableCallback";
-import { useBlurtVoiceSession } from "../chat/useBlurtVoiceSession";
 import { useLiveTokenUsage } from "../desktop/useLiveTokenUsage";
 import type { MissionControlThreadStatus } from "../MissionControl.logic";
 import { JarvisCore } from "./JarvisCore";
-import { jarvisAvailability } from "./jarvisVoice.logic";
+import { useAssistantVoice } from "./useAssistantVoice";
 
-const EMPTY_RUNS: readonly OrchestrationV2Run[] = [];
-const EMPTY_MESSAGES: readonly OrchestrationV2ConversationMessage[] = [];
 const PANEL_ROWS = 3;
 
 function Panel({ title, children }: { readonly title: string; readonly children: ReactNode }) {
@@ -112,55 +98,13 @@ export function MissionControlJarvis({
   assistantStatus,
   running,
   attention,
-  listenRequest = 0,
 }: {
   readonly assistant: EnvironmentThreadShell | undefined;
   readonly assistantStatus: MissionControlThreadStatus | null;
   readonly running: readonly string[];
   readonly attention: readonly string[];
-  /** Bumped by the Context map's centre: start listening once per bump when voice is free. */
-  readonly listenRequest?: number;
 }) {
-  const ref = assistant ? scopeThreadRef(assistant.environmentId, assistant.id) : null;
-  const projection = useQuietThreadProjection(
-    resolveThreadDetailRef(ref, { shellExists: ref !== null, waitForShell: false }),
-  )?.projection;
-  const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
-    reportFailure: false,
-  });
-  const availability = jarvisAvailability(assistant ? assistantStatus : null);
-
-  const send = useStableCallback(async (messageId: MessageId, text: string) => {
-    if (!assistant || !availability.canStart) throw new Error("The assistant is busy.");
-    const result = await startThreadTurn({
-      environmentId: assistant.environmentId,
-      input: {
-        threadId: assistant.id,
-        message: { messageId, role: "user", text, attachments: [] },
-        runtimeMode: assistant.runtimeMode,
-        interactionMode: DEFAULT_INTERACTION_MODE,
-        dispatchMode: "queue",
-      },
-    });
-    if (result._tag === "Failure") throw new Error("The IDE could not start the voice turn.");
-  });
-
-  const voice = useBlurtVoiceSession({
-    canStart: availability.canStart,
-    needsAttention: availability.needsAttention,
-    runs: projection?.runs ?? EMPTY_RUNS,
-    messages: projection?.messages ?? EMPTY_MESSAGES,
-    onSend: send,
-  });
-
-  const handledRequest = useRef(0);
-  const canListen = voice.available && !voice.phase && availability.canStart;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the Blurt voice session once when the Context map's centre asks for it
-  useEffect(() => {
-    if (listenRequest === handledRequest.current || !canListen) return;
-    handledRequest.current = listenRequest;
-    voice.toggle(false);
-  }, [listenRequest, canListen, voice]);
+  const { voice, availability } = useAssistantVoice({ assistant, assistantStatus });
 
   const model = assistant?.modelSelection.model;
   const title = (assistant?.modelSelection.instanceId ?? "Jarvis").toUpperCase();
