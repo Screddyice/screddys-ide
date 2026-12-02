@@ -148,7 +148,7 @@ async function writeSnapshotFile(directory, snapshot) {
 
 // Screddy writes every account it is signed in to; these cards add the ones Token Monitor
 // cannot see itself, such as a second Cursor login that lives only inside Screddy.
-const accountModules = new Set(["claude", "codex", "cursor", "grok"]);
+const accountModules = new Set(["claude", "codex", "cursor", "devin", "grok"]);
 const accountsMaxAgeMs = 15 * 60 * 1000;
 // Token Monitor's window kinds. Screddy's "other" has no honest match, so it is left out.
 const accountWindowKinds = { session: "session", weekly: "weekly", monthly: "billing" };

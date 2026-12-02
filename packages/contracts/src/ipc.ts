@@ -1376,7 +1376,7 @@ export type DesktopTokenUsageSummary = typeof DesktopTokenUsageSummary.Type;
 
 /** One signed-in provider account and its plan limits, as Screddy reads them. */
 export const DesktopLimitAccount = Schema.Struct({
-  provider: Schema.Literals(["claude", "codex", "cursor", "grok"]),
+  provider: Schema.Literals(["claude", "codex", "cursor", "grok", "devin"]),
   /** The account's name in Screddy, such as "Cursor Personal". */
   name: DesktopTokenUsageLabel,
   email: Schema.NullOr(DesktopTokenUsageLabel),

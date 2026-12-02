@@ -21,6 +21,10 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as HttpClient from "effect/http/HttpClient";
+import { readDevinUsage, type DevinUsageReading } from "./devinUsage.ts";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { AcpRegistryAdapterV2Driver, type AcpRegistryAdapterV2DriverEnv } from "./adapter.ts";
@@ -470,8 +474,11 @@ export const checkAcpRegistryProviderReadiness = Effect.fn(
 
 export type AcpRegistryDriverEnv =
   | AcpRegistryAdapterV2DriverEnv
+  | HttpClient.HttpClient
   | Digest.Digest
   | ProviderHost.ProviderHost;
+
+const DEVIN_USAGE_TTL_MS = 5 * 60_000;
 
 export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryDriverEnv> = {
   driverKind: DRIVER_KIND,
@@ -553,17 +560,51 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         environment,
         processEnvironment,
       });
+    const isDevin = effectiveConfig.source === "registry" && effectiveConfig.agentId === "devin";
+    const usageServices = {
+      fileSystem: yield* FileSystem.FileSystem,
+      path: yield* Path.Path,
+      httpClient: yield* HttpClient.HttpClient,
+    };
+    const devinUsage = yield* Ref.make<{
+      readonly readAt: number;
+      readonly reading: DevinUsageReading;
+    } | null>(null);
+    // Devin's ACP session reports no limits, so read its plan from the web app the CLI signs in to.
+    const withDevinUsage = Effect.fn("AcpRegistryDriver.withDevinUsage")(function* (
+      provider: ServerProvider,
+    ) {
+      if (!isDevin || !provider.enabled || !provider.installed) return provider;
+      if (provider.auth.status === "unauthenticated") return provider;
+      const now = yield* Clock.currentTimeMillis;
+      const cached = yield* Ref.get(devinUsage);
+      const reading =
+        cached !== null && now - cached.readAt < DEVIN_USAGE_TTL_MS
+          ? cached.reading
+          : yield* readDevinUsage(DateTime.formatIso(yield* DateTime.now)).pipe(
+              Effect.provideService(FileSystem.FileSystem, usageServices.fileSystem),
+              Effect.provideService(Path.Path, usageServices.path),
+              Effect.provideService(HttpClient.HttpClient, usageServices.httpClient),
+              Effect.tap((fresh) => Ref.set(devinUsage, { readAt: now, reading: fresh })),
+            );
+      return {
+        ...provider,
+        usageLimits: reading.usageLimits,
+        auth: reading.planLabel ? { ...provider.auth, label: reading.planLabel } : provider.auth,
+      };
+    });
     const withLiveRuntimeState = Effect.fn("AcpRegistryDriver.withLiveRuntimeState")(function* (
       input: ServerProvider,
     ) {
       if (input.auth.status === "unauthenticated") yield* confirmedAuthentication.set(false);
-      const provider =
+      const provider = yield* withDevinUsage(
         input.enabled &&
-        input.installed &&
-        input.auth.status === "unknown" &&
-        (yield* confirmedAuthentication.get)
+          input.installed &&
+          input.auth.status === "unknown" &&
+          (yield* confirmedAuthentication.get)
           ? { ...input, auth: { ...input.auth, status: "authenticated" as const } }
-          : input;
+          : input,
+      );
       return yield* Option.isNone(runtimeCoordinator)
         ? Effect.succeed(provider)
         : Effect.all({
