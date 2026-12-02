@@ -106,13 +106,20 @@ describe("makeTokenMonitorPanel", () => {
     expect(t.deps.open).toHaveBeenCalledOnce();
   });
 
-  it("closes on a second click while the panel is still appearing", () => {
+  it("closes on a second click while the panel is still appearing, once it has appeared", () => {
     const t = setup();
     t.panel.click();
     t.emit("front 321");
     t.advance(300);
     expect(t.panel.click()).toBe("close");
+    // Token Monitor was already asked to open, so handing focus back now would do nothing.
+    expect(t.deps.activate).not.toHaveBeenCalled();
+    t.emit("shown");
     expect(t.deps.activate).toHaveBeenCalledExactlyOnceWith(321);
+    // The panel that appeared late is closed, so the next click opens it again.
+    t.advance(1_000);
+    expect(t.panel.click()).toBe("open");
+    expect(t.deps.open).toHaveBeenCalledOnce();
   });
 
   it("cancels the open when a second click comes before Token Monitor was asked to open", () => {
