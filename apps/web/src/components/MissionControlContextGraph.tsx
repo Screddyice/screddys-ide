@@ -196,6 +196,7 @@ export function MissionControlContextGraph({
   const state = useRef({
     view: { yaw: 0.6, pitch: HOME_PITCH, zoom: 1 } as View,
     focus: null as number | null,
+    focusId: null as string | null,
     tween: 0,
     graph,
     hovered: null as number | null,
@@ -212,6 +213,9 @@ export function MissionControlContextGraph({
     const shared = state.current;
     const current = buildContextGraph(JSON.parse(signature) as ContextGraphInput);
     shared.graph = current;
+    // Node order changes with the data, so the focus follows its id, not its old position.
+    const focusAt = current.nodes.findIndex((node) => node.id === shared.focusId);
+    shared.focus = focusAt < 0 ? null : focusAt;
     shared.hovered = shared.focus;
     let size = 0;
     let frame = 0;
@@ -277,6 +281,7 @@ export function MissionControlContextGraph({
     const current = state.current;
     const node = index === null ? undefined : current.graph.nodes[index];
     current.focus = node ? index : null;
+    current.focusId = node?.id ?? null;
     current.hovered = current.focus;
     setFocusId(node?.id ?? null);
     turnTo(
