@@ -74,7 +74,10 @@ it("saves an existing thread's model pick and keeps the picker usable in a narro
   await userEvent.keyboard("{Tab}");
   await expect.element(editorLocator).toHaveTextContent(followUp);
   expect(dispatchedCommands()).toHaveLength(beforeTab);
-  await editorLocator.fill("");
+  // Keys go through the editor's own commands; fill() rewrote the DOM selection, which a
+  // loaded runner could leave unapplied so the draft never cleared.
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
+  await expect.element(editorLocator).toHaveTextContent("");
   await expect.element(ghost).toBeVisible();
   await userEvent.keyboard("{Escape}");
   await expect.element(ghost).not.toBeInTheDocument();
