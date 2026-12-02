@@ -52,9 +52,9 @@ The Usage page and the menu bar token count add up Claude Code usage from every 
 
 ## Continue a thread on another machine (Device Transfer)
 
-When the same project is set up on more than one of your machines, a thread's menu (right-click it in the sidebar, or use the menu in the chat header) shows **Continue on another machine** with one row per machine. Picking one opens a new draft there, in the same project and on the same branch, with the original thread attached as history and a short message asking the agent to read it, check that its checkout is on that branch with the latest commits, and carry on. Nothing runs until you send it, so you can edit the message first. The original thread stays where it is.
+When the same project is set up on more than one of your machines, a thread's menu (right-click it in the sidebar, or use the menu in the chat header) shows **Continue on another machine** with one row per machine. Picking one opens a new draft there, in the same project and on the same branch, with the original thread attached as history and a short message asking the agent to read it, check that its checkout is on that branch with the latest commits, and carry on. If the branch on the first machine has commits that are not pushed yet, they are pushed first. Uncommitted changes are never committed for you: the message says they stayed behind. Nothing runs until you send it, so you can edit the message first. The original thread stays where it is.
 
-This is the first step of Device Transfer. It does not yet push your branch for you, move a thread when the first machine is switched off, or set a project up on a machine that does not have it; use **Add project to machine** for that. The history is read from the first machine when you send, so that machine has to be reachable at that moment.
+This is the first step of Device Transfer. It does not yet carry uncommitted changes across, move a thread when the first machine is switched off, or set a project up on a machine that does not have it; use **Add project to machine** for that. The history is read from the first machine when you send, so that machine has to be reachable at that moment.
 
 ## Usage from other machines
 

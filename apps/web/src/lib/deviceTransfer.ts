@@ -45,18 +45,55 @@ export function pickDeviceTransferTarget(
   return targets.find((target) => deviceTransferActionId(target) === action) ?? null;
 }
 
+/** What happened to the source branch just before the transfer. */
+export type TransferBranchState = "pushed" | "current" | "push-failed" | "no-remote" | "unknown";
+
+/** Whether the source branch has commits its remote does not: a detached or remoteless checkout cannot push. */
+export function transferPushNeeded(status: {
+  readonly isRepo: boolean;
+  readonly hasPrimaryRemote: boolean;
+  readonly refName: string | null;
+  readonly hasUpstream: boolean;
+  readonly aheadCount: number;
+}): boolean {
+  if (!status.isRepo || !status.hasPrimaryRemote || status.refName === null) return false;
+  return !status.hasUpstream || status.aheadCount > 0;
+}
+
+const BRANCH_NOTES: Record<TransferBranchState, string> = {
+  pushed: "Its commits were pushed just now, so fetch before you compare.",
+  current: "Its commits were already pushed.",
+  "push-failed":
+    "Its latest commits could not be pushed, so this checkout may be behind; say so if it is.",
+  "no-remote":
+    "The first machine's checkout has no remote, so its commits are not here unless this checkout got them another way.",
+  unknown: "Whether its commits are pushed could not be checked, so this checkout may be behind.",
+};
+
 /** The first message of the continued thread; the source thread rides along as an attachment. */
 export function deviceTransferPrompt(input: {
   readonly sourceLabel: string;
   readonly title: string;
   readonly branch: string | null;
+  readonly branchState: TransferBranchState;
+  readonly uncommitted: boolean;
 }): string {
   return [
     `Device Transfer from ${input.sourceLabel}: continue the attached thread ${JSON.stringify(input.title)} on this machine.`,
     "Read the attached history first.",
-    input.branch
-      ? `It was working on the branch ${input.branch}. Check that this checkout is on that branch and has its latest commits before changing anything, and say so if it does not.`
-      : "Check that this checkout matches what the history describes before changing anything, and say so if it does not.",
+    ...(input.branch
+      ? [
+          `It was working on the branch ${input.branch}. ${BRANCH_NOTES[input.branchState]}`,
+          "Check that this checkout is on that branch and has its latest commits before changing anything, and say so if it does not.",
+        ]
+      : [
+          "Check that this checkout matches what the history describes before changing anything, and say so if it does not.",
+        ]),
+    ...(input.uncommitted
+      ? [
+          "The first machine also has uncommitted changes. They are not on the branch and not here; ask me before redoing or relying on them.",
+        ]
+      : []),
     "Then carry on from where it stopped.",
   ].join(" ");
 }

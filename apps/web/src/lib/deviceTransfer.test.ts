@@ -5,6 +5,7 @@ import {
   deviceTransferPrompt,
   deviceTransferTargets,
   pickDeviceTransferTarget,
+  transferPushNeeded,
 } from "./deviceTransfer";
 
 const env = (id: string) => EnvironmentId.make(id);
@@ -50,11 +51,52 @@ it("tells the next machine where the work came from and to check its copy before
     sourceLabel: "Shawn's Mac",
     title: "Fix the voice button",
     branch: "fix/voice-button",
+    branchState: "pushed",
+    uncommitted: false,
   });
   expect(prompt).toContain("Device Transfer from Shawn's Mac");
   expect(prompt).toContain('"Fix the voice button"');
   expect(prompt).toContain("fix/voice-button");
   expect(prompt).toMatch(/attached/i);
-  const noBranch = deviceTransferPrompt({ sourceLabel: "Mac", title: "Notes", branch: null });
+  expect(prompt).toMatch(/pushed just now/i);
+  const noBranch = deviceTransferPrompt({
+    sourceLabel: "Mac",
+    title: "Notes",
+    branch: null,
+    branchState: "unknown",
+    uncommitted: false,
+  });
   expect(noBranch).not.toMatch(/branch/i);
+});
+
+it("is honest about what did not make it across", () => {
+  const base = { sourceLabel: "Mac", title: "T", branch: "b" };
+  expect(deviceTransferPrompt({ ...base, branchState: "push-failed", uncommitted: false })).toMatch(
+    /could not be pushed/i,
+  );
+  expect(deviceTransferPrompt({ ...base, branchState: "no-remote", uncommitted: false })).toMatch(
+    /no remote/i,
+  );
+  expect(deviceTransferPrompt({ ...base, branchState: "unknown", uncommitted: false })).toMatch(
+    /could not be checked/i,
+  );
+  const dirty = deviceTransferPrompt({ ...base, branchState: "current", uncommitted: true });
+  expect(dirty).toMatch(/uncommitted changes/i);
+  expect(dirty).toMatch(/not .*here/i);
+});
+
+it("pushes only a branch that has somewhere to go and something to send", () => {
+  const status = {
+    isRepo: true,
+    hasPrimaryRemote: true,
+    refName: "fix/voice-button",
+    hasUpstream: true,
+    aheadCount: 0,
+  };
+  expect(transferPushNeeded(status)).toBe(false);
+  expect(transferPushNeeded({ ...status, aheadCount: 2 })).toBe(true);
+  expect(transferPushNeeded({ ...status, hasUpstream: false })).toBe(true);
+  expect(transferPushNeeded({ ...status, aheadCount: 2, hasPrimaryRemote: false })).toBe(false);
+  expect(transferPushNeeded({ ...status, aheadCount: 2, refName: null })).toBe(false);
+  expect(transferPushNeeded({ ...status, aheadCount: 2, isRepo: false })).toBe(false);
 });
