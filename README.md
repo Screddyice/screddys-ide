@@ -50,6 +50,28 @@ On macOS the desktop app can also read every job this Mac runs on its own: launc
 
 The Usage page and the menu bar token count add up Claude Code usage from every Claude profile on the machine: `~/.claude`, any `~/.claude-*` folder, and the folder in the server's `CLAUDE_CONFIG_DIR`. Switching profiles between sessions does not hide earlier usage, and a message stored in two profiles is counted once. A Claude provider with its own home path under **Settings → Providers** adds that home to the count, so pointing chats at another account keeps every profile's earlier usage. A profile kept anywhere else (for example `~/TeamNebula/team-context`) is counted once you add it as a usage account: the `usageAccounts` server setting maps an id to a provider (`claude`, `codex` or `grok`), a label, a home folder (`~` works) and `enabled`. Screddy then reads that home's `projects` folder for Claude, or its `sessions` folder for Codex and Grok, and the Usage page names the folder with the account's label. A folder Screddy already reads, such as `~/.claude`, is still counted once; adding it only gives it a name. Turning an account off leaves its folder out of the totals, even a folder Screddy reads by default such as `~/.claude`; removing the account instead returns that folder to the default. A wrong path shows up as a missing folder rather than an error. Each account is kept as its own entry, so editing one never overwrites another. To add one, open **Settings → Providers → Usage accounts**, click **Add account** and pick the home folder (**Choose…** opens a folder picker). Screddy suggests the app from the folder name (a name containing `codex` or `grok` picks that app; anything else is Claude Code) and a name from the folder, and refuses a relative path or a folder or name that's already added. Each account's row shows its tokens and sessions over the last 30 days, "No projects folder found" when the path is wrong, and a switch to stop counting it without removing it. **Usage** sits in the sidebar right under Automations, and the bar-chart button at the bottom of the sidebar still opens it too. The Usage page opens with **Right now**, the menu bar's numbers in full and re-read every minute: today's tokens and API-estimate cost, throughput in tokens per minute, this week, the last 30 days with its session count, the top model, today's mix of input, cached, cache-write and output tokens, and each provider's plan with its 30-day tokens. A sign-in that names no plan, such as "Grok account", shows no plan rather than "(account)", here and in the menu bar. Its **Breakdown** has an **Account** view next to Model and Day: one row per folder Screddy read in the chosen window, busiest first, named by its account (or its home folder, such as `~/.claude`), with sessions, share and tokens or cost. A named account also shows its home folder under the name. Folders with no usage and no account name are left out, a missing account folder says so, and **Add or manage usage accounts** opens Settings → Providers. The menu bar token menu names the model you used most in the last 30 days at the top, lists providers and their models from most to least used, and shows each provider's signed-in plan. A Claude Max 20x account reads **Ultra**; the tier comes from `claude auth status` for the profile Screddy's Claude provider uses.
 
+## Usage from other machines
+
+Screddy counts Claude Code and Codex usage from transcript files on this machine, so sessions that run somewhere else (a server, a CI box) are missing until you pull them in. `integrations/remote-usage/pull.mjs` does that over ssh. List the machines in `~/.screddys-ide/remote-usage.json`:
+
+```json
+{
+  "remotes": [
+    {
+      "id": "build-box",
+      "label": "Build box",
+      "ssh": "<ssh host or alias>",
+      "sources": [
+        { "provider": "claude", "path": "/home/<user>/.claude/projects" },
+        { "provider": "codex", "path": "/home/<user>/.codex/sessions" }
+      ]
+    }
+  ]
+}
+```
+
+`node integrations/remote-usage/pull.mjs` then runs a small script on each machine (sent over ssh, nothing is installed there; it needs Node) and writes a usage-only copy of the transcripts changed in the last 3 days (`--days N` for more) under `~/.screddys-ide/remote-usage/<id>/`. The copy holds token counts, model names, ids and timestamps: exactly the fields Screddy's usage readers select, and never a prompt, a reply or a folder path. Run it again to refresh; each file is replaced whole. `node integrations/remote-usage/pull.mjs --accounts` prints the usage accounts to add under **Settings → Providers → Usage accounts** (or `usageAccounts` in the server settings) so the Usage page counts each machine under its own label. It does not cover sessions a vendor runs in its own cloud, since those leave no transcript you can reach.
+
 ## Agent Sync for Claude Code, Codex and Cursor
 
 Agent Sync is a small hook plug-in that Claude Code, Codex and Cursor run at the start and end of each session and each turn, including sessions you start outside Screddy. Set it up for all three with:
