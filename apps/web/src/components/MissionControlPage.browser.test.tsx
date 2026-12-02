@@ -152,9 +152,12 @@ it("shows the Jarvis voice view with its panels, and says how to start when ther
   const core = screen.getByRole("button", { name: "Start voice mode" });
   await expect.element(core).toBeVisible();
   await expect.element(core).toBeDisabled();
+  // The Jarvis view and the Context map's Blurt mode both say how to start.
+  const howToStart = "Text Screddy once to create the Texting assistant chat.";
   await expect
-    .element(screen.getByText("Text Screddy once to create the Texting assistant chat."))
+    .element(screen.getByRole("region", { name: "Your context" }).getByText(howToStart))
     .toBeVisible();
+  expect(screen.getByText(howToStart).elements()).toHaveLength(2);
   for (const panel of ["Usage", "Agents", "Priorities", "Transcript"]) {
     await expect.element(screen.getByRole("region", { name: panel, exact: true })).toBeVisible();
   }

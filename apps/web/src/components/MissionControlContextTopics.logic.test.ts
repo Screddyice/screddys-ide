@@ -6,7 +6,12 @@ import {
   titleTopics,
   type ContextGraphInput,
 } from "./MissionControlContextGraph.logic";
-import { contextTopicDetail, contextTopics, facingView } from "./MissionControlContextTopics.logic";
+import {
+  contextTopicDetail,
+  contextTopics,
+  contextVoiceTurn,
+  facingView,
+} from "./MissionControlContextTopics.logic";
 
 const thread = (key: string, title: string, projectKey: string, provider: string) => ({
   key,
@@ -109,4 +114,20 @@ it("turns the sphere so a point faces the front", () => {
     expect(Math.abs(y)).toBeLessThan(1e-9);
     expect(z).toBeGreaterThan(0);
   }
+});
+
+it("grounds a Blurt mode turn in what the map shows and what is open on it", () => {
+  const overview = contextVoiceTurn(graph, -1, "what should I work on next?");
+  expect(overview).toContain(graph.summary);
+  expect(overview).toContain("Hyperscale (3)");
+  expect(overview).not.toContain("Open on the map");
+  expect(overview.endsWith("what should I work on next?")).toBe(true);
+
+  const focused = contextVoiceTurn(graph, at("topic:hyperscale"), "what is blocking this?");
+  expect(focused).toContain('Open on the map: Topic "Hyperscale"');
+  expect(focused).toContain("Launch the HyperScale campaign");
+  expect(focused).toContain("hyperscale campaigns");
+  expect(focused.endsWith("what is blocking this?")).toBe(true);
+  // Whatever the map holds, the brief stays short enough to ride on every turn.
+  expect(focused.length - "what is blocking this?".length).toBeLessThanOrEqual(1_600);
 });

@@ -118,3 +118,35 @@ function projectsOf(graph: ContextGraph, index: number): string[] {
   if (graph.nodes[index]?.kind !== "Project") visit(index, 0);
   return [...names].toSorted();
 }
+
+const BRIEF_LIMIT = 1_600;
+const BRIEF_LIST = 8;
+
+/**
+ * A Blurt mode turn from the Context map: what you said, after a short brief of what the map
+ * shows and, when a point is open, what that point is and connects to.
+ */
+export function contextVoiceTurn(graph: ContextGraph, focusIndex: number, said: string): string {
+  const topics = contextTopics(graph)
+    .map((topic) => `${topic.label} (${topic.connections})`)
+    .join(", ");
+  const lines = [
+    "[From Screddy's Context map. Use it to understand what I mean; answer what I said.]",
+    `Map: ${graph.summary}`,
+  ];
+  if (topics) lines.push(`Main topics (links): ${topics}`);
+  const detail = focusIndex < 0 ? null : contextTopicDetail(graph, focusIndex);
+  if (detail) {
+    lines.push(`Open on the map: ${detail.topic.kind} "${detail.topic.label}" (${detail.summary})`);
+    const entries = detail.entries.slice(0, BRIEF_LIST).map((entry) => entry.label);
+    if (entries.length) lines.push(`Its threads and priorities: ${entries.join("; ")}`);
+    if (detail.related.length)
+      lines.push(`Connects to: ${detail.related.slice(0, BRIEF_LIST).join(", ")}`);
+    if (detail.projects.length)
+      lines.push(`Projects: ${detail.projects.slice(0, BRIEF_LIST).join(", ")}`);
+  }
+  const brief = lines.join("\n");
+  const room = BRIEF_LIMIT - 2;
+  const capped = brief.length > room ? `${brief.slice(0, room - 1)}…` : brief;
+  return `${capped}\n\n${said}`;
+}
