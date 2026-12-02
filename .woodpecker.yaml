@@ -26,4 +26,7 @@ steps:
         src/components/ChatView.splitComposer.browser.test.tsx
         src/components/chat/SplitThreadWorkspace.browser.test.tsx
 when:
-  event: [push, pull_request, manual]
+  - event: pull_request
+  - event: push
+    branch: ${CI_REPO_DEFAULT_BRANCH}
+  - event: manual
