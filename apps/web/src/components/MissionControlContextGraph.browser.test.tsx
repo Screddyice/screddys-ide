@@ -14,6 +14,8 @@ it("zooms on a pinch or Ctrl-scroll without scrolling the page, and lets plain s
       projects={[{ key: "p1", title: "blurt", environmentId: "mac" }]}
       threads={[]}
       agents={[]}
+      assistant={undefined}
+      assistantStatus={null}
     />,
   );
   const canvas = page.getByRole("img", { name: /Your context/ }).element();
