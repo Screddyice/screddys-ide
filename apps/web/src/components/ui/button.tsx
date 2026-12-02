@@ -16,8 +16,7 @@ const buttonVariants = cva(
       size: {
         compact:
           "h-7 gap-1 px-[calc(--spacing(2)-1px)] text-xs [&_svg:not([class*='size-'])]:size-3.5",
-        default:
-          "glass-tint text-primary-foreground shadow-glass [:disabled,:active,[data-pressed]]:shadow-none",
+        default: "h-9 px-[calc(--spacing(3.5)-1px)] sm:h-8",
         icon: "size-9 sm:size-8",
         "icon-lg": "size-10 sm:size-9",
         "icon-micro": "size-5 p-0 [&_svg:not([class*='size-'])]:size-3",
@@ -42,7 +41,7 @@ const buttonVariants = cva(
       },
       variant: {
         default:
-          "not-disabled:inset-shadow-[0_1px_--theme(--color-white/16%)] border-primary bg-primary text-primary-foreground shadow-primary/24 shadow-xs [:active,[data-pressed]]:inset-shadow-[0_1px_--theme(--color-black/8%)] [:disabled,:active,[data-pressed]]:shadow-none [:hover,[data-pressed]]:bg-primary/90",
+          "glass-tint text-primary-foreground shadow-glass [:disabled,:active,[data-pressed]]:shadow-none",
         destructive:
           "glass-tint [--glass-tint:var(--destructive)] text-white shadow-glass [:disabled,:active,[data-pressed]]:shadow-none",
         "destructive-outline":

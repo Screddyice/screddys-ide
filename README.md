@@ -223,6 +223,8 @@ A project whose folder has been deleted or moved shows the default project icon.
 
 The sun or moon button in the sidebar footer switches between light and dark mode. The same button sits beside **Split workspace** in the thread header. A theme that has only one mode disables the button and says so in its tooltip.
 
+Buttons use the Liquid Glass style: primary buttons carry the green glass tint at every size, outline and secondary buttons are frosted glass, and ghost buttons stay clear until hovered. Every size keeps its own height and side padding, so icons and labels sit inside the pill.
+
 The Token Speedometer's scale numbers sit directly on the bar, with no box behind them. A soft halo in the track colour keeps them readable over the tick marks, and a number the green fill has passed turns dark.
 
 ## Token Speedometer in Token Monitor
