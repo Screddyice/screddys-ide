@@ -361,7 +361,8 @@ describe("MessagesTimeline work rows", () => {
         ]}
       />,
     );
-    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThanOrEqual(2));
+    // Expanded work rows reflow the list; follow re-arms within 40px (TIMELINE_FOLLOW_REARM_THRESHOLD_PX).
+    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThanOrEqual(40));
   });
 
   it.each(["delegated", "legacy", "missing"] as const)(
