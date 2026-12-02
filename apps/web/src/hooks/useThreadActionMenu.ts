@@ -218,6 +218,7 @@ export function useThreadActionMenu(input: {
               threadRef,
               title: thread.title,
               branch: thread.branch ?? null,
+              cwd: thread.worktreePath ?? projectCwd,
               machineLabel: environmentLabelById.get(thread.environmentId) ?? "another machine",
             },
             target: transferTarget,

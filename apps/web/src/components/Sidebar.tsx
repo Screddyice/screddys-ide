@@ -2696,6 +2696,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 threadRef,
                 title: thread.title,
                 branch: thread.branch ?? null,
+                cwd: threadWorkspacePath,
                 machineLabel: environmentLabelById.get(thread.environmentId) ?? "another machine",
               },
               target: transferTarget,
