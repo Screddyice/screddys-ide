@@ -6,7 +6,7 @@ import type * as React from "react";
 import { cn } from "~/lib/utils";
 
 const buttonVariants = cva(
-  "[--control-icon-color:currentColor] [&_svg]:-mx-0.5 relative inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-button border font-medium text-base outline-none transition-[background-color,border-color,box-shadow,scale] [&:not([aria-haspopup]):not(:disabled):not([aria-disabled=true])]:will-change-[scale] [&:active:not([aria-haspopup])]:scale-[0.97] glass-specular pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-64 aria-disabled:cursor-not-allowed aria-disabled:opacity-64 sm:text-sm [&_svg:not([class*='text-'])]:text-[var(--control-icon-color)] [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0",
+  "[--control-icon-color:currentColor] relative inline-flex shrink-0 cursor-pointer items-center justify-center gap-control-gap-regular whitespace-nowrap rounded-control-regular border font-medium text-base leading-none outline-none transition-[background-color,border-color,box-shadow,scale] [&:not([aria-haspopup]):not(:disabled):not([aria-disabled=true])]:will-change-[scale] [&:active:not([aria-haspopup])]:scale-[0.97] glass-specular pointer-coarse:after:absolute pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-64 aria-disabled:cursor-not-allowed aria-disabled:opacity-64 sm:text-sm [&_svg:not([class*='text-'])]:text-[var(--control-icon-color)] [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0",
   {
     defaultVariants: {
       size: "default",
@@ -15,29 +15,34 @@ const buttonVariants = cva(
     variants: {
       size: {
         compact:
-          "h-7 gap-1 px-[calc(--spacing(2)-1px)] text-xs [&_svg:not([class*='size-'])]:size-3.5",
-        default: "h-9 px-[calc(--spacing(3.5)-1px)] sm:h-8",
-        icon: "size-9 sm:size-8",
-        "icon-lg": "size-10 sm:size-9",
-        "icon-micro": "size-5 p-0 [&_svg:not([class*='size-'])]:size-3",
-        "icon-tiny": "size-4 p-0 [&_svg:not([class*='size-'])]:size-3",
-        "icon-sm": "size-8 sm:size-7",
-        "icon-sm-pill": "size-8 sm:size-7",
+          "h-control-regular gap-control-gap-small rounded-control-small px-control-pad-small text-xs [&_svg:not([class*='size-'])]:size-control-icon-small sm:h-control-small sm:rounded-control-small",
+        default:
+          "h-control-large gap-control-gap-large rounded-button px-control-pad-large [&_svg:not([class*='size-'])]:size-control-icon-large sm:h-control-regular sm:gap-control-gap-regular sm:rounded-control-regular sm:px-control-pad-regular sm:[&_svg:not([class*='size-'])]:size-control-icon-regular",
+        icon: "size-control-large rounded-button sm:size-control-regular sm:rounded-control-regular",
+        "icon-lg": "size-control-xl rounded-button sm:size-control-large",
+        "icon-micro":
+          "size-control-mini rounded-control-mini p-0 [&_svg:not([class*='size-'])]:size-control-icon-mini",
+        "icon-tiny":
+          "size-control-mini rounded-control-mini p-0 [&_svg:not([class*='size-'])]:size-control-icon-mini",
+        "icon-sm":
+          "size-control-regular rounded-control-regular sm:size-control-small sm:rounded-control-small",
+        "icon-sm-pill": "size-control-regular rounded-button sm:size-control-small",
         "icon-xl":
-          "size-11 sm:size-10 [&_svg:not([class*='size-'])]:size-5 sm:[&_svg:not([class*='size-'])]:size-4.5",
+          "size-control-xl rounded-button [&_svg:not([class*='size-'])]:size-control-icon-xl",
         "icon-xs":
-          "size-7 sm:size-6 not-in-data-[slot=input-group]:[&_svg:not([class*='size-'])]:size-4 sm:not-in-data-[slot=input-group]:[&_svg:not([class*='size-'])]:size-3.5",
-        lg: "h-10 px-[calc(--spacing(3.5)-1px)] sm:h-9",
+          "size-control-small rounded-control-small sm:size-control-mini sm:rounded-control-mini not-in-data-[slot=input-group]:[&_svg:not([class*='size-'])]:size-control-icon-small sm:not-in-data-[slot=input-group]:[&_svg:not([class*='size-'])]:size-control-icon-mini",
+        lg: "h-control-large gap-control-gap-large rounded-button px-control-pad-large [&_svg:not([class*='size-'])]:size-control-icon-large sm:text-sm",
         micro:
-          "h-5 gap-1 px-[calc(--spacing(1.5)-1px)] text-[11px] sm:text-[11px] [&_svg:not([class*='size-'])]:size-3 sm:[&_svg:not([class*='size-'])]:size-3",
+          "h-control-mini gap-control-gap-mini rounded-control-mini px-control-pad-mini text-[11px] [&_svg:not([class*='size-'])]:size-control-icon-mini",
         multiline:
-          "min-h-9 rounded-button-multiline px-[calc(--spacing(3)-1px)] py-[calc(--spacing(1.5)-1px)] whitespace-normal sm:min-h-8",
-        sm: "h-8 gap-1.5 px-[calc(--spacing(2.5)-1px)] sm:h-7",
-        "sm-pill": "h-8 gap-1.5 px-2.5 sm:h-7",
+          "min-h-control-large rounded-button-multiline px-control-pad-large py-control-pad-small whitespace-normal sm:min-h-control-regular sm:px-control-pad-regular",
+        sm: "h-control-regular gap-control-gap-regular rounded-control-regular px-control-pad-regular sm:h-control-small sm:gap-control-gap-small sm:rounded-control-small sm:px-control-pad-small sm:text-xs",
+        "sm-pill":
+          "h-control-regular gap-control-gap-regular rounded-button px-control-pad-regular sm:h-control-small sm:px-control-pad-small",
         "sm-multiline":
-          "min-h-8 gap-1.5 rounded-button-multiline px-[calc(--spacing(2.5)-1px)] py-[calc(--spacing(1)-1px)] whitespace-normal sm:min-h-7",
-        xl: "h-11 px-[calc(--spacing(4)-1px)] text-lg sm:h-10 sm:text-base [&_svg:not([class*='size-'])]:size-5 sm:[&_svg:not([class*='size-'])]:size-4.5",
-        xs: "h-7 gap-1 px-[calc(--spacing(2)-1px)] text-sm sm:h-6 sm:text-xs [&_svg:not([class*='size-'])]:size-4 sm:[&_svg:not([class*='size-'])]:size-3.5",
+          "min-h-control-regular gap-control-gap-regular rounded-button-multiline px-control-pad-regular py-control-pad-mini whitespace-normal sm:min-h-control-small sm:px-control-pad-small",
+        xl: "h-control-xl gap-control-gap-xl rounded-button px-control-pad-xl text-lg sm:text-base [&_svg:not([class*='size-'])]:size-control-icon-xl",
+        xs: "h-control-small gap-control-gap-small rounded-control-small px-control-pad-small text-sm sm:h-control-mini sm:rounded-control-mini sm:px-control-pad-mini sm:text-xs [&_svg:not([class*='size-'])]:size-control-icon-small sm:[&_svg:not([class*='size-'])]:size-control-icon-mini",
       },
       variant: {
         default:
