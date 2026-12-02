@@ -16,6 +16,7 @@ import { receiveProviderAuthCallback, cancelProviderAuthCallback } from "./metho
 import {
   openBlurtVoice,
   turnBlurtVoice,
+  stopBlurtVoice,
   closeBlurtVoice,
   getBlurtDictationStatus,
 } from "./methods/blurtVoice.ts";
@@ -184,6 +185,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(deleteHostAutomation);
   yield* ipc.handle(openBlurtVoice);
   yield* ipc.handle(turnBlurtVoice);
+  yield* ipc.handle(stopBlurtVoice);
   yield* ipc.handle(closeBlurtVoice);
   yield* ipc.handle(getBlurtDictationStatus);
   yield* ipc.handle(cancelProviderAuthCallback);

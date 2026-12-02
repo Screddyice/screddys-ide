@@ -133,6 +133,7 @@ export const PREVIEW_ANNOTATION_VOICE_STATE_CHANNEL = "desktop:preview-annotatio
 
 export const OPEN_BLURT_VOICE_CHANNEL = "desktop:open-blurt-voice";
 export const TURN_BLURT_VOICE_CHANNEL = "desktop:turn-blurt-voice";
+export const STOP_BLURT_VOICE_CHANNEL = "desktop:stop-blurt-voice";
 export const CLOSE_BLURT_VOICE_CHANNEL = "desktop:close-blurt-voice";
 export const GET_BLURT_DICTATION_STATUS_CHANNEL = "desktop:get-blurt-dictation-status";
 

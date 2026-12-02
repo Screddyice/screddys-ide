@@ -334,7 +334,10 @@ export const turnBlurtVoice = DesktopIpc.makeIpcMethod({
   payload: Schema.Struct({
     id: Id,
     request: Schema.Union([
-      Schema.Struct({ action: Schema.Literal("listen") }),
+      Schema.Struct({
+        action: Schema.Literal("listen"),
+        until: Schema.optional(Schema.Literal("stop")),
+      }),
       Schema.Struct({
         action: Schema.Literal("speak"),
         text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(8_000)),
@@ -354,9 +357,25 @@ export const turnBlurtVoice = DesktopIpc.makeIpcMethod({
         return { error: "The Blurt voice conversation is unavailable." };
       }
       session.busy = true;
-      const result = await exchange(session.socket, request, 100_000);
+      // A dictation take runs until stop, which Blurt caps at 10 minutes.
+      const timeMs = request.action === "listen" && request.until === "stop" ? 660_000 : 100_000;
+      const result = await exchange(session.socket, request, timeMs);
       session.busy = false;
       return result;
+    }),
+});
+
+export const stopBlurtVoice = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.STOP_BLURT_VOICE_CHANNEL,
+  payload: Id,
+  result: Schema.Void,
+  handler: (id, event) =>
+    Effect.sync(() => {
+      const session = active;
+      // No reply comes back: the pending listen turn answers with the take's text.
+      if (session?.socket && session.id === id && session.senderId === event?.sender.id) {
+        session.socket.write(`{"action":"stop"}\n`);
+      }
     }),
 });
 
