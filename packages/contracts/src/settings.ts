@@ -399,7 +399,32 @@ export const ClientVoiceTranscriptionDestination = Schema.Union([
 ]);
 export type ClientVoiceTranscriptionDestination = typeof ClientVoiceTranscriptionDestination.Type;
 
+export const CustomMcpServer = Schema.Struct({
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(80)),
+  url: TrimmedNonEmptyString.check(
+    Schema.isMaxLength(2048),
+    Schema.makeFilter((value) => {
+      try {
+        const url = new URL(value);
+        return (
+          (url.protocol === "http:" || url.protocol === "https:") &&
+          !url.username &&
+          !url.password &&
+          !url.href.includes("?") &&
+          !url.href.includes("#")
+        );
+      } catch {
+        return false;
+      }
+    }),
+  ),
+});
+export type CustomMcpServer = typeof CustomMcpServer.Type;
+
 export const ClientSettingsSchema = Schema.Struct({
+  customMcpServers: Schema.Array(CustomMcpServer).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
   notificationMode: NotificationMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("off" as const)),
   ),
@@ -2038,6 +2063,7 @@ export function requiredScopesForProjectMutation(
 }
 
 export const ClientSettingsPatch = Schema.Struct({
+  customMcpServers: Schema.optionalKey(Schema.Array(CustomMcpServer)),
   notificationMode: Schema.optionalKey(NotificationMode),
   inAppNotificationsEnabled: Schema.optionalKey(Schema.Boolean),
   diffColorScheme: Schema.optionalKey(DiffColorScheme),
