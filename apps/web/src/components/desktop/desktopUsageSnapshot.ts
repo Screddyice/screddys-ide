@@ -1,4 +1,5 @@
 import {
+  officialAcpRegistryIconUrlForAgentId,
   USAGE_CONTRACT_VERSION,
   type DesktopLimitAccount,
   type DesktopTokenUsagePeriod,
@@ -35,7 +36,7 @@ const modelLabel = (model: string) => model.replace(/\p{C}/gu, " ").slice(0, 120
 function planName(authLabel: string): string | null {
   const name = authLabel
     .replace(/\s+subscription$/i, "")
-    .replace(/^(claude|chatgpt|codex|cursor|grok|supergrok)\s+/i, "")
+    .replace(/^(claude|chatgpt|codex|cursor|devin|grok|supergrok)\s+/i, "")
     .trim();
   if (/^account$/i.test(name)) return null;
   return (name || authLabel).slice(0, 120);
@@ -117,10 +118,13 @@ export function buildDesktopUsageSnapshot(
 }
 
 const LIMIT_ACCOUNT_PROVIDERS = ["claude", "codex", "cursor", "grok"] as const;
+// Devin runs as an ACP registry agent; its official registry icon identifies it.
+const DEVIN_ICON_URL = officialAcpRegistryIconUrlForAgentId("devin");
 
 interface LimitAccountSource {
   readonly driver: string;
   readonly displayName?: string | undefined;
+  readonly iconUrl?: string | undefined;
   readonly auth: {
     readonly status: string;
     readonly label?: string | undefined;
@@ -149,12 +153,16 @@ export function limitAccounts(
   const accounts = new Map<string, DesktopLimitAccount>();
   for (const providers of providersByEnvironment.values()) {
     for (const source of providers) {
-      const provider = LIMIT_ACCOUNT_PROVIDERS.find(
-        (kind) => PROVIDER_PRESENTATION[kind].driverKind === source.driver,
-      );
+      const provider =
+        source.driver === "acpRegistry" && source.iconUrl === DEVIN_ICON_URL
+          ? "devin"
+          : LIMIT_ACCOUNT_PROVIDERS.find(
+              (kind) => PROVIDER_PRESENTATION[kind].driverKind === source.driver,
+            );
       const windows = source.usageLimits?.unavailable ? [] : (source.usageLimits?.windows ?? []);
       if (!provider || source.auth.status !== "authenticated" || windows.length === 0) continue;
-      const name = (source.displayName ?? PROVIDER_PRESENTATION[provider].label).slice(0, 120);
+      const fallbackName = provider === "devin" ? "Devin" : PROVIDER_PRESENTATION[provider].label;
+      const name = (source.displayName ?? fallbackName).slice(0, 120);
       const email = source.auth.email?.slice(0, 120) ?? null;
       const key = `${provider}\0${email ?? name}`;
       if (accounts.has(key)) continue;

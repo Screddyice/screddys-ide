@@ -2,7 +2,7 @@
   "tmApi": 1,
   "id": "screddy-speedometer",
   "name": "Screddy Token Speedometer",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "ui": "speedometer.mjs",
   "backend": "activity.cjs",
   "css": ["speedometer.css"],
@@ -37,6 +37,10 @@
     {
       "id": "grok",
       "name": "Grok · Screddy accounts"
+    },
+    {
+      "id": "devin",
+      "name": "Devin · Screddy accounts"
     }
   ]
 }

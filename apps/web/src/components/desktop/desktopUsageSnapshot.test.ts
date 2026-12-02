@@ -164,6 +164,24 @@ describe("limitAccounts", () => {
               },
             }),
             { driver: "opencode", auth: { status: "authenticated" }, usageLimits: { windows: [] } },
+            {
+              driver: "acpRegistry",
+              displayName: "Devin",
+              iconUrl: "https://cdn.agentclientprotocol.com/registry/v1/latest/devin.svg",
+              auth: { status: "authenticated", label: "Devin Free" },
+              usageLimits: {
+                windows: [{ kind: "weekly" as const, label: "Weekly", usedPercent: 1 }],
+              },
+            },
+            {
+              driver: "acpRegistry",
+              displayName: "Other agent",
+              iconUrl: "https://cdn.agentclientprotocol.com/registry/v1/latest/pi-acp.svg",
+              auth: { status: "authenticated" },
+              usageLimits: {
+                windows: [{ kind: "weekly" as const, label: "Weekly", usedPercent: 9 }],
+              },
+            },
           ],
         ],
         ["remote", [cursor("Cursor Personal", "me@home.test")]],
@@ -197,6 +215,13 @@ describe("limitAccounts", () => {
             resetsAt: "2026-12-03T00:00:00.000Z",
           },
         ],
+      },
+      {
+        provider: "devin",
+        name: "Devin",
+        email: null,
+        plan: "Free",
+        windows: [{ kind: "weekly", label: "Weekly", usedPercent: 1, resetsAt: null }],
       },
     ]);
   });

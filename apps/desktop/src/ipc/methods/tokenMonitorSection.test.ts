@@ -203,6 +203,8 @@ describe("the Screddy accounts cards", () => {
     expect(read({ file: null }).status).toBe("unavailable");
     expect(read({ moduleId: "codex" })).toEqual({ status: "notConfigured", windows: [] });
     expect(read({ nativeRows: [] }).windows).toHaveLength(2);
+    const devin = { ...account("Devin", "", 1), provider: "devin", email: null, plan: "Free" };
+    expect(read({ moduleId: "devin", file: { ...file, accounts: [devin] } }).status).toBe("ok");
   });
 });
 
