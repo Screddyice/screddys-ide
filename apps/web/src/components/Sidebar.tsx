@@ -233,6 +233,8 @@ import {
 } from "./sidebar/routeReveal";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { copyThreadReference } from "../lib/copyThreadReference";
+import { deviceTransferTargets, pickDeviceTransferTarget } from "../lib/deviceTransfer";
+import { startDeviceTransfer } from "../lib/startDeviceTransfer";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { Button } from "./ui/button";
 import { isProjectPinShortcut, ProjectPinButton } from "./ProjectPinButton";
@@ -2638,9 +2640,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 projectRef.projectId === thread.projectId,
             ),
           ) ?? null;
+        const transferTargets = deviceTransferTargets(
+          { environmentId: thread.environmentId, projectId: thread.projectId },
+          threadProjectGroup?.memberProjectRefs ?? [],
+          environmentLabelById,
+        );
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             buildThreadActionMenuItems({
+              transferTargets,
               canOperate: readEnvironmentScope(
                 threadRef.environmentId,
                 AuthOrchestrationOperateScope,
@@ -2679,6 +2687,32 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
         if (clicked._tag === "Failure" || clicked.value === null) return;
         if (threadActionRequiresOperate(clicked.value) && !checkThreadOperations([thread])) return;
+        const transferTarget = pickDeviceTransferTarget(clicked.value, transferTargets);
+        if (transferTarget) {
+          const result = await settlePromise(() =>
+            startDeviceTransfer({
+              newThread: handleNewThread,
+              source: {
+                threadRef,
+                title: thread.title,
+                branch: thread.branch ?? null,
+                machineLabel: environmentLabelById.get(thread.environmentId) ?? "another machine",
+              },
+              target: transferTarget,
+            }),
+          );
+          if (result._tag === "Failure") {
+            const error = squashAtomCommandFailure(result);
+            toastManager.add(
+              stackedThreadToast({
+                type: "error",
+                title: "Could not start the Device Transfer",
+                description: error instanceof Error ? error.message : "An error occurred.",
+              }),
+            );
+          }
+          return;
+        }
         if (clicked.value?.startsWith("snooze:")) {
           const preset =
             clicked.value === "snooze:custom"

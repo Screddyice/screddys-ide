@@ -23,6 +23,8 @@ import {
 } from "../components/threadActionMenu.logic";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { copyThreadReference } from "../lib/copyThreadReference";
+import { deviceTransferTargets, pickDeviceTransferTarget } from "../lib/deviceTransfer";
+import { startDeviceTransfer } from "../lib/startDeviceTransfer";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
@@ -33,7 +35,7 @@ import {
   readThreadShell,
   useProjects,
 } from "../state/entities";
-import { usePrimaryEnvironmentId } from "../state/environments";
+import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 import { readLocalApi } from "../localApi";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import {
@@ -92,6 +94,10 @@ export function useThreadActionMenu(input: {
     reportFailure: false,
   });
   const handleNewThread = useNewThreadHandler();
+  const { environments } = useEnvironments();
+  const environmentLabelById = new Map(
+    environments.map((environment) => [environment.environmentId, environment.label]),
+  );
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
@@ -136,6 +142,25 @@ export function useThreadActionMenu(input: {
       };
       const isRegeneratingTitle = thread.titleRegeneration != null;
       const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId);
+      const logicalKeyOf = (project: (typeof projects)[number]) =>
+        logicalProjectKeyByPhysicalKey.get(derivePhysicalProjectKey(project)) ??
+        deriveLogicalProjectKeyFromSettings(project, projectGroupingSettings);
+      const threadProject = projects.find(
+        (candidate) =>
+          candidate.environmentId === thread.environmentId && candidate.id === thread.projectId,
+      );
+      const transferTargets = threadProject
+        ? deviceTransferTargets(
+            { environmentId: thread.environmentId, projectId: thread.projectId },
+            projects
+              .filter((candidate) => logicalKeyOf(candidate) === logicalKeyOf(threadProject))
+              .map((candidate) => ({
+                environmentId: candidate.environmentId,
+                projectId: candidate.id,
+              })),
+            environmentLabelById,
+          )
+        : [];
       const items = buildThreadActionMenuItems({
         canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
         canFind: onFind !== undefined,
@@ -152,6 +177,7 @@ export function useThreadActionMenu(input: {
         snoozePresets,
         canShareWithGuest,
         canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+        transferTargets,
       });
       const clicked = await settlePromise(() => api.contextMenu.show(items, position));
       if (clicked._tag === "Failure" || clicked.value === null) return;
@@ -180,6 +206,25 @@ export function useThreadActionMenu(input: {
         const result = await snoozeThread(threadRef, preset.snoozedUntil);
         if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
           failureToast("Failed to snooze thread", squashAtomCommandFailure(result));
+        }
+        return;
+      }
+      const transferTarget = pickDeviceTransferTarget(action, transferTargets);
+      if (transferTarget) {
+        const result = await settlePromise(() =>
+          startDeviceTransfer({
+            newThread: handleNewThread,
+            source: {
+              threadRef,
+              title: thread.title,
+              branch: thread.branch ?? null,
+              machineLabel: environmentLabelById.get(thread.environmentId) ?? "another machine",
+            },
+            target: transferTarget,
+          }),
+        );
+        if (result._tag === "Failure") {
+          failureToast("Could not start the Device Transfer", squashAtomCommandFailure(result));
         }
         return;
       }

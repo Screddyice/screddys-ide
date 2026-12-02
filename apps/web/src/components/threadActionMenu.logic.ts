@@ -1,9 +1,18 @@
 import type { ContextMenuItem } from "@t3tools/contracts";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 
+import {
+  DEVICE_TRANSFER_ACTION,
+  type DeviceTransferActionId,
+  type DeviceTransferTarget,
+  deviceTransferActionId,
+} from "../lib/deviceTransfer";
+
 export type ThreadActionMenuId =
   | "find"
   | "new-thread-on-branch"
+  | typeof DEVICE_TRANSFER_ACTION
+  | DeviceTransferActionId
   | "filter-by-project"
   | "turn-into-project"
   | "project-settings"
@@ -95,10 +104,14 @@ export interface ThreadActionMenuState {
   readonly canShareWithGuest?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
+  /** Other machines holding this thread's project; absent or empty hides "Continue on". */
+  readonly transferTargets?: ReadonlyArray<DeviceTransferTarget>;
 }
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
 export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean {
+  // A transfer opens a draft on the other machine; it changes nothing on this one.
+  if (action.startsWith(DEVICE_TRANSFER_ACTION)) return false;
   return ![
     "find",
     "new-thread-on-branch",
@@ -126,6 +139,19 @@ export function buildThreadActionMenuItems(
             id: "new-thread-on-branch" as const,
             label: `New thread on ${state.branch}`,
             icon: "message-square-plus",
+          },
+        ]
+      : []),
+    ...(state.transferTargets && state.transferTargets.length > 0
+      ? [
+          {
+            id: DEVICE_TRANSFER_ACTION as typeof DEVICE_TRANSFER_ACTION,
+            label: "Continue on another machine",
+            icon: "message-square",
+            children: state.transferTargets.map((target) => ({
+              id: deviceTransferActionId(target),
+              label: target.label,
+            })),
           },
         ]
       : []),
