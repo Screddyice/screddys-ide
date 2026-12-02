@@ -426,3 +426,10 @@ Read [CONTRIBUTING.md](./CONTRIBUTING.md) before reporting a bug or opening a PR
 Have a feature request? Start an [Ideas discussion](https://github.com/pingdotgg/t3code/discussions/categories/ideas).
 
 Need support? Join the [Discord](https://discord.gg/jn4EGJjrvv).
+
+## CI on Crow: one build per commit (2026-12-02)
+
+Crow CI on the src box (https://ci.os.shawn-reddy.com) builds pull requests, manual
+runs and pushes to the default branch. A push to any other branch no longer builds
+on its own, because the pull request build already covers that commit. This halves
+the builds per pull request and the GitHub API calls Crow makes for them.
