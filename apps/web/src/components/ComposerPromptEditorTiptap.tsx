@@ -138,6 +138,7 @@ import type { ComposerDraftContextRecords } from "./composerContextPresentation"
 export interface ComposerPromptEditorHandle {
   focus: () => void;
   focusAt: (cursor: number) => void;
+  hasFocus: () => boolean;
   focusAtEnd: () => void;
   readSelectionRange: () => { start: number; end: number };
   requestCitationComment: (request: ComposerCitationCommentRequest) => void;
@@ -1697,6 +1698,7 @@ function ComposerPromptEditorTiptapInner(
         focusAt(snapshotRef.current.cursor, snapshotRef.current.expandedCursor);
       },
       focusAt: (cursor) => focusAt(cursor),
+      hasFocus: () => editor?.view.hasFocus() ?? false,
       focusAtEnd: () => {
         focusAt(
           literalText

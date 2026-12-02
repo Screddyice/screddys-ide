@@ -1764,6 +1764,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (options?.focusEditorAfterReplace !== false) {
       window.requestAnimationFrame(() => {
         if (promptRef.current !== next.text) return;
+        // A focused editor already has the caret; moving it now would undo a selection the
+        // user made in the meantime, such as select-all right after accepting a suggestion.
+        if (composerEditorRef.current?.hasFocus()) return;
         composerEditorRef.current?.focusAt(nextCursor);
       });
     }
