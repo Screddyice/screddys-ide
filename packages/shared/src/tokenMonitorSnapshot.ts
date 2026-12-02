@@ -27,7 +27,7 @@ export interface TokenMonitorPresentOptions {
 }
 
 /** The live rate is too old to show, so the caller may check whether the plug-in is blocked. */
-export const tokenMonitorRateIsStale = (snapshot: TokenMonitorSnapshot | null, now: number) =>
+const tokenMonitorRateIsStale = (snapshot: TokenMonitorSnapshot | null, now: number) =>
   snapshot === null ||
   !(snapshot.writtenAt <= now) ||
   now - snapshot.writtenAt > TOKEN_MONITOR_RATE_MAX_AGE_MS;
@@ -250,9 +250,11 @@ export function interpretTokenMonitorForSwarm(
         burnTokensPerSecond: presented.burnTokensPerSecond,
         reason: null,
       },
-      source: snapshot.error
-        ? { id: "tokenMonitor", status: "unavailable", detail: snapshot.error }
-        : null,
+      source: options.awaitingApproval
+        ? { id: "tokenMonitor", status: "unavailable", detail: TOKEN_MONITOR_AWAITING_APPROVAL }
+        : snapshot.error
+          ? { id: "tokenMonitor", status: "unavailable", detail: snapshot.error }
+          : null,
     };
   }
   if (presented.status === "sampling") {

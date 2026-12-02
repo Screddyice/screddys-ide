@@ -33,13 +33,12 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import {
+  SPEEDOMETER_APPROVAL_CHECK_MS,
   speedometerAwaitingApproval,
   tokenMonitorDirectory,
 } from "@t3tools/shared/tokenMonitorPluginApproval";
 import {
   interpretTokenMonitorForSwarm,
-  parseTokenMonitorSnapshot,
-  tokenMonitorRateIsStale,
   type TokenMonitorLiveRateMemory,
 } from "@t3tools/shared/tokenMonitorSnapshot";
 import { formatMalformedUsageWarning } from "@t3tools/shared/usageFormat";
@@ -1263,6 +1262,7 @@ export const make = Effect.gen(function* () {
   });
 
   const liveRateMemory: { current: TokenMonitorLiveRateMemory | null } = { current: null };
+  let approval = { checkedAt: Number.NEGATIVE_INFINITY, waiting: false };
   const readSwarm = Effect.gen(function* () {
     const nowMs = yield* Clock.currentTimeMillis;
     const snapshotPath = path.join(config.stateDir, "token-monitor", "snapshot.json");
@@ -1274,10 +1274,9 @@ export const make = Effect.gen(function* () {
     const snapshotText = snapshotExists
       ? yield* fileSystem.readFileString(snapshotPath).pipe(Effect.orElseSucceed(() => ""))
       : null;
-    const awaitingApproval =
-      snapshotText !== null &&
-      tokenMonitorRateIsStale(parseTokenMonitorSnapshot(snapshotText), nowMs) &&
-      (yield* speedometerAwaitingApproval(
+    if (snapshotText === null) approval = { checkedAt: Number.NEGATIVE_INFINITY, waiting: false };
+    else if (nowMs - approval.checkedAt >= SPEEDOMETER_APPROVAL_CHECK_MS) {
+      const waiting = yield* speedometerAwaitingApproval(
         tokenMonitorDirectory({
           platform: yield* HostProcess.Platform,
           homeDirectory: yield* HostProcess.HomeDirectory,
@@ -1286,9 +1285,11 @@ export const make = Effect.gen(function* () {
       ).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
-      ));
+      );
+      approval = { checkedAt: nowMs, waiting };
+    }
     const tokenMonitor = interpretTokenMonitorForSwarm(snapshotText, nowMs, {
-      awaitingApproval,
+      awaitingApproval: approval.waiting,
       liveRateMemory,
     });
     const events = yield* readAgentSyncEvents().pipe(Effect.orElseSucceed(() => null));

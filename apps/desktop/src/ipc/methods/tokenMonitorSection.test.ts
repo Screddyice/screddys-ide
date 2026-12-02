@@ -342,6 +342,16 @@ describe("tokenMonitorMenuItems", () => {
     expect(labels(tokenMonitorMenuItems(blocked, NOW, open))[2]).toBe(
       "Token Monitor is waiting for you to approve the new speedometer version. Approve it in Token Monitor's plug-ins.",
     );
+    const freshButOld = {
+      installed: true,
+      snapshot: parseTokenMonitorSnapshot(snapshot()),
+      awaitingApproval: true,
+    };
+    const freshLabels = labels(tokenMonitorMenuItems(freshButOld, NOW, open));
+    expect(freshLabels.some((label) => label?.startsWith("Output · "))).toBe(true);
+    expect(freshLabels).toContain(
+      "Token Monitor is waiting for you to approve the new speedometer version. Approve it in Token Monitor's plug-ins.",
+    );
     const nothingRecent = { installed: true, snapshot: null, awaitingApproval: true };
     expect(labels(tokenMonitorMenuItems(nothingRecent, NOW, open))[2]).toBe(
       "Token Monitor is waiting for you to approve the new speedometer version. Approve it in Token Monitor's plug-ins.",
