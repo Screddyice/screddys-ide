@@ -8,12 +8,14 @@ import {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { activeThroughputLabel } from "@t3tools/shared/agentSwarm";
-import { speedometerAwaitingApproval } from "@t3tools/shared/tokenMonitorPluginApproval";
+import {
+  SPEEDOMETER_APPROVAL_CHECK_MS,
+  speedometerAwaitingApproval,
+} from "@t3tools/shared/tokenMonitorPluginApproval";
 import {
   ACTIVE_THROUGHPUT_REFRESH_MS,
   presentTokenMonitorRate,
   holdLiveRateThroughIdle,
-  tokenMonitorRateIsStale,
   type PresentedTokenRate,
   type TokenMonitorLiveRateMemory,
 } from "@t3tools/shared/tokenMonitorSnapshot";
@@ -315,6 +317,7 @@ export const installTokenUsageMenu = Effect.fn("desktop.ipc.installTokenUsageMen
     ),
   );
   let liveRateMemory: TokenMonitorLiveRateMemory | null = null;
+  let approval = { checkedAt: Number.NEGATIVE_INFINITY, waiting: false };
   yield* Effect.gen(function* () {
     const installed = yield* fs.exists(tokenMonitorDir).pipe(Effect.orElseSucceed(() => false));
     const text = installed
@@ -327,11 +330,11 @@ export const installTokenUsageMenu = Effect.fn("desktop.ipc.installTokenUsageMen
     liveRateMemory = held.memory;
     const snapshot = held.snapshot;
     const now = yield* Clock.currentTimeMillis;
-    const awaitingApproval =
-      installed && tokenMonitorRateIsStale(snapshot, now)
-        ? yield* speedometerAwaitingApproval(tokenMonitorDir)
-        : false;
-    tray.setTokenMonitor({ installed, snapshot, awaitingApproval }, now);
+    if (!installed) approval = { checkedAt: Number.NEGATIVE_INFINITY, waiting: false };
+    else if (now - approval.checkedAt >= SPEEDOMETER_APPROVAL_CHECK_MS) {
+      approval = { checkedAt: now, waiting: yield* speedometerAwaitingApproval(tokenMonitorDir) };
+    }
+    tray.setTokenMonitor({ installed, snapshot, awaitingApproval: approval.waiting }, now);
   }).pipe(Effect.repeat(Schedule.spaced(SNAPSHOT_POLL)), Effect.forkScoped);
 
   function clear() {

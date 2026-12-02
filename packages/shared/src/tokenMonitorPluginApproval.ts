@@ -12,6 +12,8 @@ import * as Schema from "effect/Schema";
  * approved, so a copy Screddy updates sits idle until it is approved again.
  */
 export const SPEEDOMETER_PLUGIN_ID = "screddy-speedometer";
+/** How often readers recheck approval; an older approved copy can keep writing meanwhile. */
+export const SPEEDOMETER_APPROVAL_CHECK_MS = 30_000;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);

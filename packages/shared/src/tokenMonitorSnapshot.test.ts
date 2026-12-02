@@ -143,6 +143,12 @@ describe("interpretTokenMonitorForSwarm", () => {
       { awaitingApproval: true },
     );
     expect(unapproved.source?.detail).toContain("approve the new speedometer");
+    // An older approved speedometer can keep writing while the new one waits for approval.
+    const stillRunning = interpretTokenMonitorForSwarm(JSON.stringify(snapshot()), NOW, {
+      awaitingApproval: true,
+    });
+    expect(stillRunning.liveRate?.status).toBe("measured");
+    expect(stillRunning.source?.detail).toContain("approve the new speedometer");
     const broken = interpretTokenMonitorForSwarm("{", NOW);
     expect(broken.liveRate?.status).toBe("unavailable");
     expect(broken.source?.detail).toContain("could not be read");

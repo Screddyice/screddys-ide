@@ -61,6 +61,10 @@ export function tokenMonitorMenuItems(
   } else if (fresh !== null && presented.detail) {
     items.push(info(presented.detail));
   }
+  // An older approved speedometer can keep writing while the new copy waits for approval.
+  if (fresh !== null && awaitingApproval && presented.status !== "unavailable") {
+    items.push(info(TOKEN_MONITOR_AWAITING_APPROVAL));
+  }
   if (fresh === null) {
     items.push(
       info(
