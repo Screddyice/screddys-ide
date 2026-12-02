@@ -782,20 +782,6 @@ export function recordResume(ledger, taskId, { now = Date.now } = {}) {
   return { version: 1, tasks };
 }
 
-export function recordMilestoneSent(ledger, taskId, { now = Date.now } = {}) {
-  const at = asTime(now);
-  const tasks = (ledger.tasks ?? []).map((task) => {
-    if (task.id !== taskId) return task;
-    return {
-      ...task,
-      lastMilestoneAt: iso(at),
-      lastMilestonePct: task.progress,
-      updatedAt: iso(at),
-    };
-  });
-  return { version: 1, tasks };
-}
-
 const theTitle = (title) => {
   const t = humanizeTitle(title);
   return /^(the|a|an)\s/i.test(t) ? t : `the ${t}`;
@@ -812,29 +798,12 @@ export function formatConfirmation(tasks) {
   if (titles.length === 0) return "";
   if (titles.length === 1) {
     return sanitizePlainText(
-      `I'll keep track of ${titles[0]} and text you as it moves, or right away if it needs you.`,
+      `I'll keep track of ${titles[0]} and text you when it is done, or right away if it needs you.`,
     );
   }
   return sanitizePlainText(
-    `I'll keep track of ${countWord(titles.length)} things: ${joinList(titles)}. I'll text you as each one moves, and right away if something needs you.`,
+    `I'll keep track of ${countWord(titles.length)} things: ${joinList(titles)}. I'll text you as each one finishes, and right away if something needs you.`,
   );
-}
-
-export function formatMilestone(task) {
-  const title = theTitle(task.title);
-  const thread =
-    task.threadTitle && normalizeName(task.threadTitle) !== normalizeName(task.title)
-      ? ` That's in the ${humanizeTitle(task.threadTitle)} chat.`
-      : "";
-  const note =
-    task.progressNote || progressLabel(task.progress, task.status, { almost: task.stepFinished });
-  if (note === "just getting started" || (task.status === "working" && task.progress <= 15)) {
-    return sanitizePlainText(`I started on ${humanizeTitle(task.title)}.${thread}`);
-  }
-  if (note === "almost there" || task.progress >= 80) {
-    return sanitizePlainText(`${cap(title)} work is almost there.${thread}`);
-  }
-  return sanitizePlainText(`${cap(title)} work is ${note}.${thread}`);
 }
 
 export function formatWaiting(tasks, { reminder = false } = {}) {
@@ -1022,21 +991,16 @@ export function ledgerTick({
   const freshWaiting = waitingEvents
     .map((event) => next.tasks.find((task) => task.id === event.task.id))
     .filter((task) => task && !task.waitingEpisodeNotified);
-  const milestones = sync.events.filter(
-    (event) => event.type === "started" || event.type === "milestone",
-  );
   const reminders = dueReminders(next.tasks, at, {
     firstMs: firstReminderMs,
     everyMs: reminderEveryMs,
     respectQuiet: quiet,
   }).filter((task) => !freshWaiting.some((fresh) => fresh.id === task.id));
   const idle = idleDecisions(next.tasks, threads, at, { idleMs });
-  const holdMilestones = quiet && isQuietHours(new Date(at));
   return {
     ledger: next,
     events: sync.events,
     waiting: freshWaiting,
-    milestones: holdMilestones ? [] : milestones,
     reminders,
     resumes: idle.filter((item) => item.action === "resume"),
     idleNudges:
