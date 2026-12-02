@@ -112,6 +112,8 @@ it("expands a split composer for multiline drafts and keeps the draft in a singl
   const { primaryEditor } = app;
   await page.getByRole("button", { name: "Split screen" }).click();
   await page.getByRole("menuitemradio", { name: "2 panes" }).click();
+  // Measure only once the split layout is on screen, not the single-pane height before it.
+  await expect.element(page.getByRole("region", { name: "Pane 2", exact: true })).toBeVisible();
 
   const compactHeight = height(overlay(primaryEditor.element()));
   await primaryEditor.click();
@@ -121,7 +123,9 @@ it("expands a split composer for multiline drafts and keeps the draft in a singl
   expect(primaryEditor.element().textContent).toMatch(
     /First line[\s\S]*Second line[\s\S]*Third line/,
   );
-  expect(height(overlay(primaryEditor.element()))).toBeGreaterThan(compactHeight + 20);
+  await vi.waitFor(() =>
+    expect(height(overlay(primaryEditor.element()))).toBeGreaterThan(compactHeight + 20),
+  );
 
   await page.getByRole("button", { name: "Split screen" }).click();
   await page.getByRole("menuitemradio", { name: "Single pane" }).click();
