@@ -133,7 +133,7 @@ function drawGraph(
     const point = projected[index]!;
     if (node.tier !== 2 || point.depth < 0.45) return;
     const fontSize = Math.max(9, size * 0.019);
-    context.font = `${node.kind === "Topic" ? 600 : 400} ${fontSize}px ui-monospace, monospace`;
+    context.font = `${node.kind === "Topic" || node.kind === "Focus" ? 600 : 400} ${fontSize}px ui-monospace, monospace`;
     context.fillStyle = `rgba(220, 255, 230, ${0.35 + point.depth * 0.6})`;
     const text = node.label.length > 22 ? `${node.label.slice(0, 21)}…` : node.label;
     context.fillText(text, point.sx, point.sy - size * NODE_SIZE[node.tier] * 1.8);

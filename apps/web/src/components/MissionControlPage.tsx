@@ -119,6 +119,7 @@ export function MissionControlPage() {
   const providerSnapshots = useEnvironmentProviders();
   const operable = useEnvironmentsWithScope(environments, AuthOrchestrationOperateScope);
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const focuses = useClientSettings((settings) => settings.missionControlFocuses);
   const startThread = useNewThreadHandler();
   const navigate = useNavigate();
 
@@ -252,6 +253,7 @@ export function MissionControlPage() {
           </header>
 
           <MissionControlContextGraph
+            focuses={focuses}
             organizeProject={projects[0] ?? null}
             assistant={assistantThread}
             assistantStatus={assistantRow?.status ?? null}

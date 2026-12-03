@@ -131,3 +131,39 @@ it("grounds a Blurt mode turn in what the map shows and what is open on it", () 
   // Whatever the map holds, the brief stays short enough to ride on every turn.
   expect(focused.length - "what is blocking this?".length).toBeLessThanOrEqual(1_600);
 });
+
+it("uses the focuses you set as the map's categories, in your order, in place of title words", () => {
+  const focused = buildContextGraph({
+    ...input,
+    focuses: [
+      { name: "Team Nebula", keywords: ["hyperscale", "blurt"] },
+      { name: "Health", keywords: ["sleep"] },
+      { name: "Tasks", keywords: ["invoice"] },
+    ],
+  });
+  const chips = contextTopics(focused);
+  // Only the focuses are offered: no recurring words, agents, sources or machines.
+  expect(chips.map((chip) => [chip.label, chip.kind])).toEqual([
+    ["Team Nebula", "Focus"],
+    ["Health", "Focus"],
+    ["Tasks", "Focus"],
+  ]);
+  const linked = (label: string) =>
+    (
+      contextTopicDetail(focused, chips.find((chip) => chip.label === label)?.index ?? -1)
+        ?.entries ?? []
+    ).map((entry) => entry.label);
+  // A thread joins a focus by its own title or its project's name; a priority by its title.
+  expect(linked("Team Nebula")).toEqual(
+    expect.arrayContaining([
+      "Launch the HyperScale campaign",
+      "HyperScale reply queue",
+      "Fix the voice button",
+      "HyperScale invoice due",
+    ]),
+  );
+  expect(linked("Tasks")).toEqual(["HyperScale invoice due"]);
+  // A focus with nothing under it still shows, so the set of categories stays the same.
+  expect(linked("Health")).toEqual([]);
+  expect(focused.nodes.some((node) => node.kind === "Topic")).toBe(false);
+});
