@@ -139,6 +139,16 @@ interface Draft {
 }
 
 /**
+ * The priorities the map draws: lessons are counted apart, so they never use up a priority's
+ * place. Anything that describes the map's contents uses this, to match what is on screen.
+ */
+export function shownPriorities<Item extends { readonly source: string }>(
+  items: ReadonlyArray<Item>,
+): Item[] {
+  return items.filter((item) => item.source !== LESSONS).slice(0, CONTEXT_LIMITS.items);
+}
+
+/**
  * Everything Mission Control knows about you as one connected network: you in the middle, then
  * topics, projects, agents, priority sources and machines, then each thread, agent run and
  * priority. A thread joins its project, the agent running it and its topics, so the groups knit
@@ -185,9 +195,7 @@ export function buildContextGraph(input: ContextGraphInput): ContextGraph {
   const projects = input.projects.slice(0, CONTEXT_LIMITS.projects);
   const threads = input.threads.slice(0, CONTEXT_LIMITS.threads);
   // Lessons ride alongside the priorities, so a full priority list cannot push them off the map.
-  const priorityItems = input.items
-    .filter((item) => item.source !== LESSONS)
-    .slice(0, CONTEXT_LIMITS.items);
+  const priorityItems = shownPriorities(input.items);
   const lessonItems = input.items
     .filter((item) => item.source === LESSONS)
     .slice(0, CONTEXT_LIMITS.lessons);
