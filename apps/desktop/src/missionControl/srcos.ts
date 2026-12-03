@@ -2,6 +2,7 @@
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttps from "node:https";
+import * as NodePath from "node:path";
 import type { MissionControlItem } from "@t3tools/contracts";
 import { httpsOrigin, obj, str } from "./sources.ts";
 import { personalFocusTerms } from "./context.ts";
@@ -13,7 +14,8 @@ function plain(value: unknown, limit: number) {
   return str(value).replace(/\s+/g, " ").trim().slice(0, limit);
 }
 
-async function srcosCredentials(file: string) {
+/** Reads a file only when it is a regular file that nobody but the current user can read. */
+async function readOwnerOnly(file: string) {
   const handle = await NodeFSP.open(
     file,
     NodeFS.constants.O_RDONLY | NodeFS.constants.O_NOFOLLOW | NodeFS.constants.O_NONBLOCK,
@@ -23,21 +25,44 @@ async function srcosCredentials(file: string) {
     if (!info.isFile() || (info.mode & 0o077) !== 0 || info.uid !== process.getuid?.()) {
       throw new Error("SRCOS credential file unavailable");
     }
-    // Store the token and its destination in the same owner-only file.
-    const config = obj(JSON.parse(await handle.readFile("utf8")));
-    const origin = httpsOrigin(config.origin);
-    const token = str(config.token);
-    if (!origin || !token || token.startsWith("${") || /\s/.test(token))
-      throw new Error("SRCOS credential or origin missing");
-    return { origin, token };
+    return await handle.readFile("utf8");
   } finally {
     await handle.close();
   }
 }
 
+/** The value of `KEY=value` in a dotenv file, without its quotes. */
+function dotenvValue(contents: string, key: string) {
+  for (const line of contents.split(/\r?\n/)) {
+    const match = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
+    if (match?.[1] !== key) continue;
+    const value = (match[2] ?? "").trim();
+    return /^(["']).*\1$/.test(value) ? value.slice(1, -1) : value;
+  }
+  return "";
+}
+
+/**
+ * The SRCOS address and token. The file either holds the token, or names an owner-only dotenv
+ * file and the key to read from it, so a token kept elsewhere need not be copied.
+ */
+export async function srcosCredentials(file: string) {
+  const config = obj(JSON.parse(await readOwnerOnly(file)));
+  const origin = httpsOrigin(config.origin);
+  const envFile = str(config.tokenEnvFile);
+  const envKey = str(config.tokenEnvKey);
+  const token =
+    envFile && /^[A-Za-z_][A-Za-z0-9_]*$/.test(envKey) && NodePath.isAbsolute(envFile)
+      ? dotenvValue(await readOwnerOnly(envFile), envKey)
+      : str(config.token);
+  if (!origin || !token || token.startsWith("${") || /\s/.test(token))
+    throw new Error("SRCOS credential or origin missing");
+  return { origin, token };
+}
+
 async function readTool(
   credentials: { origin: string; token: string },
-  name: "task_list" | "knowledge_search" | "mcp_corpus_corpus_search",
+  name: "task_list" | "knowledge_search" | "mcp.corpus.corpus_search",
   args:
     | { status: (typeof openStatuses)[number]; limit: number }
     | { query: "Mission Control" }
@@ -195,7 +220,7 @@ export async function readLessons(credentialFile: string) {
   const credentials = await srcosCredentials(credentialFile);
   const reads = await Promise.allSettled(
     lessonTasks.map((task) =>
-      readTool(credentials, "mcp_corpus_corpus_search", { task, limit: 10 }),
+      readTool(credentials, "mcp.corpus.corpus_search", { task, limit: 10 }),
     ),
   );
   const results = reads.flatMap((read) => (read.status === "fulfilled" ? [read.value] : []));
