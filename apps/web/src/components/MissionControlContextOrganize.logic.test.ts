@@ -71,3 +71,76 @@ it("picks an installed, enabled Grok agent, or none", () => {
   expect(pickOrganizer([{ ...grok, installed: false }])).toBeNull();
   expect(pickOrganizer([{ ...grok, driver: "codex" }])).toBeNull();
 });
+
+it("sends only what the map shows, and leaves lessons out of the work to clean up", () => {
+  const prompt = contextOrganizePrompt({
+    ...input,
+    threads: Array.from({ length: 70 }, (_, index) => ({
+      key: `k${index}`,
+      title: `Thread number ${index}`,
+      projectKey: "p1",
+      provider: "Claude",
+      environmentId: "mac",
+      threadId: `${index}`,
+    })),
+    items: [
+      ...Array.from({ length: 45 }, (_, index) => ({
+        id: `i${index}`,
+        title: `Priority number ${index}`,
+        source: "Linear",
+        url: null,
+      })),
+      {
+        id: "lessons:1",
+        title: "Check the branch before deploying.",
+        source: "lessons",
+        url: null,
+      },
+    ],
+  });
+  // The map stops at 60 threads and 40 priorities; the draft stops there too.
+  expect(prompt).toContain("Thread number 59 (Claude)");
+  expect(prompt).not.toContain("Thread number 60 (Claude)");
+  expect(prompt).toContain("Priority number 39 (Linear)");
+  expect(prompt).not.toContain("Priority number 40 (Linear)");
+  // A lesson is context, not a priority that could be done or stale.
+  expect(prompt).not.toContain("Check the branch before deploying.");
+});
+
+it("keeps same-named projects on different machines apart", () => {
+  const prompt = contextOrganizePrompt({
+    ...input,
+    environments: [
+      { id: "mac", label: "Mac" },
+      { id: "cloud", label: "Cloud box" },
+    ],
+    projects: [
+      { key: "p1", title: "screddys-ide", environmentId: "mac" },
+      { key: "p9", title: "screddys-ide", environmentId: "cloud" },
+    ],
+    threads: [
+      {
+        key: "a",
+        title: "Fix the build",
+        projectKey: "p1",
+        provider: "Claude",
+        environmentId: "mac",
+        threadId: "1",
+      },
+      {
+        key: "b",
+        title: "Fix the build",
+        projectKey: "p9",
+        provider: "Claude",
+        environmentId: "cloud",
+        threadId: "2",
+      },
+    ],
+    items: [],
+    agents: [],
+  });
+  // Two threads in two checkouts are not one repeated thread.
+  expect(prompt).toContain("screddys-ide (Mac)\n- Fix the build (Claude)");
+  expect(prompt).toContain("screddys-ide (Cloud box)\n- Fix the build (Claude)");
+  expect(prompt).not.toContain("×2");
+});
