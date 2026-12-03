@@ -161,3 +161,88 @@ it("reconnects after a drop, even when the thread was busy in between", async ()
     else Reflect.deleteProperty(window, "desktopBridge");
   }
 });
+
+it("speaks an answer the chat gives by itself, without waiting for a turn", async () => {
+  const turnBlurtModeHandoff = vi
+    .fn<NonNullable<DesktopBridge["turnBlurtModeHandoff"]>>()
+    .mockResolvedValueOnce({ request: "write the next prompt", turn: "t1" })
+    .mockResolvedValueOnce({ ok: true })
+    .mockReturnValue(new Promise(() => {}));
+  const originalBridge = window.desktopBridge;
+  window.desktopBridge = {
+    ...originalBridge,
+    openBlurtModeHandoff: vi.fn().mockResolvedValue({ ok: true }),
+    closeBlurtModeHandoff: vi.fn().mockResolvedValue(undefined),
+    turnBlurtModeHandoff,
+  } as DesktopBridge;
+  function Answering() {
+    useBlurtModeHandoff({
+      canStart: true,
+      runs: [],
+      messages: [],
+      onSend: async () => ({ spoken: "Done." }),
+    });
+    return <p>thread</p>;
+  }
+  try {
+    await using _screen = await render(<Answering />);
+    await vi.waitFor(() =>
+      expect(turnBlurtModeHandoff.mock.calls.map((call) => call[0].request)).toEqual([
+        { action: "wait" },
+        { action: "reply", turn: "t1", text: "Done." },
+        { action: "wait" },
+      ]),
+    );
+  } finally {
+    if (originalBridge) window.desktopBridge = originalBridge;
+    else Reflect.deleteProperty(window, "desktopBridge");
+  }
+});
+
+it("lets Blurt finish its answer after you leave the chat", async () => {
+  let spoken!: (result: { ok: true }) => void;
+  const closeBlurtModeHandoff = vi.fn().mockResolvedValue(undefined);
+  const turnBlurtModeHandoff = vi
+    .fn<NonNullable<DesktopBridge["turnBlurtModeHandoff"]>>()
+    .mockResolvedValueOnce({ request: "hi", turn: "t1" })
+    .mockReturnValueOnce(new Promise((resolve) => (spoken = resolve)))
+    .mockReturnValue(new Promise(() => {}));
+  const originalBridge = window.desktopBridge;
+  window.desktopBridge = {
+    ...originalBridge,
+    openBlurtModeHandoff: vi.fn().mockResolvedValue({ ok: true }),
+    closeBlurtModeHandoff,
+    turnBlurtModeHandoff,
+  } as DesktopBridge;
+  try {
+    let sent: MessageId | undefined;
+    const onSend = async (id: MessageId) => {
+      sent = id;
+    };
+    await using screen = await render(<Harness runs={[]} messages={[]} onSend={onSend} />);
+    await vi.waitFor(() => expect(sent).toBeDefined());
+    const runId = RunId.make("leave-run");
+    await screen.rerender(
+      <Harness
+        runs={[{ id: runId, status: "completed", userMessageId: sent } as OrchestrationV2Run]}
+        messages={[
+          {
+            runId,
+            role: "assistant",
+            streaming: false,
+            text: "Hello.",
+          } as OrchestrationV2ConversationMessage,
+        ]}
+        onSend={onSend}
+      />,
+    );
+    await vi.waitFor(() => expect(spoken).toBeDefined());
+    await screen.rerender(<p>another chat</p>);
+    expect(closeBlurtModeHandoff).not.toHaveBeenCalled();
+    spoken({ ok: true });
+    await vi.waitFor(() => expect(closeBlurtModeHandoff).toHaveBeenCalled());
+  } finally {
+    if (originalBridge) window.desktopBridge = originalBridge;
+    else Reflect.deleteProperty(window, "desktopBridge");
+  }
+});
