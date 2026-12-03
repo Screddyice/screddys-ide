@@ -5,22 +5,35 @@ import { useClientSettingsHydrated } from "../hooks/useSettings";
 import { useBlurtDictationStatus } from "./blurtVoiceInput";
 import { chooseAudioDestination, useAudioChoice } from "./voiceConsent";
 
+const choseBlurt = (choice: unknown) =>
+  typeof choice === "object" &&
+  choice !== null &&
+  "destination" in choice &&
+  typeof choice.destination === "object" &&
+  choice.destination !== null &&
+  "kind" in choice.destination &&
+  choice.destination.kind === "blurt";
+
 /**
- * Blurt becomes the voice destination only when nobody has chosen one yet. Turning voice off,
- * or picking any other destination, is a choice and is never replaced.
+ * With Blurt installed, the mic dictates with Blurt (Shawn, 2026-12-02). Only turning voice off
+ * is kept; any other destination is replaced by Blurt.
  */
 export function shouldDefaultToBlurt(input: {
   readonly hydrated: boolean;
   readonly choice: unknown;
   readonly status: BlurtDictationStatus | null;
 }): boolean {
-  return input.hydrated && input.choice === null && input.status?.available === true;
+  return (
+    input.hydrated &&
+    input.choice !== "off" &&
+    !choseBlurt(input.choice) &&
+    input.status?.available === true
+  );
 }
 
 /**
- * Picks the Blurt Mac app for voice the first time the desktop app finds it installed, so dictation
- * and Blurt mode work without setup. Without Blurt, the first press of the mic offers the usual
- * provider setup.
+ * Picks the Blurt Mac app for voice whenever the desktop app finds it installed, so the mic
+ * dictates with Blurt. Without Blurt, the first press of the mic offers the usual provider setup.
  */
 export function BlurtVoiceDefault() {
   const hydrated = useClientSettingsHydrated();

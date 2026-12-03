@@ -4,60 +4,78 @@ import type {
   OrchestrationV2Run,
 } from "@t3tools/contracts";
 import { AudioLinesIcon, SquareIcon } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useBlurtModeHandoff } from "./useBlurtModeHandoff";
-import { phaseLabel, useBlurtVoiceSession } from "./useBlurtVoiceSession";
 
+/**
+ * The composer's voice button turns on Blurt mode in the Blurt Mac app. While this IDE is in
+ * front, Blurt hands what you say to this chat (useBlurtModeHandoff) and speaks the reply.
+ */
 export function BlurtVoiceButton({
   canStart,
   splitPane = false,
-  needsAttention,
   runs,
   messages,
   onSend,
 }: {
   readonly canStart: boolean;
   readonly splitPane?: boolean;
-  readonly needsAttention: boolean;
+  readonly needsAttention?: boolean;
   readonly runs: readonly OrchestrationV2Run[];
   readonly messages: readonly OrchestrationV2ConversationMessage[];
   readonly onSend: (messageId: MessageId, text: string) => Promise<void>;
 }) {
   const button = useRef<HTMLButtonElement>(null);
-  const { available, phase, error, toggle, resume } = useBlurtVoiceSession({
-    canStart,
-    needsAttention,
-    runs,
-    messages,
-    onSend,
-  });
+  const bridge = typeof window === "undefined" ? undefined : window.desktopBridge;
+  const switchBlurtMode = bridge?.switchBlurtMode;
+  const [on, setOn] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   useBlurtModeHandoff({ canStart, runs, messages, onSend });
+
+  const apply = useStableCallback(async (next: boolean | undefined, fromShortcut?: boolean) => {
+    if (!switchBlurtMode) return;
+    const result = (await Promise.resolve()
+      .then(() => switchBlurtMode(next, fromShortcut ?? false))
+      .catch(() => null)) ?? { error: "Could not reach Blurt." };
+    if ("on" in result) {
+      setOn(result.on);
+      setError(null);
+    } else if (next !== undefined) {
+      setError(result.error);
+    }
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Blurt mode lives in the Blurt app and can change there; read it on mount and when the window comes back
+  useEffect(() => {
+    void apply(undefined);
+    const refresh = () => void apply(undefined);
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [apply]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- connects the native shortcut to the selected pane's control
   useEffect(() => {
     const target = button.current;
     if (!target) return;
-    const onShortcut = () => toggle(true);
+    const onShortcut = () => void apply(!on, true);
     target.addEventListener("blurt-toggle-voice", onShortcut);
     return () => target.removeEventListener("blurt-toggle-voice", onShortcut);
-  }, [toggle]);
+  }, [apply, on]);
 
+  const available =
+    !!switchBlurtMode && typeof window !== "undefined" && /mac/i.test(window.navigator.platform);
   if (!available) return null;
-  const label = phase ? "End Blurt voice mode" : "Start Blurt voice mode";
+  const label = on ? "Turn off Blurt mode" : "Turn on Blurt mode";
   return (
     <>
-      {error || phase ? (
+      {error || on ? (
         <span role={error ? "alert" : "status"} className="max-w-44 text-xs text-muted-foreground">
-          {error ?? (phase ? phaseLabel[phase] : null)}
+          {error ?? "Blurt mode is on"}
         </span>
-      ) : null}
-      {phase === "paused" ? (
-        <Button size="sm" variant="ghost" disabled={!canStart} onClick={resume}>
-          Resume
-        </Button>
       ) : null}
       <Tooltip>
         <TooltipTrigger
@@ -66,17 +84,16 @@ export function BlurtVoiceButton({
               ref={button}
               size="icon-sm"
               type="button"
-              variant={phase ? "secondary" : "ghost"}
+              variant={on ? "secondary" : "ghost"}
             />
           }
           data-blurt-voice={splitPane ? "split" : "main"}
-          data-blurt-voice-active={phase ? "true" : undefined}
+          data-blurt-voice-active={on ? "true" : undefined}
           aria-label={label}
-          aria-pressed={phase !== null}
-          disabled={!phase && !canStart}
-          onClick={() => toggle(false)}
+          aria-pressed={on}
+          onClick={() => void apply(!on)}
         >
-          {phase ? <SquareIcon aria-hidden="true" /> : <AudioLinesIcon aria-hidden="true" />}
+          {on ? <SquareIcon aria-hidden="true" /> : <AudioLinesIcon aria-hidden="true" />}
         </TooltipTrigger>
         <TooltipPopup side="top">{label}</TooltipPopup>
       </Tooltip>
