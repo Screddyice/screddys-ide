@@ -24,6 +24,11 @@ export interface ContextGraphInput {
   /** Agents running outside Screddy. */
   readonly agents: readonly SourcedRecord[];
   readonly environments: ReadonlyArray<{ readonly id: string; readonly label: string }>;
+  /**
+   * The user's own categories. When set they replace the topics found in titles: a thread or
+   * priority joins a focus when its title, project or source contains one of the keywords.
+   */
+  readonly focuses?: ReadonlyArray<{ readonly name: string; readonly keywords: readonly string[] }>;
 }
 
 /** 0 is you in the middle, 1 a group, 2 a project, agent, source or machine, 3 a single record. */
@@ -174,15 +179,24 @@ export function buildContextGraph(input: ContextGraphInput): ContextGraph {
   const topicWords = titleTopics([...threads, ...items].map((record) => record.title)).filter(
     (word) => !named.has(word),
   );
+  const focuses = input.focuses ?? [];
+  const focusNodes = focuses.map((focus) => ({
+    node: add(`focus:${focus.name}`, focus.name, "Focus", 2, group("topics")),
+    keywords: focus.keywords.map((keyword) => keyword.trim().toLowerCase()).filter(Boolean),
+  }));
   const topicNodes = new Map<string, number>();
-  if (topicWords.length > 0) {
+  if (focuses.length === 0 && topicWords.length > 0) {
     const topicGroup = group("topics");
     for (const word of topicWords) {
       const label = word.charAt(0).toUpperCase() + word.slice(1);
       topicNodes.set(word, add(`topic:${word}`, label, "Topic", 2, topicGroup));
     }
   }
-  const linkTopics = (node: number, title: string) => {
+  const linkTopics = (node: number, title: string, ...also: ReadonlyArray<string | undefined>) => {
+    const text = [title, ...also].join(" ").toLowerCase();
+    for (const focus of focusNodes) {
+      if (focus.keywords.some((keyword) => text.includes(keyword))) link(node, focus.node);
+    }
     const words = new Set(title.toLowerCase().match(/[a-z][a-z0-9]{3,}/gu) ?? []);
     for (const [word, topic] of topicNodes) if (words.has(word)) link(node, topic);
   };
@@ -227,7 +241,11 @@ export function buildContextGraph(input: ContextGraphInput): ContextGraph {
         threadId: thread.threadId,
       });
       link(node, runner);
-      linkTopics(node, thread.title);
+      linkTopics(
+        node,
+        thread.title,
+        projects.find((candidate) => candidate.key === thread.projectKey)?.title,
+      );
     }
     for (const agent of agents) {
       add(`run:${agent.id}`, agent.title, `${agent.source} run`, 3, agentNode(agent.source));
@@ -242,7 +260,7 @@ export function buildContextGraph(input: ContextGraphInput): ContextGraph {
       const source = add(`source:${item.source}`, label, "Source", 2, priorities);
       const target = item.url ? ({ kind: "url", url: item.url } as const) : undefined;
       const node = add(`item:${item.id}`, item.title, `${label} priority`, 3, source, target);
-      linkTopics(node, item.title);
+      linkTopics(node, item.title, item.source);
     }
   }
 
