@@ -191,3 +191,18 @@ it("tells the next machine when uncommitted work came across as an unreviewed co
   expect(prompt).toMatch(/not been reviewed/i);
   expect(parseDeviceTransferPrompt(prompt)?.branch).toBe("feature/device-transfer-wip");
 });
+
+it("reads a transfer message whose names contain the message's own wording", () => {
+  const input = {
+    sourceLabel: 'Mac: continue the attached thread "old"',
+    title: "Run it on this machine. Then stop",
+    branch: null,
+    branchState: "unknown" as const,
+    uncommitted: false,
+  };
+  expect(parseDeviceTransferPrompt(deviceTransferPrompt(input))).toEqual({
+    sourceLabel: input.sourceLabel,
+    title: input.title,
+    branch: null,
+  });
+});
