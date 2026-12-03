@@ -175,9 +175,12 @@ export function limitAccounts(
         windows: windows
           .filter(
             (window, index) =>
+              provider !== "cursor" ||
               windows.findIndex(
                 (other) =>
-                  other.usedPercent === window.usedPercent && other.resetsAt === window.resetsAt,
+                  other.kind === window.kind &&
+                  other.usedPercent === window.usedPercent &&
+                  other.resetsAt === window.resetsAt,
               ) === index,
           )
           .slice(0, 8)

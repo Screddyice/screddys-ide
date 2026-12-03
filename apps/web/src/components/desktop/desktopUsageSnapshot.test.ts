@@ -188,6 +188,18 @@ describe("limitAccounts", () => {
             }),
             { driver: "opencode", auth: { status: "authenticated" }, usageLimits: { windows: [] } },
             {
+              driver: "claudeAgent",
+              displayName: "Claude",
+              auth: { status: "authenticated", label: "Claude Max" },
+              usageLimits: {
+                windows: [
+                  { kind: "weekly" as const, label: "Weekly", usedPercent: 0 },
+                  { kind: "weekly" as const, label: "Fable Weekly", usedPercent: 0 },
+                  { kind: "session" as const, label: "Session", usedPercent: 0 },
+                ],
+              },
+            },
+            {
               driver: "acpRegistry",
               displayName: "Devin",
               iconUrl: "https://cdn.agentclientprotocol.com/registry/v1/latest/devin.svg",
@@ -239,6 +251,18 @@ describe("limitAccounts", () => {
             usedPercent: 22,
             resetsAt: "2026-12-03T00:00:00.000Z",
           },
+        ],
+      },
+      {
+        provider: "claude",
+        name: "Claude",
+        email: null,
+        plan: "Max",
+        // Only Cursor pools collapse: matching windows of other providers all stay.
+        windows: [
+          { kind: "weekly", label: "Weekly", usedPercent: 0, resetsAt: null },
+          { kind: "weekly", label: "Fable Weekly", usedPercent: 0, resetsAt: null },
+          { kind: "session", label: "Session", usedPercent: 0, resetsAt: null },
         ],
       },
       {
