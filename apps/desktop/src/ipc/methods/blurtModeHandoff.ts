@@ -23,7 +23,9 @@ const Handed = Schema.Struct({
   request: Schema.String.check(Schema.isMaxLength(8_000)),
   turn: Turn,
 });
-const Result = Schema.Union([ErrorReply, Ready, Handed]);
+// Blurt answers a wait with the new Blurt mode state when it switches, so the button follows.
+const ModeChanged = Schema.Struct({ mode: Schema.Boolean });
+const Result = Schema.Union([ErrorReply, Ready, Handed, ModeChanged]);
 const decodeResult = Schema.decodeUnknownSync(Schema.fromJsonString(Result));
 const decode = (line: string) => {
   try {

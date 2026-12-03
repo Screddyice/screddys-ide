@@ -22,8 +22,11 @@ export function useBlurtModeHandoff({
   runs,
   messages,
   onSend,
+  onModeChange,
 }: {
   readonly canStart: boolean;
+  /** Blurt mode turned on or off in Blurt (its X, a shortcut, Home). */
+  readonly onModeChange?: (on: boolean) => void;
   readonly runs: readonly OrchestrationV2Run[];
   readonly messages: readonly OrchestrationV2ConversationMessage[];
   readonly onSend: (messageId: MessageId, text: string) => Promise<void>;
@@ -49,6 +52,10 @@ export function useBlurtModeHandoff({
         .then(() => turn({ id, request: { action: "wait" } }))
         .catch(() => null)) ?? { error: "Blurt stopped." };
       if (session.current !== id) return;
+      if ("mode" in result) {
+        onModeChange?.(result.mode);
+        continue;
+      }
       if (!("request" in result)) {
         session.current = null;
         return;
