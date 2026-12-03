@@ -31,15 +31,20 @@ async function readOwnerOnly(file: string) {
   }
 }
 
-/** The value of `KEY=value` in a dotenv file, without its quotes. */
-function dotenvValue(contents: string, key: string) {
+/**
+ * The value of `KEY=value` in a dotenv file. As dotenv loaders do, the last assignment wins, a
+ * quoted value is taken whole, and an unquoted one stops at a ` #` comment.
+ */
+export function dotenvValue(contents: string, key: string) {
+  let value = "";
   for (const line of contents.split(/\r?\n/)) {
     const match = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
     if (match?.[1] !== key) continue;
-    const value = (match[2] ?? "").trim();
-    return /^(["']).*\1$/.test(value) ? value.slice(1, -1) : value;
+    const raw = (match[2] ?? "").trim();
+    const quoted = /^(["'])(.*?)\1(?:\s+#.*)?$/.exec(raw);
+    value = quoted ? (quoted[2] ?? "") : raw.replace(/\s+#.*$/, "").trim();
   }
-  return "";
+  return value;
 }
 
 /**

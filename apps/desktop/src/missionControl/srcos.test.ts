@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import { routeItems } from "./handoff.ts";
-import { lessonItems, srcosCredentials, srcosItems } from "./srcos.ts";
+import { dotenvValue, lessonItems, srcosCredentials, srcosItems } from "./srcos.ts";
 
 const task = {
   id: "task-1",
@@ -210,5 +210,22 @@ describe("srcosCredentials", () => {
       await NodeFSP.chmod(NodePath.join(dir, ".env"), 0o644);
       await expect(srcosCredentials(file)).rejects.toThrow("credential file unavailable");
     });
+  });
+});
+
+describe("dotenvValue", () => {
+  it("reads a value the way dotenv loaders do", () => {
+    // A trailing comment is not part of the token.
+    expect(dotenvValue("GATEWAY_TOKEN=abc # production\n", "GATEWAY_TOKEN")).toBe("abc");
+    expect(dotenvValue('GATEWAY_TOKEN="abc" # production\n', "GATEWAY_TOKEN")).toBe("abc");
+    // Inside quotes a hash is part of the value.
+    expect(dotenvValue('GATEWAY_TOKEN="a #b"\n', "GATEWAY_TOKEN")).toBe("a #b");
+    // Without a space before it, a hash is part of an unquoted value too.
+    expect(dotenvValue("GATEWAY_TOKEN=abc#123\n", "GATEWAY_TOKEN")).toBe("abc#123");
+    // A rotated token set lower in the file replaces the earlier one.
+    expect(dotenvValue("GATEWAY_TOKEN=old\nOTHER=1\nGATEWAY_TOKEN=new\n", "GATEWAY_TOKEN")).toBe(
+      "new",
+    );
+    expect(dotenvValue("# GATEWAY_TOKEN=commented\nOTHER=1\n", "GATEWAY_TOKEN")).toBe("");
   });
 });
