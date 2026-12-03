@@ -531,6 +531,11 @@ export default function ChatView(props: ChatViewProps) {
         : null,
   );
   const serverThreadShell = useQuietThreadShell(routeThreadRef);
+  const routeThreadExists = serverThreadShell !== null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- saves that a transfer's destination became a real thread, so its "Continued on" notice survives that machine disconnecting
+  useEffect(() => {
+    if (routeThreadExists) useDeviceTransferStore.getState().markSent(environmentId, threadId);
+  }, [routeThreadExists, environmentId, threadId]);
   const routeThreadDetailRef = resolveThreadDetailRef(routeThreadRef, {
     shellExists: serverThreadShell !== null,
     waitForShell: draftThread !== null,

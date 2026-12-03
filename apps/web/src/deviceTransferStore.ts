@@ -9,6 +9,8 @@ export interface ThreadTransfer {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly label: string;
+  /** Set once the destination has been seen as a real thread; it can be unreachable later. */
+  readonly sent?: true;
 }
 
 /** Newest first. Earlier destinations stay, because a newer one may be a draft that is never sent. */
@@ -29,13 +31,17 @@ export function rememberTransfer(
 ): Transfers {
   const kept = [
     transfer,
-    ...(transfers[sourceThreadKey] ?? []).filter(
-      (entry) =>
-        entry.threadId !== transfer.threadId || entry.environmentId !== transfer.environmentId,
-    ),
+    ...(transfers[sourceThreadKey] ?? [])
+      .filter(
+        (entry) =>
+          entry.threadId !== transfer.threadId || entry.environmentId !== transfer.environmentId,
+      )
+      .map((entry): ThreadTransfer =>
+        entry.sent || !wasSent(entry) ? entry : { ...entry, sent: true },
+      ),
   ];
   while (kept.length > MAX_DESTINATIONS) {
-    const oldestUnsent = kept.findLastIndex((entry, index) => index > 0 && !wasSent(entry));
+    const oldestUnsent = kept.findLastIndex((entry, index) => index > 0 && !entry.sent);
     kept.splice(oldestUnsent > 0 ? oldestUnsent : kept.length - 1, 1);
   }
   const entries = Object.entries(forgetTransfer(transfers, sourceThreadKey));
@@ -47,17 +53,37 @@ export function forgetTransfer(transfers: Transfers, sourceThreadKey: string): T
   return Object.fromEntries(Object.entries(transfers).filter(([key]) => key !== sourceThreadKey));
 }
 
+/** Records that a destination exists as a thread. Returns the same object when nothing changes. */
+export function markTransferSent(
+  transfers: Transfers,
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+): Transfers {
+  const matches = (entry: ThreadTransfer) =>
+    !entry.sent && entry.environmentId === environmentId && entry.threadId === threadId;
+  if (!Object.values(transfers).some((destinations) => destinations.some(matches)))
+    return transfers;
+  return Object.fromEntries(
+    Object.entries(transfers).map(([key, destinations]) => [
+      key,
+      destinations.map((entry): ThreadTransfer =>
+        matches(entry) ? { ...entry, sent: true } : entry,
+      ),
+    ]),
+  );
+}
+
 /** The newest destination that became a real thread; an unsent draft never counts. */
 export function transferDestination(
   destinations: ReadonlyArray<ThreadTransfer>,
   exists: (destination: ThreadTransfer) => boolean,
 ): ThreadTransfer | undefined {
-  return destinations.find(exists);
+  return destinations.find((destination) => destination.sent || exists(destination));
 }
 
 function parseTransfer(value: unknown): ThreadTransfer[] {
   if (typeof value !== "object" || value === null) return [];
-  const { environmentId, threadId, label } = value as Record<string, unknown>;
+  const { environmentId, threadId, label, sent } = value as Record<string, unknown>;
   return typeof environmentId === "string" &&
     typeof threadId === "string" &&
     typeof label === "string"
@@ -66,6 +92,7 @@ function parseTransfer(value: unknown): ThreadTransfer[] {
           environmentId: EnvironmentId.make(environmentId),
           threadId: ThreadId.make(threadId),
           label,
+          ...(sent === true ? { sent: true as const } : {}),
         },
       ]
     : [];
@@ -92,6 +119,7 @@ export const useDeviceTransferStore = create<{
     transfer: ThreadTransfer,
     wasSent?: (destination: ThreadTransfer) => boolean,
   ) => void;
+  markSent: (environmentId: EnvironmentId, threadId: ThreadId) => void;
   forget: (sourceThreadKey: string) => void;
 }>()(
   persist(
@@ -101,6 +129,11 @@ export const useDeviceTransferStore = create<{
         set((state) => ({
           transfers: rememberTransfer(state.transfers, sourceThreadKey, transfer, wasSent),
         })),
+      markSent: (environmentId, threadId) =>
+        set((state) => {
+          const transfers = markTransferSent(state.transfers, environmentId, threadId);
+          return transfers === state.transfers ? state : { transfers };
+        }),
       forget: (sourceThreadKey) =>
         set((state) => ({ transfers: forgetTransfer(state.transfers, sourceThreadKey) })),
     }),
