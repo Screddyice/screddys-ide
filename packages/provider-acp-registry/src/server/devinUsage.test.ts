@@ -22,20 +22,21 @@ it("reads Devin's daily and weekly quota and names the plan", () => {
     checkedAt: CHECKED_AT,
     windows: [
       {
-        id: "daily",
-        kind: "session",
-        label: "Daily",
-        usedPercent: 2,
-        resetsAt: "2026-12-02T08:00:00.000Z",
-        windowDurationMins: 1440,
-      },
-      {
         id: "weekly",
         kind: "weekly",
         label: "Weekly",
         usedPercent: 1,
         resetsAt: "2026-12-06T08:00:00.000Z",
         windowDurationMins: 10080,
+      },
+      {
+        id: "daily",
+        // Token Monitor renames "session" windows, so the daily quota keeps its own label.
+        kind: "other",
+        label: "Daily",
+        usedPercent: 2,
+        resetsAt: "2026-12-02T08:00:00.000Z",
+        windowDurationMins: 1440,
       },
     ],
   });

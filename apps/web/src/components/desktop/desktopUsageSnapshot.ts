@@ -171,12 +171,25 @@ export function limitAccounts(
         name,
         email,
         plan: source.auth.label ? planName(source.auth.label) : null,
-        windows: windows.slice(0, 8).map((window) => ({
-          kind: window.kind,
-          label: window.label.slice(0, 120),
-          usedPercent: window.usedPercent,
-          resetsAt: window.resetsAt ?? null,
-        })),
+        // Cursor reports several pools that often move together; one bar per distinct reading.
+        windows: windows
+          .filter(
+            (window, index) =>
+              provider !== "cursor" ||
+              windows.findIndex(
+                (other) =>
+                  other.kind === window.kind &&
+                  other.usedPercent === window.usedPercent &&
+                  other.resetsAt === window.resetsAt,
+              ) === index,
+          )
+          .slice(0, 8)
+          .map((window) => ({
+            kind: window.kind,
+            label: window.label.slice(0, 120),
+            usedPercent: window.usedPercent,
+            resetsAt: window.resetsAt ?? null,
+          })),
       });
     }
   }

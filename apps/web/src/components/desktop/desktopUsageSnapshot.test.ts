@@ -154,7 +154,36 @@ describe("limitAccounts", () => {
         [
           "mac",
           [
-            cursor("Cursor TMN", "shawn@work.test"),
+            cursor("Cursor TMN", "shawn@work.test", {
+              usageLimits: {
+                windows: [
+                  {
+                    kind: "monthly" as const,
+                    label: "Cursor Models",
+                    usedPercent: 22,
+                    resetsAt: "2026-12-03T00:00:00.000Z",
+                  },
+                  {
+                    kind: "monthly" as const,
+                    label: "Overall",
+                    usedPercent: 22,
+                    resetsAt: "2026-12-03T00:00:00.000Z",
+                  },
+                  {
+                    kind: "monthly" as const,
+                    label: "Auto",
+                    usedPercent: 5,
+                    resetsAt: "2026-12-03T00:00:00.000Z",
+                  },
+                  {
+                    kind: "weekly" as const,
+                    label: "Weekly",
+                    usedPercent: 22,
+                    resetsAt: "2026-12-03T00:00:00.000Z",
+                  },
+                ],
+              },
+            }),
             cursor("Cursor Personal", "me@home.test"),
             cursor("Signed out", "gone@home.test", { auth: { status: "unauthenticated" } }),
             cursor("Unreadable", "x@home.test", {
@@ -164,6 +193,18 @@ describe("limitAccounts", () => {
               },
             }),
             { driver: "opencode", auth: { status: "authenticated" }, usageLimits: { windows: [] } },
+            {
+              driver: "claudeAgent",
+              displayName: "Claude",
+              auth: { status: "authenticated", label: "Claude Max" },
+              usageLimits: {
+                windows: [
+                  { kind: "weekly" as const, label: "Weekly", usedPercent: 0 },
+                  { kind: "weekly" as const, label: "Fable Weekly", usedPercent: 0 },
+                  { kind: "session" as const, label: "Session", usedPercent: 0 },
+                ],
+              },
+            },
             {
               driver: "acpRegistry",
               displayName: "Devin",
@@ -193,10 +234,19 @@ describe("limitAccounts", () => {
         name: "Cursor TMN",
         email: "shawn@work.test",
         plan: "Ultra",
+        // Two pools at the same use and reset show as one bar; a different pool stays.
         windows: [
           {
             kind: "monthly",
-            label: "Monthly",
+            label: "Cursor Models",
+            usedPercent: 22,
+            resetsAt: "2026-12-03T00:00:00.000Z",
+          },
+          { kind: "monthly", label: "Auto", usedPercent: 5, resetsAt: "2026-12-03T00:00:00.000Z" },
+          // A window of another kind stays even at the same use and reset.
+          {
+            kind: "weekly",
+            label: "Weekly",
             usedPercent: 22,
             resetsAt: "2026-12-03T00:00:00.000Z",
           },
@@ -214,6 +264,18 @@ describe("limitAccounts", () => {
             usedPercent: 22,
             resetsAt: "2026-12-03T00:00:00.000Z",
           },
+        ],
+      },
+      {
+        provider: "claude",
+        name: "Claude",
+        email: null,
+        plan: "Max",
+        // Only Cursor pools collapse: matching windows of other providers all stay.
+        windows: [
+          { kind: "weekly", label: "Weekly", usedPercent: 0, resetsAt: null },
+          { kind: "weekly", label: "Fable Weekly", usedPercent: 0, resetsAt: null },
+          { kind: "session", label: "Session", usedPercent: 0, resetsAt: null },
         ],
       },
       {
