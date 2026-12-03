@@ -463,6 +463,8 @@ export const ClientSettingsSchema = Schema.Struct({
     Schema.Struct({
       name: TrimmedNonEmptyString,
       keywords: Schema.Array(Schema.String),
+      // Priority sources ("linear", "tasks", ...) whose items all belong to this focus.
+      sources: Schema.optionalKey(Schema.Array(Schema.String)),
     }),
   ).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
 

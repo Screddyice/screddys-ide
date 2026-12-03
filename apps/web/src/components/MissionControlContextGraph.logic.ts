@@ -28,7 +28,12 @@ export interface ContextGraphInput {
    * The user's own categories. When set they replace the topics found in titles: a thread or
    * priority joins a focus when its title, project or source contains one of the keywords.
    */
-  readonly focuses?: ReadonlyArray<{ readonly name: string; readonly keywords: readonly string[] }>;
+  readonly focuses?: ReadonlyArray<{
+    readonly name: string;
+    readonly keywords: readonly string[];
+    /** Priority sources, such as "linear" or "tasks", whose items all belong to this focus. */
+    readonly sources?: readonly string[];
+  }>;
 }
 
 /** 0 is you in the middle, 1 a group, 2 a project, agent, source or machine, 3 a single record. */
@@ -184,6 +189,7 @@ export function buildContextGraph(input: ContextGraphInput): ContextGraph {
   const focusNodes = focuses.map((focus) => ({
     node: add(`focus:${focus.name}`, focus.name, "Focus", 2, group("focuses")),
     keywords: focus.keywords.map((keyword) => keyword.trim().toLowerCase()).filter(Boolean),
+    sources: new Set((focus.sources ?? []).map((source) => source.trim().toLowerCase())),
   }));
   const topicNodes = new Map<string, number>();
   if (focuses.length === 0 && topicWords.length > 0) {
@@ -193,14 +199,19 @@ export function buildContextGraph(input: ContextGraphInput): ContextGraph {
       topicNodes.set(word, add(`topic:${word}`, label, "Topic", 2, topicGroup));
     }
   }
-  const focusesFor = (title: string, ...also: ReadonlyArray<string | undefined>) => {
-    const text = [title, ...also].join(" ").toLowerCase();
+  /** `source` is a priority's source; a thread has none. */
+  const focusesFor = (title: string, also: string | undefined, source?: string) => {
+    const text = [title, also].join(" ").toLowerCase();
     return focusNodes
-      .filter((focus) => focus.keywords.some((keyword) => text.includes(keyword)))
+      .filter(
+        (focus) =>
+          (source !== undefined && focus.sources.has(source.toLowerCase())) ||
+          focus.keywords.some((keyword) => text.includes(keyword)),
+      )
       .map((focus) => focus.node);
   };
-  const linkTopics = (node: number, title: string, ...also: ReadonlyArray<string | undefined>) => {
-    for (const focus of focusesFor(title, ...also)) link(node, focus);
+  const linkTopics = (node: number, title: string, also?: string, source?: string) => {
+    for (const focus of focusesFor(title, also, source)) link(node, focus);
     const words = new Set(title.toLowerCase().match(/[a-z][a-z0-9]{3,}/gu) ?? []);
     for (const [word, topic] of topicNodes) if (words.has(word)) link(node, topic);
   };
@@ -263,10 +274,10 @@ export function buildContextGraph(input: ContextGraphInput): ContextGraph {
         sourceLabels[item.source] ?? item.source.charAt(0).toUpperCase() + item.source.slice(1);
       const source = add(`source:${item.source}`, label, "Source", 2, priorities);
       const target = item.url ? ({ kind: "url", url: item.url } as const) : undefined;
-      const home = focusesFor(item.title, item.source)[0] ?? source;
+      const home = focusesFor(item.title, item.source, item.source)[0] ?? source;
       const node = add(`item:${item.id}`, item.title, `${label} priority`, 3, home, target);
       link(node, source);
-      linkTopics(node, item.title, item.source);
+      linkTopics(node, item.title, item.source, item.source);
     }
   }
 

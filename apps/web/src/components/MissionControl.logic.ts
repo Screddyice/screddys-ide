@@ -230,3 +230,21 @@ export function retainThroughputSample(
 export function clearRetainedThroughputSamples(): void {
   retainedThroughput = [];
 }
+
+const GOOGLE_TASKS_BELOW = 10;
+
+/**
+ * Google Tasks that the ranked priority rows left out, to list under them: tasks rarely outrank
+ * dated work from other sources, so without this they would stay hidden behind "See more".
+ */
+export function googleTasksBelow<Item extends { readonly id: string; readonly source: string }>(
+  items: ReadonlyArray<Item>,
+  shown: ReadonlyArray<Item>,
+): Item[] {
+  // When the rows above are all tasks already, "See more" reaches the rest; a second list would repeat it.
+  if (shown.every((item) => item.source === "tasks")) return [];
+  const onScreen = new Set(shown.map((item) => item.id));
+  return items
+    .filter((item) => item.source === "tasks" && !onScreen.has(item.id))
+    .slice(0, GOOGLE_TASKS_BELOW);
+}

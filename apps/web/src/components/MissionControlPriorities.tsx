@@ -16,6 +16,7 @@ import {
   MissionControlHandoffButton,
   useMissionControlHandoffs,
 } from "./MissionControlHandoffButton.tsx";
+import { googleTasksBelow } from "./MissionControl.logic";
 import { MissionControlItemAction } from "./MissionControlItemAction.tsx";
 import { MissionControlTaskButton } from "./MissionControlTaskDialog.tsx";
 import { Button } from "./ui/button";
@@ -220,7 +221,9 @@ export function MissionControlPriorities() {
       ((account && !replies) || resolved.get(item.id) !== item.activity),
   );
   const visible = displayed.slice(0, account ? mailPageSize : priorityLimit);
-  const handoffs = useMissionControlHandoffs(bridge, visible);
+  // Google Tasks the ranked rows left out, listed under them on the full view.
+  const taskRows = !account && filter === "all" ? googleTasksBelow(displayed, visible) : [];
+  const handoffs = useMissionControlHandoffs(bridge, [...visible, ...taskRows]);
   const sources = (current?.sources ?? []).filter(
     (source) => account || scope.includes(source.source),
   );
@@ -403,6 +406,29 @@ export function MissionControlPriorities() {
           </div>
         )}
       </div>
+      {taskRows.length > 0 && (
+        <section aria-label="Google Tasks" className="flex flex-col gap-2">
+          <h3 className="text-sm font-medium text-foreground">Google Tasks</h3>
+          <div className="overflow-hidden rounded-xl border border-border bg-card">
+            <ul className="divide-y divide-border/70">
+              {taskRows.map((item, index) => (
+                <ItemRow
+                  key={item.id}
+                  item={item}
+                  handoff={handoffs[visible.length + index]}
+                  resolved={resolved.get(item.id) === item.activity}
+                  onDone={(result) => {
+                    setResolved((previous) => new Map(previous).set(item.id, item.activity));
+                    toastManager.add({ type: "success", title: result.message });
+                    active.refresh();
+                  }}
+                  onChanged={onChanged}
+                />
+              ))}
+            </ul>
+          </div>
+        </section>
+      )}
       {active.isError && current && (
         <p role="status" className="text-xs text-warning-foreground">
           Refresh failed. Showing the last available results.
