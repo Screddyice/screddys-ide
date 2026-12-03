@@ -3,6 +3,7 @@ import { expect, it } from "vite-plus/test";
 
 import {
   forgetTransfer,
+  markTransferSent,
   parseTransfers,
   rememberTransfer,
   transferDestination,
@@ -42,9 +43,13 @@ it("keeps at most three destinations per thread, giving up unsent drafts before 
     );
   }
   expect(ids(transfers)).toEqual(["draft-3", "draft-2", "sent"]);
-  // With nothing known to be sent, the oldest simply falls off.
+  // Once seen as sent it stays, whatever can be looked up later.
   transfers = rememberTransfer(transfers, "mac:t1", move("draft-4"));
-  expect(ids(transfers)).toEqual(["draft-4", "draft-3", "draft-2"]);
+  expect(ids(transfers)).toEqual(["draft-4", "draft-3", "sent"]);
+  // With nothing ever sent, the oldest simply falls off.
+  let drafts = {};
+  for (const name of ["a", "b", "c", "d"]) drafts = rememberTransfer(drafts, "mac:t1", move(name));
+  expect(ids(drafts)).toEqual(["d", "c", "b"]);
 });
 
 it("keeps only the newest transfers so the saved list cannot grow without limit", () => {
@@ -68,4 +73,26 @@ it("drops saved entries it cannot read instead of trusting them", () => {
     }),
   ).toEqual({ good: [move("t")], old: [move("t")] });
   expect(parseTransfers(null)).toEqual({});
+});
+
+it("never forgets a destination once it has been seen as a thread, even while it is unreachable", () => {
+  let transfers = rememberTransfer({}, "mac:t1", move("sent"));
+  // Seen as a real thread once, for example while the user was working in it.
+  transfers = markTransferSent(transfers, EnvironmentId.make("cloud"), ThreadId.make("sent"));
+  expect(markTransferSent(transfers, EnvironmentId.make("cloud"), ThreadId.make("sent"))).toBe(
+    transfers,
+  );
+  // Later that machine is disconnected, so nothing can vouch for it, and three drafts are abandoned.
+  for (const name of ["draft-1", "draft-2", "draft-3"]) {
+    transfers = rememberTransfer(transfers, "mac:t1", move(name), () => false);
+  }
+  expect(transfers["mac:t1"]?.map((entry) => entry.threadId)).toEqual([
+    "draft-3",
+    "draft-2",
+    "sent",
+  ]);
+  // It is still the destination to show, although it cannot be looked up right now.
+  expect(transferDestination(transfers["mac:t1"] ?? [], () => false)?.threadId).toBe("sent");
+  // The flag survives being saved and loaded.
+  expect(parseTransfers(JSON.parse(JSON.stringify(transfers)))["mac:t1"]?.[2]?.sent).toBe(true);
 });
