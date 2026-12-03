@@ -12,22 +12,19 @@ const thread = (title: string, extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
-it("saves once when the battery falls to 5% unplugged, and again only after it has recovered", () => {
-  let state = batteryTrigger(true, { level: 0.2, charging: false });
+it("saves once when the battery is at 5% or less, plugged in or not, and again only after it recovers", () => {
+  let state = batteryTrigger(true, { level: 0.2 });
   expect(state).toEqual({ fire: false, armed: true });
-  state = batteryTrigger(state.armed, { level: 0.05, charging: false });
+  state = batteryTrigger(state.armed, { level: 0.05 });
   expect(state).toEqual({ fire: true, armed: false });
-  // Still low: no second save for the same drain.
-  expect(batteryTrigger(state.armed, { level: 0.03, charging: false })).toEqual({
-    fire: false,
-    armed: false,
-  });
-  // Plugged in at 3% re-arms without saving; unplugging while still low saves again.
-  state = batteryTrigger(state.armed, { level: 0.03, charging: true });
+  // Still low: no second save for the same dip.
+  expect(batteryTrigger(state.armed, { level: 0.03 })).toEqual({ fire: false, armed: false });
+  // Back above 5% re-arms it, and the next dip saves again.
+  state = batteryTrigger(state.armed, { level: 0.3 });
   expect(state).toEqual({ fire: false, armed: true });
-  expect(batteryTrigger(state.armed, { level: 0.04, charging: false }).fire).toBe(true);
-  // A low battery that is charging never saves.
-  expect(batteryTrigger(true, { level: 0.01, charging: true }).fire).toBe(false);
+  expect(batteryTrigger(state.armed, { level: 0.04 }).fire).toBe(true);
+  // The app opening at 4% saves straight away, whether or not the charger is in.
+  expect(batteryTrigger(true, { level: 0.04 }).fire).toBe(true);
 });
 
 it("names the open threads and the most recently used ones", () => {

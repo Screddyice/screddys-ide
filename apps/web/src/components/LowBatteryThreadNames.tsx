@@ -15,7 +15,6 @@ const MEMORY_ENDPOINT = "http://127.0.0.1:37701/api/work-state/entries";
 
 interface Battery extends EventTarget {
   readonly level: number;
-  readonly charging: boolean;
 }
 
 /**
@@ -63,13 +62,11 @@ export function LowBatteryThreadNames() {
       if (stopped) return;
       battery = manager;
       manager.addEventListener("levelchange", check);
-      manager.addEventListener("chargingchange", check);
       check();
     });
     return () => {
       stopped = true;
       battery?.removeEventListener("levelchange", check);
-      battery?.removeEventListener("chargingchange", check);
     };
   }, [environmentId, cwd, hub]);
 
