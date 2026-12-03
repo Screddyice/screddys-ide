@@ -382,7 +382,12 @@ import {
   deviceTransferMovedBannerItem,
   extensionStatusBannerItem,
 } from "./chat/ThreadActivityBanners";
-import { transferDestination, useDeviceTransferStore } from "../deviceTransferStore";
+import {
+  type ThreadTransfer,
+  transferDestination,
+  unconfirmedSeenDestination,
+  useDeviceTransferStore,
+} from "../deviceTransferStore";
 import { ThreadNow } from "./chat/ThreadNow";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
@@ -472,11 +477,18 @@ export default function ChatView(props: ChatViewProps) {
     useQuietThreadShell(destinationRef(1)),
     useQuietThreadShell(destinationRef(2)),
   ];
-  const transfer =
-    transferDestination(
-      transferDestinations ?? [],
-      (destination) => sentDestinations[(transferDestinations ?? []).indexOf(destination)] != null,
-    ) ?? null;
+  const destinationExists = (destination: ThreadTransfer) =>
+    sentDestinations[(transferDestinations ?? []).indexOf(destination)] != null;
+  const transfer = transferDestination(transferDestinations ?? [], destinationExists) ?? null;
+  const seenDestination = unconfirmedSeenDestination(transferDestinations ?? [], destinationExists);
+  const seenEnvironmentId = seenDestination?.environmentId;
+  const seenThreadId = seenDestination?.threadId;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- saves that a destination was seen from the original thread, so its "Continued on" notice survives that machine disconnecting
+  useEffect(() => {
+    if (seenEnvironmentId !== undefined && seenThreadId !== undefined) {
+      useDeviceTransferStore.getState().markSent(seenEnvironmentId, seenThreadId);
+    }
+  }, [seenEnvironmentId, seenThreadId]);
   const currentRouteThreadKeyRef = useRef<string | null>(routeThreadKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed route thread key to a ref that async handlers check before applying results
   useLayoutEffect(() => {
