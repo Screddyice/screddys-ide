@@ -1527,7 +1527,9 @@ export interface DesktopBridge {
       | { action: "wait" }
       | { action: "reply"; turn: string; text?: string }
       | { action: "failed"; turn: string };
-  }) => Promise<{ ok: true } | { request: string; turn: string } | { error: string }>;
+  }) => Promise<
+    { ok: true } | { request: string; turn: string } | { mode: boolean } | { error: string }
+  >;
   closeBlurtModeHandoff?: (id: string) => Promise<void>;
   getBlurtDictationStatus?: () => Promise<BlurtDictationStatus>;
   /** Reads http(s) media in the main process, outside renderer CORS and CSP; null on network failure. */

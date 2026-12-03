@@ -94,3 +94,36 @@ it("keeps the connection open while the turn it started makes the thread busy", 
     else Reflect.deleteProperty(window, "desktopBridge");
   }
 });
+
+it("passes on Blurt mode switching off in Blurt, then keeps waiting", async () => {
+  const turnBlurtModeHandoff = vi
+    .fn<NonNullable<DesktopBridge["turnBlurtModeHandoff"]>>()
+    .mockResolvedValueOnce({ mode: false })
+    .mockReturnValue(new Promise(() => {}));
+  const originalBridge = window.desktopBridge;
+  window.desktopBridge = {
+    ...originalBridge,
+    openBlurtModeHandoff: vi.fn().mockResolvedValue({ ok: true }),
+    closeBlurtModeHandoff: vi.fn().mockResolvedValue(undefined),
+    turnBlurtModeHandoff,
+  } as DesktopBridge;
+  try {
+    const onModeChange = vi.fn();
+    function ModeHarness() {
+      useBlurtModeHandoff({
+        canStart: true,
+        runs: [],
+        messages: [],
+        onSend: vi.fn(),
+        onModeChange,
+      });
+      return <p>thread</p>;
+    }
+    await using _screen = await render(<ModeHarness />);
+    await vi.waitFor(() => expect(onModeChange).toHaveBeenCalledWith(false));
+    await vi.waitFor(() => expect(turnBlurtModeHandoff).toHaveBeenCalledTimes(2));
+  } finally {
+    if (originalBridge) window.desktopBridge = originalBridge;
+    else Reflect.deleteProperty(window, "desktopBridge");
+  }
+});
