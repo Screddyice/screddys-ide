@@ -67,6 +67,7 @@ const sourceLabels: Record<string, string> = {
 };
 
 const groups = {
+  focuses: "Focuses",
   topics: "Topics",
   projects: "Projects",
   agents: "Agents",
@@ -181,7 +182,7 @@ export function buildContextGraph(input: ContextGraphInput): ContextGraph {
   );
   const focuses = input.focuses ?? [];
   const focusNodes = focuses.map((focus) => ({
-    node: add(`focus:${focus.name}`, focus.name, "Focus", 2, group("topics")),
+    node: add(`focus:${focus.name}`, focus.name, "Focus", 2, group("focuses")),
     keywords: focus.keywords.map((keyword) => keyword.trim().toLowerCase()).filter(Boolean),
   }));
   const topicNodes = new Map<string, number>();
@@ -192,11 +193,14 @@ export function buildContextGraph(input: ContextGraphInput): ContextGraph {
       topicNodes.set(word, add(`topic:${word}`, label, "Topic", 2, topicGroup));
     }
   }
-  const linkTopics = (node: number, title: string, ...also: ReadonlyArray<string | undefined>) => {
+  const focusesFor = (title: string, ...also: ReadonlyArray<string | undefined>) => {
     const text = [title, ...also].join(" ").toLowerCase();
-    for (const focus of focusNodes) {
-      if (focus.keywords.some((keyword) => text.includes(keyword))) link(node, focus.node);
-    }
+    return focusNodes
+      .filter((focus) => focus.keywords.some((keyword) => text.includes(keyword)))
+      .map((focus) => focus.node);
+  };
+  const linkTopics = (node: number, title: string, ...also: ReadonlyArray<string | undefined>) => {
+    for (const focus of focusesFor(title, ...also)) link(node, focus);
     const words = new Set(title.toLowerCase().match(/[a-z][a-z0-9]{3,}/gu) ?? []);
     for (const [word, topic] of topicNodes) if (words.has(word)) link(node, topic);
   };
@@ -235,17 +239,17 @@ export function buildContextGraph(input: ContextGraphInput): ContextGraph {
     for (const thread of threads) {
       const runner = agentNode(thread.provider);
       const project = thread.projectKey ? projectNodes.get(thread.projectKey) : undefined;
-      const node = add(`thread:${thread.key}`, thread.title, "Thread", 3, project ?? runner, {
+      const projectTitle = projects.find((candidate) => candidate.key === thread.projectKey)?.title;
+      // With focuses set, a thread sits by its first focus; its project stays a connection.
+      const home = focusesFor(thread.title, projectTitle)[0] ?? project ?? runner;
+      const node = add(`thread:${thread.key}`, thread.title, "Thread", 3, home, {
         kind: "thread",
         environmentId: thread.environmentId,
         threadId: thread.threadId,
       });
       link(node, runner);
-      linkTopics(
-        node,
-        thread.title,
-        projects.find((candidate) => candidate.key === thread.projectKey)?.title,
-      );
+      if (project !== undefined) link(node, project);
+      linkTopics(node, thread.title, projectTitle);
     }
     for (const agent of agents) {
       add(`run:${agent.id}`, agent.title, `${agent.source} run`, 3, agentNode(agent.source));
@@ -259,7 +263,9 @@ export function buildContextGraph(input: ContextGraphInput): ContextGraph {
         sourceLabels[item.source] ?? item.source.charAt(0).toUpperCase() + item.source.slice(1);
       const source = add(`source:${item.source}`, label, "Source", 2, priorities);
       const target = item.url ? ({ kind: "url", url: item.url } as const) : undefined;
-      const node = add(`item:${item.id}`, item.title, `${label} priority`, 3, source, target);
+      const home = focusesFor(item.title, item.source)[0] ?? source;
+      const node = add(`item:${item.id}`, item.title, `${label} priority`, 3, home, target);
+      link(node, source);
       linkTopics(node, item.title, item.source);
     }
   }
