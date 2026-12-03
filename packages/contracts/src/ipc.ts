@@ -1383,7 +1383,7 @@ export const DesktopLimitAccount = Schema.Struct({
   plan: Schema.NullOr(DesktopTokenUsageLabel),
   windows: Schema.Array(
     Schema.Struct({
-      kind: Schema.Literals(["session", "weekly", "monthly", "other"]),
+      kind: Schema.Literals(["session", "daily", "weekly", "monthly", "other"]),
       label: DesktopTokenUsageLabel,
       usedPercent: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
       resetsAt: Schema.NullOr(Schema.String),

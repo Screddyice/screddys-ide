@@ -203,8 +203,33 @@ describe("the Screddy accounts cards", () => {
     expect(read({ file: null }).status).toBe("unavailable");
     expect(read({ moduleId: "codex" })).toEqual({ status: "notConfigured", windows: [] });
     expect(read({ nativeRows: [] }).windows).toHaveLength(2);
-    const devin = { ...account("Devin", "", 1), provider: "devin", email: null, plan: "Free" };
-    expect(read({ moduleId: "devin", file: { ...file, accounts: [devin] } }).status).toBe("ok");
+    // Cursor's model and overall pools often match; an older Screddy build still sends both.
+    const pools = {
+      ...account("Cursor TMN", "tmn@work.test", 0),
+      windows: [
+        {
+          kind: "monthly",
+          label: "Cursor Models",
+          usedPercent: 69,
+          resetsAt: "2026-12-05T00:00:00Z",
+        },
+        { kind: "monthly", label: "Overall", usedPercent: 69, resetsAt: "2026-12-05T00:00:00Z" },
+        { kind: "weekly", label: "Weekly", usedPercent: 69, resetsAt: "2026-12-05T00:00:00Z" },
+      ],
+    };
+    expect(
+      read({ nativeRows: [], file: { ...file, accounts: [pools] } }).windows.map((w) => w.label),
+    ).toEqual(["Cursor TMN · Cursor Models", "Cursor TMN · Weekly"]);
+    const devin = {
+      ...account("Devin", "", 1),
+      provider: "devin",
+      email: null,
+      plan: "Free",
+      windows: [{ kind: "daily", label: "Daily", usedPercent: 2, resetsAt: null }],
+    };
+    expect(read({ moduleId: "devin", file: { ...file, accounts: [devin] } }).windows).toEqual([
+      { kind: "daily", label: "Devin · Daily", usedPercent: 2, span: 2 },
+    ]);
   });
 });
 

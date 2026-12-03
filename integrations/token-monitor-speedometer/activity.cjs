@@ -151,7 +151,12 @@ async function writeSnapshotFile(directory, snapshot) {
 const accountModules = new Set(["claude", "codex", "cursor", "devin", "grok"]);
 const accountsMaxAgeMs = 15 * 60 * 1000;
 // Token Monitor's window kinds. Screddy's "other" has no honest match, so it is left out.
-const accountWindowKinds = { session: "session", weekly: "weekly", monthly: "billing" };
+const accountWindowKinds = {
+  session: "session",
+  daily: "daily",
+  weekly: "weekly",
+  monthly: "billing",
+};
 const accountText = (value) =>
   typeof value === "string" && value.trim() ? value.trim().slice(0, 80) : null;
 
@@ -174,14 +179,19 @@ function screddyAccountsReading({ file, nativeRows, moduleId, now }) {
   );
   if (accounts.length === 0) return { status: "notConfigured", windows: [] };
   const windows = accounts
-    .flatMap((account) =>
-      (Array.isArray(account.windows) ? account.windows : []).flatMap((window) => {
+    .flatMap((account) => {
+      // Cursor's model and overall pools often match; show one bar per distinct reading.
+      const seen = new Set();
+      return (Array.isArray(account.windows) ? account.windows : []).flatMap((window) => {
         const usedPercent = finite(window?.usedPercent);
         const label = accountText(window?.label);
         const name = accountText(account.name);
         const kind = accountWindowKinds[window?.kind];
         if (usedPercent === null || !label || !name || !kind) return [];
         const resetsAt = typeof window.resetsAt === "string" ? window.resetsAt : undefined;
+        const reading = `${kind}|${usedPercent}|${resetsAt ?? ""}`;
+        if (moduleId === "cursor" && seen.has(reading)) return [];
+        seen.add(reading);
         return [
           {
             kind,
@@ -191,8 +201,8 @@ function screddyAccountsReading({ file, nativeRows, moduleId, now }) {
             span: 2,
           },
         ];
-      }),
-    )
+      });
+    })
     .slice(0, 16);
   const plan = accounts.length === 1 ? accountText(accounts[0].plan) : null;
   return { status: windows.length > 0 ? "ok" : "unavailable", windows, ...(plan ? { plan } : {}) };

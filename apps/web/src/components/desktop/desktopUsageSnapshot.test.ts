@@ -211,7 +211,15 @@ describe("limitAccounts", () => {
               iconUrl: "https://cdn.agentclientprotocol.com/registry/v1/latest/devin.svg",
               auth: { status: "authenticated", label: "Devin Free" },
               usageLimits: {
-                windows: [{ kind: "weekly" as const, label: "Weekly", usedPercent: 1 }],
+                windows: [
+                  { kind: "weekly" as const, label: "Weekly", usedPercent: 1 },
+                  {
+                    kind: "other" as const,
+                    label: "Daily",
+                    usedPercent: 3,
+                    windowDurationMins: 1440,
+                  },
+                ],
               },
             },
             {
@@ -283,7 +291,11 @@ describe("limitAccounts", () => {
         name: "Devin",
         email: null,
         plan: "Free",
-        windows: [{ kind: "weekly", label: "Weekly", usedPercent: 1, resetsAt: null }],
+        // A one-day window goes out as "daily", which Token Monitor shows under its own label.
+        windows: [
+          { kind: "weekly", label: "Weekly", usedPercent: 1, resetsAt: null },
+          { kind: "daily", label: "Daily", usedPercent: 3, resetsAt: null },
+        ],
       },
     ]);
   });

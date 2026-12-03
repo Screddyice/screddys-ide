@@ -137,6 +137,7 @@ interface LimitAccountSource {
           readonly label: string;
           readonly usedPercent: number;
           readonly resetsAt?: string | undefined;
+          readonly windowDurationMins?: number | undefined;
         }[];
         readonly unavailable?: unknown;
       }
@@ -185,7 +186,7 @@ export function limitAccounts(
           )
           .slice(0, 8)
           .map((window) => ({
-            kind: window.kind,
+            kind: window.windowDurationMins === 1440 ? ("daily" as const) : window.kind,
             label: window.label.slice(0, 120),
             usedPercent: window.usedPercent,
             resetsAt: window.resetsAt ?? null,
