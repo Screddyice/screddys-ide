@@ -176,6 +176,7 @@ it.layer(NodeServices.layer)("DesktopTokenMonitorPlugin", (it) => {
         "1.6.9": "3f14eb5af4e9545623cb900795b06743c9f14b55331347a480563a769dd09be8",
         "1.7.0": "779ef00cc61162409cd855d7924c760677b475f9e19b98bf9fbf562038e1745b",
         "1.7.1": "98b87546c31f0404b7ae5c3d8855e0eb4d6fc479c1b0e84669d3a64b33e733dd",
+        "1.7.2": "864856b21dbf8879b8d2f185aa55fa92bf23720e297408c31f86699add9fcd5b",
       };
       const hash = NodeCrypto.createHash("sha256");
       const { version: _version, ...rest } = manifest as Record<string, unknown>;
