@@ -3,6 +3,8 @@ import { expect, it } from "vite-plus/test";
 
 import {
   deviceTransferPrompt,
+  deviceTransferSetupTargets,
+  pickDeviceTransferSetupTarget,
   deviceTransferTargets,
   pickDeviceTransferTarget,
   transferBranchCheck,
@@ -119,4 +121,18 @@ it("never pushes or vouches for a checkout that has left the thread's branch", (
   );
   // A thread with no recorded branch has nothing to push on its behalf.
   expect(transferBranchCheck(null, status)).toBe("unknown");
+});
+
+it("offers paired machines that lack the project for setup, and never the ones that have it", () => {
+  const all = new Map([...labels, [env("laptop"), "Laptop"]]);
+  const setup = deviceTransferSetupTargets(
+    project("mac", "p-mac"),
+    [project("mac", "p-mac"), project("cloud", "p-cloud")],
+    all,
+  );
+  expect(setup).toEqual([{ environmentId: env("laptop"), label: "Laptop" }]);
+  expect(pickDeviceTransferSetupTarget("transfer-setup:laptop", setup)).toEqual(setup[0]);
+  // A machine that already has the project is a transfer target, not a setup target.
+  expect(pickDeviceTransferSetupTarget("transfer-setup:cloud", setup)).toBeNull();
+  expect(pickDeviceTransferSetupTarget("transfer:laptop", setup)).toBeNull();
 });

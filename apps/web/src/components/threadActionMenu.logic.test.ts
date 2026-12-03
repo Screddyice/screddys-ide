@@ -81,25 +81,29 @@ describe("buildThreadActionMenuItems", () => {
   });
 });
 
-it("offers the other machines that hold the project, to any client that can read the thread", () => {
-  const targets = [
-    {
-      environmentId: EnvironmentId.make("cloud"),
-      projectId: ProjectId.make("p"),
-      label: "Cloud box",
-    },
-  ];
-  const withTargets = buildThreadActionMenuItems({
-    ...baseState,
-    canOperate: false,
-    transferTargets: targets,
-  });
-  const transfer = withTargets.find((item) => item.id === "transfer");
-  expect(transfer).toMatchObject({
-    label: "Continue on another machine",
-    children: [{ id: "transfer:cloud", label: "Cloud box" }],
-  });
-  expect(transfer?.disabled).toBeFalsy();
-  expect(threadActionRequiresOperate("transfer:cloud")).toBe(false);
+it("leads from a thread to another machine: continue, set the project up, or pair one", () => {
+  const cloud = {
+    environmentId: EnvironmentId.make("cloud"),
+    projectId: ProjectId.make("p"),
+    label: "Cloud box",
+  };
+  const laptop = { environmentId: EnvironmentId.make("laptop"), label: "Laptop" };
+  const children = (transfer: NonNullable<ThreadActionMenuState["transfer"]>) =>
+    buildThreadActionMenuItems({ ...baseState, canOperate: false, transfer })
+      .find((item) => item.id === "transfer")
+      ?.children?.map((child) => [child.id, child.label, child.separatorBefore ?? false]);
+
+  expect(children({ targets: [cloud], setupTargets: [laptop] })).toEqual([
+    ["transfer:cloud", "Cloud box", false],
+    ["transfer-setup:laptop", "Set up on Laptop…", false],
+    ["transfer-pair", "Pair another machine…", true],
+  ]);
+  // With nothing paired, pairing is the only way forward and needs no divider.
+  expect(children({ targets: [], setupTargets: [] })).toEqual([
+    ["transfer-pair", "Pair another machine…", false],
+  ]);
+  for (const id of ["transfer:cloud", "transfer-setup:laptop", "transfer-pair"] as const) {
+    expect(threadActionRequiresOperate(id)).toBe(false);
+  }
   expect(buildThreadActionMenuItems(baseState).some((item) => item.id === "transfer")).toBe(false);
 });

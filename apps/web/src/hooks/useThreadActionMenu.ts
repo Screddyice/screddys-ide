@@ -23,7 +23,12 @@ import {
 } from "../components/threadActionMenu.logic";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { copyThreadReference } from "../lib/copyThreadReference";
-import { deviceTransferTargets, pickDeviceTransferTarget } from "../lib/deviceTransfer";
+import {
+  deviceTransferSetupTargets,
+  deviceTransferTargets,
+  pickDeviceTransferTarget,
+} from "../lib/deviceTransfer";
+import { runDeviceTransferSetupAction } from "../lib/deviceTransferSetup";
 import { startDeviceTransfer } from "../lib/startDeviceTransfer";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { threadEnvironment } from "../state/threads";
@@ -149,17 +154,22 @@ export function useThreadActionMenu(input: {
         (candidate) =>
           candidate.environmentId === thread.environmentId && candidate.id === thread.projectId,
       );
-      const transferTargets = threadProject
-        ? deviceTransferTargets(
-            { environmentId: thread.environmentId, projectId: thread.projectId },
-            projects
-              .filter((candidate) => logicalKeyOf(candidate) === logicalKeyOf(threadProject))
-              .map((candidate) => ({
-                environmentId: candidate.environmentId,
-                projectId: candidate.id,
-              })),
-            environmentLabelById,
-          )
+      const transferSource = { environmentId: thread.environmentId, projectId: thread.projectId };
+      const sameProject = threadProject
+        ? projects
+            .filter((candidate) => logicalKeyOf(candidate) === logicalKeyOf(threadProject))
+            .map((candidate) => ({
+              environmentId: candidate.environmentId,
+              projectId: candidate.id,
+            }))
+        : [];
+      const transferTargets = deviceTransferTargets(
+        transferSource,
+        sameProject,
+        environmentLabelById,
+      );
+      const setupTargets = threadProject
+        ? deviceTransferSetupTargets(transferSource, sameProject, environmentLabelById)
         : [];
       const items = buildThreadActionMenuItems({
         canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
@@ -177,7 +187,7 @@ export function useThreadActionMenu(input: {
         snoozePresets,
         canShareWithGuest,
         canTurnIntoProject: canTurnThreadIntoProject(threadRef),
-        transferTargets,
+        ...(threadProject ? { transfer: { targets: transferTargets, setupTargets } } : {}),
       });
       const clicked = await settlePromise(() => api.contextMenu.show(items, position));
       if (clicked._tag === "Failure" || clicked.value === null) return;
@@ -207,6 +217,16 @@ export function useThreadActionMenu(input: {
         if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
           failureToast("Failed to snooze thread", squashAtomCommandFailure(result));
         }
+        return;
+      }
+      if (
+        runDeviceTransferSetupAction({
+          action,
+          setupTargets,
+          projectRef: scopeProjectRef(thread.environmentId, thread.projectId),
+          openConnections: () => void router.navigate({ to: "/settings/connections" }),
+        })
+      ) {
         return;
       }
       const transferTarget = pickDeviceTransferTarget(action, transferTargets);

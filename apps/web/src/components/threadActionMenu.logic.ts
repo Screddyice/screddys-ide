@@ -3,9 +3,13 @@ import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled"
 
 import {
   DEVICE_TRANSFER_ACTION,
+  DEVICE_TRANSFER_PAIR_ACTION,
   type DeviceTransferActionId,
+  type DeviceTransferSetupActionId,
+  type DeviceTransferSetupTarget,
   type DeviceTransferTarget,
   deviceTransferActionId,
+  deviceTransferSetupActionId,
 } from "../lib/deviceTransfer";
 
 export type ThreadActionMenuId =
@@ -13,6 +17,8 @@ export type ThreadActionMenuId =
   | "new-thread-on-branch"
   | typeof DEVICE_TRANSFER_ACTION
   | DeviceTransferActionId
+  | DeviceTransferSetupActionId
+  | typeof DEVICE_TRANSFER_PAIR_ACTION
   | "filter-by-project"
   | "turn-into-project"
   | "project-settings"
@@ -104,8 +110,11 @@ export interface ThreadActionMenuState {
   readonly canShareWithGuest?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
-  /** Other machines holding this thread's project; absent or empty hides "Continue on". */
-  readonly transferTargets?: ReadonlyArray<DeviceTransferTarget>;
+  /** Where this thread can continue, and which paired machines need the project first; absent hides it. */
+  readonly transfer?: {
+    readonly targets: ReadonlyArray<DeviceTransferTarget>;
+    readonly setupTargets: ReadonlyArray<DeviceTransferSetupTarget>;
+  };
 }
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
@@ -142,16 +151,28 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
-    ...(state.transferTargets && state.transferTargets.length > 0
+    ...(state.transfer
       ? [
           {
             id: DEVICE_TRANSFER_ACTION as typeof DEVICE_TRANSFER_ACTION,
             label: "Continue on another machine",
             icon: "message-square",
-            children: state.transferTargets.map((target) => ({
-              id: deviceTransferActionId(target),
-              label: target.label,
-            })),
+            children: [
+              ...state.transfer.targets.map((target) => ({
+                id: deviceTransferActionId(target),
+                label: target.label,
+              })),
+              ...state.transfer.setupTargets.map((target) => ({
+                id: deviceTransferSetupActionId(target),
+                label: `Set up on ${target.label}…`,
+              })),
+              {
+                id: DEVICE_TRANSFER_PAIR_ACTION as typeof DEVICE_TRANSFER_PAIR_ACTION,
+                label: "Pair another machine…",
+                separatorBefore:
+                  state.transfer.targets.length + state.transfer.setupTargets.length > 0,
+              },
+            ],
           },
         ]
       : []),
