@@ -214,12 +214,13 @@ describe("the Screddy accounts cards", () => {
           usedPercent: 69,
           resetsAt: "2026-12-05T00:00:00Z",
         },
+        { kind: "monthly", label: "API Models", usedPercent: 69, resetsAt: "2026-12-05T00:00:00Z" },
         { kind: "weekly", label: "Weekly", usedPercent: 69, resetsAt: "2026-12-05T00:00:00Z" },
       ],
     };
     expect(
       read({ nativeRows: [], file: { ...file, accounts: [pools] } }).windows.map((w) => w.label),
-    ).toEqual(["Cursor TMN · Cursor Models", "Cursor TMN · Weekly"]);
+    ).toEqual(["Cursor TMN · Cursor Models", "Cursor TMN · API Models", "Cursor TMN · Weekly"]);
     const devin = {
       ...account("Devin", "", 1),
       provider: "devin",

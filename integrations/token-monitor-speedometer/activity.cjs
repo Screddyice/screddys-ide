@@ -180,27 +180,26 @@ function screddyAccountsReading({ file, nativeRows, moduleId, now }) {
   if (accounts.length === 0) return { status: "notConfigured", windows: [] };
   const windows = accounts
     .flatMap((account) => {
-      // Cursor's model and overall pools often match; show one bar per distinct reading,
-      // named after the specific pool rather than "Overall".
-      const seen = new Set();
-      const ordered = (Array.isArray(account.windows) ? account.windows : [])
-        .map((window, index) => ({
-          window,
-          index,
-          overall: /^overall$/i.test(String(window?.label ?? "").trim()),
-        }))
-        .sort((a, b) => Number(a.overall) - Number(b.overall) || a.index - b.index)
-        .map(({ window }) => window);
-      return ordered.flatMap((window) => {
+      // Cursor's Overall often repeats a named pool; drop only that repeat.
+      const all = Array.isArray(account.windows) ? account.windows : [];
+      const repeatsNamedPool = (window) =>
+        moduleId === "cursor" &&
+        window?.label === "Overall" &&
+        all.some(
+          (other) =>
+            other?.label !== "Overall" &&
+            other?.kind === window.kind &&
+            other?.usedPercent === window.usedPercent &&
+            other?.resetsAt === window.resetsAt,
+        );
+      return all.flatMap((window) => {
+        if (repeatsNamedPool(window)) return [];
         const usedPercent = finite(window?.usedPercent);
         const label = accountText(window?.label);
         const name = accountText(account.name);
         const kind = accountWindowKinds[window?.kind];
         if (usedPercent === null || !label || !name || !kind) return [];
         const resetsAt = typeof window.resetsAt === "string" ? window.resetsAt : undefined;
-        const reading = `${kind}|${usedPercent}|${resetsAt ?? ""}`;
-        if (moduleId === "cursor" && seen.has(reading)) return [];
-        seen.add(reading);
         return [
           {
             kind,
