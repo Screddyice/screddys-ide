@@ -45,6 +45,43 @@ export function pickDeviceTransferTarget(
   return targets.find((target) => deviceTransferActionId(target) === action) ?? null;
 }
 
+/** A paired machine that does not have the thread's project yet. */
+export interface DeviceTransferSetupTarget {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+}
+
+/** Every other paired machine that still needs the project before a thread can continue there. */
+export function deviceTransferSetupTargets(
+  source: ProjectOnMachine,
+  sameProject: ReadonlyArray<ProjectOnMachine>,
+  labelById: ReadonlyMap<EnvironmentId, string>,
+): DeviceTransferSetupTarget[] {
+  const hasProject = new Set(sameProject.map((member) => member.environmentId));
+  return [...labelById]
+    .filter(
+      ([environmentId]) => environmentId !== source.environmentId && !hasProject.has(environmentId),
+    )
+    .map(([environmentId, label]) => ({ environmentId, label }))
+    .toSorted((a, b) => a.label.localeCompare(b.label));
+}
+
+export const DEVICE_TRANSFER_PAIR_ACTION = "transfer-pair";
+export type DeviceTransferSetupActionId = `transfer-setup:${string}`;
+
+export function deviceTransferSetupActionId(
+  target: DeviceTransferSetupTarget,
+): DeviceTransferSetupActionId {
+  return `transfer-setup:${target.environmentId}`;
+}
+
+export function pickDeviceTransferSetupTarget(
+  action: string,
+  targets: ReadonlyArray<DeviceTransferSetupTarget>,
+): DeviceTransferSetupTarget | null {
+  return targets.find((target) => deviceTransferSetupActionId(target) === action) ?? null;
+}
+
 /** What happened to the source branch just before the transfer. */
 export type TransferBranchState = "pushed" | "current" | "push-failed" | "no-remote" | "unknown";
 

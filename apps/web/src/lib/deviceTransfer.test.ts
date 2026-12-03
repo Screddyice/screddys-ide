@@ -3,6 +3,8 @@ import { expect, it } from "vite-plus/test";
 
 import {
   deviceTransferPrompt,
+  deviceTransferSetupTargets,
+  pickDeviceTransferSetupTarget,
   deviceTransferTargets,
   pickDeviceTransferTarget,
   transferPushNeeded,
@@ -99,4 +101,18 @@ it("pushes only a branch that has somewhere to go and something to send", () => 
   expect(transferPushNeeded({ ...status, aheadCount: 2, hasPrimaryRemote: false })).toBe(false);
   expect(transferPushNeeded({ ...status, aheadCount: 2, refName: null })).toBe(false);
   expect(transferPushNeeded({ ...status, aheadCount: 2, isRepo: false })).toBe(false);
+});
+
+it("offers paired machines that lack the project for setup, and never the ones that have it", () => {
+  const all = new Map([...labels, [env("laptop"), "Laptop"]]);
+  const setup = deviceTransferSetupTargets(
+    project("mac", "p-mac"),
+    [project("mac", "p-mac"), project("cloud", "p-cloud")],
+    all,
+  );
+  expect(setup).toEqual([{ environmentId: env("laptop"), label: "Laptop" }]);
+  expect(pickDeviceTransferSetupTarget("transfer-setup:laptop", setup)).toEqual(setup[0]);
+  // A machine that already has the project is a transfer target, not a setup target.
+  expect(pickDeviceTransferSetupTarget("transfer-setup:cloud", setup)).toBeNull();
+  expect(pickDeviceTransferSetupTarget("transfer:laptop", setup)).toBeNull();
 });

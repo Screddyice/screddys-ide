@@ -233,7 +233,12 @@ import {
 } from "./sidebar/routeReveal";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { copyThreadReference } from "../lib/copyThreadReference";
-import { deviceTransferTargets, pickDeviceTransferTarget } from "../lib/deviceTransfer";
+import {
+  deviceTransferSetupTargets,
+  deviceTransferTargets,
+  pickDeviceTransferTarget,
+} from "../lib/deviceTransfer";
+import { runDeviceTransferSetupAction } from "../lib/deviceTransferSetup";
 import { startDeviceTransfer } from "../lib/startDeviceTransfer";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { Button } from "./ui/button";
@@ -2640,15 +2645,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 projectRef.projectId === thread.projectId,
             ),
           ) ?? null;
+        const transferSource = { environmentId: thread.environmentId, projectId: thread.projectId };
+        const sameProject = threadProjectGroup?.memberProjectRefs ?? [];
         const transferTargets = deviceTransferTargets(
-          { environmentId: thread.environmentId, projectId: thread.projectId },
-          threadProjectGroup?.memberProjectRefs ?? [],
+          transferSource,
+          sameProject,
           environmentLabelById,
         );
+        const setupTargets = threadProjectGroup
+          ? deviceTransferSetupTargets(transferSource, sameProject, environmentLabelById)
+          : [];
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             buildThreadActionMenuItems({
-              transferTargets,
+              ...(threadProjectGroup
+                ? { transfer: { targets: transferTargets, setupTargets } }
+                : {}),
               canOperate: readEnvironmentScope(
                 threadRef.environmentId,
                 AuthOrchestrationOperateScope,
@@ -2687,6 +2699,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
         if (clicked._tag === "Failure" || clicked.value === null) return;
         if (threadActionRequiresOperate(clicked.value) && !checkThreadOperations([thread])) return;
+        if (
+          runDeviceTransferSetupAction({
+            action: clicked.value,
+            setupTargets,
+            projectRef: scopeProjectRef(thread.environmentId, thread.projectId),
+            openConnections: () => void router.navigate({ to: "/settings/connections" }),
+          })
+        ) {
+          return;
+        }
         const transferTarget = pickDeviceTransferTarget(clicked.value, transferTargets);
         if (transferTarget) {
           const result = await settlePromise(() =>
