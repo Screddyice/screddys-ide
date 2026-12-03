@@ -192,7 +192,7 @@ export function MissionControlContextGraph({
       title,
       source,
       url,
-      ...(source === "lessons" && { date: activity.slice(0, 10) }),
+      ...((source === "lessons" || source === "health") && { date: activity.slice(0, 10) }),
     })),
   };
   const graph = buildContextGraph(input);

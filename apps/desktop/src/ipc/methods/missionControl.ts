@@ -56,6 +56,7 @@ import {
 import { routeItems } from "../../missionControl/handoff.ts";
 import { contextualizePriority, isRestrictedText } from "../../missionControl/context.ts";
 import { scoreMissionControlPriorities } from "../../missionControl/priority.ts";
+import { readHealth } from "../../missionControl/health.ts";
 import { readLessons, readSrcos } from "../../missionControl/srcos.ts";
 import { prioritize } from "../../missionControl/triage.ts";
 import * as IpcChannels from "../channels.ts";
@@ -172,6 +173,12 @@ async function readPriorities(
       account: "Personal",
       enabled: Boolean(bindings.srcosTenant && bindings.srcosCredentialFile),
       read: () => readSrcos(bindings.srcosCredentialFile!, bindings.srcosTenant),
+    },
+    {
+      source: "health",
+      account: "Personal",
+      enabled: Boolean(bindings.healthCommand),
+      read: () => readHealth(bindings.healthCommand!, "shawn"),
     },
     {
       source: "lessons",

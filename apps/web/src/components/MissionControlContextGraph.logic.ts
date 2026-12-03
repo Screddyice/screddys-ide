@@ -67,8 +67,15 @@ export const CONTEXT_LIMITS = {
   items: 40,
   agents: 20,
   lessons: 12,
+  health: 7,
 } as const;
 const LESSONS = "lessons";
+const HEALTH = "health";
+// Dated context drawn beside the priorities: never work to do, never counted as a priority.
+const CONTEXT_KINDS: Readonly<Record<string, string>> = {
+  [LESSONS]: "Lesson",
+  [HEALTH]: "Health reading",
+};
 const MAX_MACHINES = 8;
 
 const SHELL = { 1: 0.45, 2: 0.82, 3: 0.97 } as const;
@@ -77,6 +84,7 @@ const GOLDEN = Math.PI * (3 - Math.sqrt(5));
 
 const sourceLabels: Record<string, string> = {
   lessons: "Lessons",
+  health: "Health",
   nebos: "NEBOS",
   srcos: "SRCOS",
   context: "Team context",
@@ -145,7 +153,7 @@ interface Draft {
 export function shownPriorities<Item extends { readonly source: string }>(
   items: ReadonlyArray<Item>,
 ): Item[] {
-  return items.filter((item) => item.source !== LESSONS).slice(0, CONTEXT_LIMITS.items);
+  return items.filter((item) => !(item.source in CONTEXT_KINDS)).slice(0, CONTEXT_LIMITS.items);
 }
 
 /**
@@ -199,7 +207,10 @@ export function buildContextGraph(input: ContextGraphInput): ContextGraph {
   const lessonItems = input.items
     .filter((item) => item.source === LESSONS)
     .slice(0, CONTEXT_LIMITS.lessons);
-  const items = [...priorityItems, ...lessonItems];
+  const healthItems = input.items
+    .filter((item) => item.source === HEALTH)
+    .slice(0, CONTEXT_LIMITS.health);
+  const items = [...priorityItems, ...lessonItems, ...healthItems];
   const agents = input.agents.slice(0, CONTEXT_LIMITS.agents);
 
   // A word that already names an agent or source is that node, not a separate topic.
@@ -301,12 +312,12 @@ export function buildContextGraph(input: ContextGraphInput): ContextGraph {
       const source = add(`source:${item.source}`, label, "Source", 2, priorities);
       const target = item.url ? ({ kind: "url", url: item.url } as const) : undefined;
       const home = focusesFor(item.title, item.source, item.source)[0] ?? source;
-      const lesson = item.source === LESSONS;
+      const contextKind = CONTEXT_KINDS[item.source];
       const node = add(
         `item:${item.id}`,
         // A lesson's date is part of what it says: it leads the label wherever the lesson shows.
-        lesson && item.date ? `${item.date} · ${item.title}` : item.title,
-        lesson ? "Lesson" : `${label} priority`,
+        contextKind && item.date ? `${item.date} · ${item.title}` : item.title,
+        contextKind ?? `${label} priority`,
         3,
         home,
         target,
@@ -323,6 +334,7 @@ export function buildContextGraph(input: ContextGraphInput): ContextGraph {
     plural(agents.length, "outside run"),
     plural(priorityItems.length, "priority"),
     ...(lessonItems.length > 0 ? [plural(lessonItems.length, "lesson")] : []),
+    ...(healthItems.length > 0 ? [plural(healthItems.length, "health day")] : []),
     plural(sources, "source"),
   ]
     .filter((part) => !part.startsWith("0 "))
