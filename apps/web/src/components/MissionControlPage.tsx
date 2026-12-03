@@ -252,6 +252,7 @@ export function MissionControlPage() {
           </header>
 
           <MissionControlContextGraph
+            organizeProject={projects[0] ?? null}
             assistant={assistantThread}
             assistantStatus={assistantRow?.status ?? null}
             projects={projects.map((project) => ({

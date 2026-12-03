@@ -11,6 +11,10 @@ import {
   type ContextGraphInput,
   type ContextNode,
 } from "./MissionControlContextGraph.logic";
+import {
+  type ContextOrganizeProject,
+  MissionControlContextOrganize,
+} from "./MissionControlContextOrganize";
 import { ContextTopicCard, ContextTopicList } from "./MissionControlContextTopicCard";
 import type { MissionControlThreadStatus } from "./MissionControl.logic";
 import {
@@ -171,8 +175,11 @@ function usePriorityItems() {
 export function MissionControlContextGraph({
   assistant,
   assistantStatus,
+  organizeProject,
   ...props
 }: Omit<ContextGraphInput, "items"> & {
+  /** Where "Organize with Grok" opens its thread; null when there is no project yet. */
+  readonly organizeProject: ContextOrganizeProject | null;
   /** The Texting assistant chat that Blurt mode, started from the map's centre, talks to. */
   readonly assistant: EnvironmentThreadShell | undefined;
   readonly assistantStatus: MissionControlThreadStatus | null;
@@ -401,6 +408,7 @@ export function MissionControlContextGraph({
         selected={focusIndex}
         onSelect={(index) => focusTopic(index === focusIndex ? null : index)}
       />
+      <MissionControlContextOrganize input={input} project={organizeProject} />
       {detail ? <ContextTopicCard detail={detail} onClose={() => focusTopic(null)} /> : null}
     </section>
   );
