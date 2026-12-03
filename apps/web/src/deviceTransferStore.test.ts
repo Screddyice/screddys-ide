@@ -28,15 +28,23 @@ it("keeps earlier destinations, so an abandoned second transfer cannot hide a se
   expect(forgetTransfer(transfers, "mac:t1")).toEqual({ "mac:t2": [move("other")] });
 });
 
-it("keeps at most three destinations per thread", () => {
-  let transfers = {};
-  for (const name of ["a", "b", "c", "d"])
-    transfers = rememberTransfer(transfers, "mac:t1", move(name));
-  expect(
-    Object.values(transfers)
-      .flat()
-      .map((entry) => (entry as { threadId: string }).threadId),
-  ).toEqual(["d", "c", "b"]);
+it("keeps at most three destinations per thread, giving up unsent drafts before a sent one", () => {
+  const ids = (transfers: Record<string, ReadonlyArray<{ threadId: string }>>) =>
+    transfers["mac:t1"]?.map((entry) => entry.threadId);
+  let transfers = rememberTransfer({}, "mac:t1", move("sent"));
+  // Three abandoned drafts in a row must not push the sent destination out.
+  for (const name of ["draft-1", "draft-2", "draft-3"]) {
+    transfers = rememberTransfer(
+      transfers,
+      "mac:t1",
+      move(name),
+      (entry) => entry.threadId === "sent",
+    );
+  }
+  expect(ids(transfers)).toEqual(["draft-3", "draft-2", "sent"]);
+  // With nothing known to be sent, the oldest simply falls off.
+  transfers = rememberTransfer(transfers, "mac:t1", move("draft-4"));
+  expect(ids(transfers)).toEqual(["draft-4", "draft-3", "draft-2"]);
 });
 
 it("keeps only the newest transfers so the saved list cannot grow without limit", () => {

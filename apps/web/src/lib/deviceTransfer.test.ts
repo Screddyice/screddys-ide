@@ -206,3 +206,11 @@ it("reads a transfer message whose names contain the message's own wording", () 
     branch: null,
   });
 });
+
+it("ignores a message whose quoted name is not valid JSON instead of failing", () => {
+  expect(
+    parseDeviceTransferPrompt(
+      'Device Transfer from Mac: continue the attached thread "bad \\q escape" on this machine.',
+    ),
+  ).toBeNull();
+});

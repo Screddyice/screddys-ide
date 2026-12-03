@@ -137,6 +137,16 @@ const OPENING_MIDDLE = ": continue the attached thread ";
 const OPENING_END = " on this machine.";
 const BRANCH_START = "It was working on the branch ";
 
+/** The quote scan is looser than JSON (it allows any escape), so parsing can still fail. */
+function parseJsonString(quoted: string): string | null {
+  try {
+    const value: unknown = JSON.parse(quoted);
+    return typeof value === "string" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Reads back the opening of a transfer message, so the thread it starts can show the completed
  * card. Built from the same pieces as the prompt, so the two cannot drift apart.
@@ -153,11 +163,12 @@ export function parseDeviceTransferPrompt(
     if (middle < 0) return null;
     const quoted = /^"(?:[^"\\]|\\.)*"/.exec(text.slice(middle + OPENING_MIDDLE.length))?.[0];
     const rest = quoted ? text.slice(middle + OPENING_MIDDLE.length + quoted.length) : "";
-    if (quoted && rest.startsWith(OPENING_END)) {
+    const title = quoted && rest.startsWith(OPENING_END) ? parseJsonString(quoted) : null;
+    if (title !== null) {
       const branchAt = rest.indexOf(BRANCH_START);
       return {
         sourceLabel: text.slice(OPENING_START.length, middle),
-        title: JSON.parse(quoted) as string,
+        title,
         branch:
           branchAt < 0 ? null : (rest.slice(branchAt + BRANCH_START.length).split(". ")[0] ?? null),
       };

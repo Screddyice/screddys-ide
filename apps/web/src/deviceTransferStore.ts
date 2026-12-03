@@ -17,18 +17,29 @@ type Transfers = Readonly<Record<string, ReadonlyArray<ThreadTransfer>>>;
 const MAX_TRANSFERS = 200;
 const MAX_DESTINATIONS = 3;
 
-/** Re-adding moves a thread to the newest end; the oldest threads fall off past the cap. */
+/**
+ * Re-adding moves a thread to the newest end; the oldest threads fall off past the cap. Within a
+ * thread, destinations that never became a thread are dropped before one that did.
+ */
 export function rememberTransfer(
   transfers: Transfers,
   sourceThreadKey: string,
   transfer: ThreadTransfer,
+  wasSent: (destination: ThreadTransfer) => boolean = () => false,
 ): Transfers {
-  const earlier = (transfers[sourceThreadKey] ?? []).filter(
-    (entry) =>
-      entry.threadId !== transfer.threadId || entry.environmentId !== transfer.environmentId,
-  );
+  const kept = [
+    transfer,
+    ...(transfers[sourceThreadKey] ?? []).filter(
+      (entry) =>
+        entry.threadId !== transfer.threadId || entry.environmentId !== transfer.environmentId,
+    ),
+  ];
+  while (kept.length > MAX_DESTINATIONS) {
+    const oldestUnsent = kept.findLastIndex((entry, index) => index > 0 && !wasSent(entry));
+    kept.splice(oldestUnsent > 0 ? oldestUnsent : kept.length - 1, 1);
+  }
   const entries = Object.entries(forgetTransfer(transfers, sourceThreadKey));
-  entries.push([sourceThreadKey, [transfer, ...earlier].slice(0, MAX_DESTINATIONS)]);
+  entries.push([sourceThreadKey, kept]);
   return Object.fromEntries(entries.slice(-MAX_TRANSFERS));
 }
 
@@ -76,15 +87,19 @@ export function parseTransfers(raw: unknown): Transfers {
  */
 export const useDeviceTransferStore = create<{
   transfers: Transfers;
-  remember: (sourceThreadKey: string, transfer: ThreadTransfer) => void;
+  remember: (
+    sourceThreadKey: string,
+    transfer: ThreadTransfer,
+    wasSent?: (destination: ThreadTransfer) => boolean,
+  ) => void;
   forget: (sourceThreadKey: string) => void;
 }>()(
   persist(
     (set) => ({
       transfers: {},
-      remember: (sourceThreadKey, transfer) =>
+      remember: (sourceThreadKey, transfer, wasSent) =>
         set((state) => ({
-          transfers: rememberTransfer(state.transfers, sourceThreadKey, transfer),
+          transfers: rememberTransfer(state.transfers, sourceThreadKey, transfer, wasSent),
         })),
       forget: (sourceThreadKey) =>
         set((state) => ({ transfers: forgetTransfer(state.transfers, sourceThreadKey) })),
