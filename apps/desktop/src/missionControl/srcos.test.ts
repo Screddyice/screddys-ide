@@ -227,5 +227,10 @@ describe("dotenvValue", () => {
       "new",
     );
     expect(dotenvValue("# GATEWAY_TOKEN=commented\nOTHER=1\n", "GATEWAY_TOKEN")).toBe("");
+    // An emptied value followed by a comment is empty, not the comment.
+    expect(dotenvValue("GATEWAY_TOKEN= #retired\n", "GATEWAY_TOKEN")).toBe("");
+    expect(dotenvValue("GATEWAY_TOKEN=\t# retired\n", "GATEWAY_TOKEN")).toBe("");
+    // So a retired last line leaves no token, even after an earlier real one.
+    expect(dotenvValue("GATEWAY_TOKEN=live\nGATEWAY_TOKEN= #retired\n", "GATEWAY_TOKEN")).toBe("");
   });
 });
