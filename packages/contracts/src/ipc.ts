@@ -1043,6 +1043,8 @@ const MissionControlSourceSchema = Schema.Literals([
   "srcos",
   "tasks",
   "context",
+  // Lessons from the learning corpus: context for the map, never a row in the priority list.
+  "lessons",
 ]);
 export const MissionControlPriorityFilterSchema = Schema.Literals([
   "all",

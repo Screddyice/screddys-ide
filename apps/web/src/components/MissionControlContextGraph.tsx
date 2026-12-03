@@ -187,7 +187,13 @@ export function MissionControlContextGraph({
   const items = usePriorityItems();
   const input = {
     ...props,
-    items: items.map(({ id, title, source, url }) => ({ id, title, source, url })),
+    items: items.map(({ id, title, source, url, activity }) => ({
+      id,
+      title,
+      source,
+      url,
+      ...(source === "lessons" && { date: activity.slice(0, 10) }),
+    })),
   };
   const graph = buildContextGraph(input);
   // The page rebuilds these arrays on every render; the canvas repaints only when their content does.
