@@ -151,7 +151,12 @@ async function writeSnapshotFile(directory, snapshot) {
 const accountModules = new Set(["claude", "codex", "cursor", "devin", "grok"]);
 const accountsMaxAgeMs = 15 * 60 * 1000;
 // Token Monitor's window kinds. Screddy's "other" has no honest match, so it is left out.
-const accountWindowKinds = { session: "session", weekly: "weekly", monthly: "billing" };
+const accountWindowKinds = {
+  session: "session",
+  daily: "daily",
+  weekly: "weekly",
+  monthly: "billing",
+};
 const accountText = (value) =>
   typeof value === "string" && value.trim() ? value.trim().slice(0, 80) : null;
 
@@ -174,8 +179,23 @@ function screddyAccountsReading({ file, nativeRows, moduleId, now }) {
   );
   if (accounts.length === 0) return { status: "notConfigured", windows: [] };
   const windows = accounts
-    .flatMap((account) =>
-      (Array.isArray(account.windows) ? account.windows : []).flatMap((window) => {
+    .flatMap((account) => {
+      // Cursor's Overall often repeats a named pool; drop only that repeat.
+      const all = Array.isArray(account.windows) ? account.windows : [];
+      const isOverall = (window) => accountText(window?.label)?.toLowerCase() === "overall";
+      const repeatsNamedPool = (window) =>
+        moduleId === "cursor" &&
+        isOverall(window) &&
+        all.some(
+          (other) =>
+            accountText(other?.label) !== null &&
+            !isOverall(other) &&
+            other.kind === window.kind &&
+            other.usedPercent === window.usedPercent &&
+            other.resetsAt === window.resetsAt,
+        );
+      return all.flatMap((window) => {
+        if (repeatsNamedPool(window)) return [];
         const usedPercent = finite(window?.usedPercent);
         const label = accountText(window?.label);
         const name = accountText(account.name);
@@ -191,8 +211,8 @@ function screddyAccountsReading({ file, nativeRows, moduleId, now }) {
             span: 2,
           },
         ];
-      }),
-    )
+      });
+    })
     .slice(0, 16);
   const plan = accounts.length === 1 ? accountText(accounts[0].plan) : null;
   return { status: windows.length > 0 ? "ok" : "unavailable", windows, ...(plan ? { plan } : {}) };

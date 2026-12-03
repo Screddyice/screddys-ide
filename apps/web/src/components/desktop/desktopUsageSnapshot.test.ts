@@ -171,6 +171,12 @@ describe("limitAccounts", () => {
                   },
                   {
                     kind: "monthly" as const,
+                    label: "API Models",
+                    usedPercent: 22,
+                    resetsAt: "2026-12-03T00:00:00.000Z",
+                  },
+                  {
+                    kind: "monthly" as const,
                     label: "Auto",
                     usedPercent: 5,
                     resetsAt: "2026-12-03T00:00:00.000Z",
@@ -211,7 +217,15 @@ describe("limitAccounts", () => {
               iconUrl: "https://cdn.agentclientprotocol.com/registry/v1/latest/devin.svg",
               auth: { status: "authenticated", label: "Devin Free" },
               usageLimits: {
-                windows: [{ kind: "weekly" as const, label: "Weekly", usedPercent: 1 }],
+                windows: [
+                  { kind: "weekly" as const, label: "Weekly", usedPercent: 1 },
+                  {
+                    kind: "other" as const,
+                    label: "Daily",
+                    usedPercent: 3,
+                    windowDurationMins: 1440,
+                  },
+                ],
               },
             },
             {
@@ -234,11 +248,17 @@ describe("limitAccounts", () => {
         name: "Cursor TMN",
         email: "shawn@work.test",
         plan: "Ultra",
-        // Two pools at the same use and reset show as one bar; a different pool stays.
+        // Only an Overall that repeats a named pool is dropped; named pools stay even when they match.
         windows: [
           {
             kind: "monthly",
             label: "Cursor Models",
+            usedPercent: 22,
+            resetsAt: "2026-12-03T00:00:00.000Z",
+          },
+          {
+            kind: "monthly",
+            label: "API Models",
             usedPercent: 22,
             resetsAt: "2026-12-03T00:00:00.000Z",
           },
@@ -283,7 +303,11 @@ describe("limitAccounts", () => {
         name: "Devin",
         email: null,
         plan: "Free",
-        windows: [{ kind: "weekly", label: "Weekly", usedPercent: 1, resetsAt: null }],
+        // A one-day window goes out as "daily", which Token Monitor shows under its own label.
+        windows: [
+          { kind: "weekly", label: "Weekly", usedPercent: 1, resetsAt: null },
+          { kind: "daily", label: "Daily", usedPercent: 3, resetsAt: null },
+        ],
       },
     ]);
   });

@@ -137,6 +137,7 @@ interface LimitAccountSource {
           readonly label: string;
           readonly usedPercent: number;
           readonly resetsAt?: string | undefined;
+          readonly windowDurationMins?: number | undefined;
         }[];
         readonly unavailable?: unknown;
       }
@@ -171,21 +172,23 @@ export function limitAccounts(
         name,
         email,
         plan: source.auth.label ? planName(source.auth.label) : null,
-        // Cursor reports several pools that often move together; one bar per distinct reading.
+        // Cursor's Overall often repeats a named pool; drop only that repeat.
         windows: windows
           .filter(
-            (window, index) =>
+            (window) =>
               provider !== "cursor" ||
-              windows.findIndex(
+              window.label !== "Overall" ||
+              !windows.some(
                 (other) =>
+                  other.label !== "Overall" &&
                   other.kind === window.kind &&
                   other.usedPercent === window.usedPercent &&
                   other.resetsAt === window.resetsAt,
-              ) === index,
+              ),
           )
           .slice(0, 8)
           .map((window) => ({
-            kind: window.kind,
+            kind: window.windowDurationMins === 1440 ? ("daily" as const) : window.kind,
             label: window.label.slice(0, 120),
             usedPercent: window.usedPercent,
             resetsAt: window.resetsAt ?? null,
