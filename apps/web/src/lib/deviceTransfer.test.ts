@@ -7,7 +7,7 @@ import {
   pickDeviceTransferSetupTarget,
   deviceTransferTargets,
   pickDeviceTransferTarget,
-  transferPushNeeded,
+  transferBranchCheck,
 } from "./deviceTransfer";
 
 const env = (id: string) => EnvironmentId.make(id);
@@ -87,20 +87,40 @@ it("is honest about what did not make it across", () => {
   expect(dirty).toMatch(/not .*here/i);
 });
 
-it("pushes only a branch that has somewhere to go and something to send", () => {
+it("pushes only the thread's own branch, and only when it has somewhere to go and something to send", () => {
+  const branch = "fix/voice-button";
   const status = {
     isRepo: true,
     hasPrimaryRemote: true,
-    refName: "fix/voice-button",
+    refName: branch,
     hasUpstream: true,
     aheadCount: 0,
   };
-  expect(transferPushNeeded(status)).toBe(false);
-  expect(transferPushNeeded({ ...status, aheadCount: 2 })).toBe(true);
-  expect(transferPushNeeded({ ...status, hasUpstream: false })).toBe(true);
-  expect(transferPushNeeded({ ...status, aheadCount: 2, hasPrimaryRemote: false })).toBe(false);
-  expect(transferPushNeeded({ ...status, aheadCount: 2, refName: null })).toBe(false);
-  expect(transferPushNeeded({ ...status, aheadCount: 2, isRepo: false })).toBe(false);
+  expect(transferBranchCheck(branch, status)).toBe("current");
+  expect(transferBranchCheck(branch, { ...status, aheadCount: 2 })).toBe("push");
+  expect(transferBranchCheck(branch, { ...status, hasUpstream: false })).toBe("push");
+  expect(transferBranchCheck(branch, { ...status, aheadCount: 2, hasPrimaryRemote: false })).toBe(
+    "no-remote",
+  );
+  expect(transferBranchCheck(branch, { ...status, aheadCount: 2, isRepo: false })).toBe("unknown");
+});
+
+it("never pushes or vouches for a checkout that has left the thread's branch", () => {
+  const status = {
+    isRepo: true,
+    hasPrimaryRemote: true,
+    refName: "some/other-branch",
+    hasUpstream: true,
+    aheadCount: 3,
+  };
+  // Switched to another branch: pushing it would send the wrong work.
+  expect(transferBranchCheck("fix/voice-button", status)).toBe("unknown");
+  // Detached, even with nothing ahead: says nothing about the thread's branch.
+  expect(transferBranchCheck("fix/voice-button", { ...status, refName: null, aheadCount: 0 })).toBe(
+    "unknown",
+  );
+  // A thread with no recorded branch has nothing to push on its behalf.
+  expect(transferBranchCheck(null, status)).toBe("unknown");
 });
 
 it("offers paired machines that lack the project for setup, and never the ones that have it", () => {
