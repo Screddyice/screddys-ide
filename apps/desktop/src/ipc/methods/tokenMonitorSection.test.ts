@@ -207,13 +207,13 @@ describe("the Screddy accounts cards", () => {
     const pools = {
       ...account("Cursor TMN", "tmn@work.test", 0),
       windows: [
+        { kind: "monthly", label: "Overall", usedPercent: 69, resetsAt: "2026-12-05T00:00:00Z" },
         {
           kind: "monthly",
           label: "Cursor Models",
           usedPercent: 69,
           resetsAt: "2026-12-05T00:00:00Z",
         },
-        { kind: "monthly", label: "Overall", usedPercent: 69, resetsAt: "2026-12-05T00:00:00Z" },
         { kind: "weekly", label: "Weekly", usedPercent: 69, resetsAt: "2026-12-05T00:00:00Z" },
       ],
     };
