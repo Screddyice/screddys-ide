@@ -23,6 +23,17 @@ export function contextOrganizePrompt(input: ContextGraphInput): string {
   const items = shownPriorities(input.items);
   const agents = input.agents.slice(0, CONTEXT_LIMITS.agents);
   const machine = new Map(input.environments.map((entry) => [entry.id, entry.label]));
+  // A machine without a label gets a neutral number, never its internal id, and keeps that number
+  // so two unlabelled machines stay distinguishable.
+  const unlabelled = new Map<string, string>();
+  const machineName = (environmentId: string) => {
+    const label = machine.get(environmentId);
+    if (label) return label;
+    if (!unlabelled.has(environmentId)) {
+      unlabelled.set(environmentId, `machine ${unlabelled.size + 1}`);
+    }
+    return unlabelled.get(environmentId)!;
+  };
   const titleCount = new Map<string, number>();
   for (const project of projects)
     titleCount.set(project.title, (titleCount.get(project.title) ?? 0) + 1);
@@ -31,7 +42,7 @@ export function contextOrganizePrompt(input: ContextGraphInput): string {
     projects.map((project) => [
       project.key,
       (titleCount.get(project.title) ?? 0) > 1
-        ? `${project.title} (${machine.get(project.environmentId) ?? "another machine"})`
+        ? `${project.title} (${machineName(project.environmentId)})`
         : project.title,
     ]),
   );

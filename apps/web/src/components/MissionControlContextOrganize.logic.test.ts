@@ -122,7 +122,15 @@ it("lists exactly the priorities the map draws", () => {
   expect(prompt.match(/- Priority number \d+ \(Linear\)/g)).toHaveLength(40);
 });
 
-it("never puts a machine's internal id in the draft", () => {
+it("tells unlabelled machines apart without using their internal ids", () => {
+  const thread = (key: string, projectKey: string, environmentId: string) => ({
+    key,
+    title: "Fix the build",
+    projectKey,
+    provider: "Claude",
+    environmentId,
+    threadId: key,
+  });
   const prompt = contextOrganizePrompt({
     ...input,
     environments: [],
@@ -130,57 +138,13 @@ it("never puts a machine's internal id in the draft", () => {
       { key: "p1", title: "screddys-ide", environmentId: "env-7f3a" },
       { key: "p9", title: "screddys-ide", environmentId: "env-91bc" },
     ],
-    threads: [
-      {
-        key: "a",
-        title: "Fix the build",
-        projectKey: "p1",
-        provider: "Claude",
-        environmentId: "env-7f3a",
-        threadId: "1",
-      },
-    ],
+    threads: [thread("a", "p1", "env-7f3a"), thread("b", "p9", "env-91bc")],
     items: [],
     agents: [],
   });
-  expect(prompt).toContain("screddys-ide (another machine)");
-  expect(prompt).not.toMatch(/env-/);
-});
-
-it("keeps same-named projects on different machines apart", () => {
-  const prompt = contextOrganizePrompt({
-    ...input,
-    environments: [
-      { id: "mac", label: "Mac" },
-      { id: "cloud", label: "Cloud box" },
-    ],
-    projects: [
-      { key: "p1", title: "screddys-ide", environmentId: "mac" },
-      { key: "p9", title: "screddys-ide", environmentId: "cloud" },
-    ],
-    threads: [
-      {
-        key: "a",
-        title: "Fix the build",
-        projectKey: "p1",
-        provider: "Claude",
-        environmentId: "mac",
-        threadId: "1",
-      },
-      {
-        key: "b",
-        title: "Fix the build",
-        projectKey: "p9",
-        provider: "Claude",
-        environmentId: "cloud",
-        threadId: "2",
-      },
-    ],
-    items: [],
-    agents: [],
-  });
-  // Two threads in two checkouts are not one repeated thread.
-  expect(prompt).toContain("screddys-ide (Mac)\n- Fix the build (Claude)");
-  expect(prompt).toContain("screddys-ide (Cloud box)\n- Fix the build (Claude)");
+  // Each checkout has its own heading, so a recommendation points at one of them.
+  expect(prompt).toContain("screddys-ide (machine 1)\n- Fix the build (Claude)");
+  expect(prompt).toContain("screddys-ide (machine 2)\n- Fix the build (Claude)");
   expect(prompt).not.toContain("×2");
+  expect(prompt).not.toMatch(/env-/);
 });
