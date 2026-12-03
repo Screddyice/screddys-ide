@@ -7,7 +7,7 @@ import type {
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
-import { render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import { useBlurtModeHandoff } from "./useBlurtModeHandoff";
 
 function Harness(props: {
@@ -122,6 +122,40 @@ it("passes on Blurt mode switching off in Blurt, then keeps waiting", async () =
     await using _screen = await render(<ModeHarness />);
     await vi.waitFor(() => expect(onModeChange).toHaveBeenCalledWith(false));
     await vi.waitFor(() => expect(turnBlurtModeHandoff).toHaveBeenCalledTimes(2));
+  } finally {
+    if (originalBridge) window.desktopBridge = originalBridge;
+    else Reflect.deleteProperty(window, "desktopBridge");
+  }
+});
+
+it("reconnects after a drop, even when the thread was busy in between", async () => {
+  let drop!: (result: { error: string }) => void;
+  const openBlurtModeHandoff = vi.fn().mockResolvedValue({ ok: true });
+  const originalBridge = window.desktopBridge;
+  window.desktopBridge = {
+    ...originalBridge,
+    openBlurtModeHandoff,
+    closeBlurtModeHandoff: vi.fn().mockResolvedValue(undefined),
+    turnBlurtModeHandoff: vi
+      .fn<NonNullable<DesktopBridge["turnBlurtModeHandoff"]>>()
+      .mockReturnValueOnce(new Promise((resolve) => (drop = resolve)))
+      .mockReturnValue(new Promise(() => {})),
+  } as DesktopBridge;
+  try {
+    const onSend = vi.fn(async () => {});
+    await using screen = await render(<Harness runs={[]} messages={[]} onSend={onSend} />);
+    await vi.waitFor(() => expect(drop).toBeDefined());
+    const opened = openBlurtModeHandoff.mock.calls.length;
+    await screen.rerender(<Harness canStart={false} runs={[]} messages={[]} onSend={onSend} />);
+    await screen.rerender(<Harness canStart runs={[]} messages={[]} onSend={onSend} />);
+    using _timers = fakeTimers();
+    await act(async () => {
+      drop({ error: "The connection to Blurt closed." });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(openBlurtModeHandoff).toHaveBeenCalledTimes(opened);
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(openBlurtModeHandoff).toHaveBeenCalledTimes(opened + 1);
   } finally {
     if (originalBridge) window.desktopBridge = originalBridge;
     else Reflect.deleteProperty(window, "desktopBridge");
