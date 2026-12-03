@@ -66,6 +66,12 @@ If the branch on the first machine has commits that are not pushed yet, they are
 
 It does not yet move a thread when the first machine is switched off. The history is read from the first machine when you send, so that machine has to be reachable at that moment.
 
+## Remember which threads were open (ClaudeMem)
+
+`node integrations/open-threads-memory/sync.mjs` saves the names of this machine's threads to [ClaudeMem](https://github.com/thedotmack/claude-mem), under the list `screddy-ide-open-threads`, so you can see what you were working on from another device while this one is off. It saves two lists: the threads still open in the sidebar (not settled or snoozed), and the 15 you used most recently, settled or not. Only thread names and project names are saved, never prompts, replies or paths. If ClaudeMem cloud sync is on, those names go to your ClaudeMem account.
+
+It reads the IDE's database without changing it and needs the ClaudeMem worker running on this machine. Each run replaces the previous lists; it does not run on a schedule by itself, so the saved names are as fresh as the last run. Add `--dry-run` to print what would be saved, and `--base-dir <folder>` if the IDE keeps its data somewhere other than `~/.screddys-ide`.
+
 ## Usage from other machines
 
 Screddy counts Claude Code and Codex usage from transcript files on this machine, so sessions that run somewhere else (a server, a CI box) are missing until you pull them in. `integrations/remote-usage/pull.mjs` does that over ssh. List the machines in `~/.screddys-ide/remote-usage.json`:
