@@ -19,7 +19,7 @@ export const phaseLabel = {
   paused: "Blurt is paused",
 } satisfies Record<Phase, string>;
 
-function getReply(
+export function getReply(
   messageId: MessageId,
   runs: readonly OrchestrationV2Run[],
   messages: readonly OrchestrationV2ConversationMessage[],

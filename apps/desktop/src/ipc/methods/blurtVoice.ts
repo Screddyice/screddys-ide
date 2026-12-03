@@ -64,7 +64,7 @@ function privateOwned(stats: NodeFS.Stats) {
 const blurtSupportPath = (home: string, file: string) =>
   NodePath.join(home, "Library", "Application Support", "blurt", file);
 
-function readBlurtEndpoint() {
+export function readBlurtEndpoint() {
   const file = blurtSupportPath(NodeOS.homedir(), "agent-bridge.json");
   const fd = NodeFS.openSync(
     file,
@@ -110,7 +110,12 @@ function readBlurtEndpoint() {
   return { path: json.socketPath, token: json.ideVoiceToken };
 }
 
-function exchange(socket: NodeNet.Socket, request: object, timeMs: number): Promise<Reply> {
+export function exchange<R = Reply>(
+  socket: NodeNet.Socket,
+  request: object,
+  timeMs: number,
+  decode: (line: string) => R | { error: string } = decodeReply as (line: string) => R,
+): Promise<R | { error: string }> {
   return new Promise((resolve) => {
     let buffer = Buffer.alloc(0);
     const disconnected = () => finish({ error: "The connection to Blurt closed." });
@@ -118,7 +123,7 @@ function exchange(socket: NodeNet.Socket, request: object, timeMs: number): Prom
       finish({ error: "Blurt did not respond in time." });
       socket.destroy();
     }, timeMs);
-    const finish = (result: Reply) => {
+    const finish = (result: R | { error: string }) => {
       clearTimeout(timeout);
       socket.off("data", receive);
       socket.off("close", disconnected);
@@ -132,7 +137,7 @@ function exchange(socket: NodeNet.Socket, request: object, timeMs: number): Prom
         socket.destroy();
       } else if (newline >= 0) {
         try {
-          finish(decodeReply(buffer.subarray(0, newline).toString("utf8")));
+          finish(decode(buffer.subarray(0, newline).toString("utf8")));
         } catch {
           finish({ error: "Blurt returned an invalid reply." });
           socket.destroy();
