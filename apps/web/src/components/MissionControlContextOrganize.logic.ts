@@ -30,7 +30,11 @@ export function contextOrganizePrompt(input: ContextGraphInput): string {
     const label = machine.get(environmentId);
     if (label) return label;
     if (!unlabelled.has(environmentId)) {
-      unlabelled.set(environmentId, `machine ${unlabelled.size + 1}`);
+      // Skip any number a real machine is already called, so two headings never match.
+      const taken = new Set([...machine.values(), ...unlabelled.values()]);
+      let number = 1;
+      while (taken.has(`machine ${number}`)) number += 1;
+      unlabelled.set(environmentId, `machine ${number}`);
     }
     return unlabelled.get(environmentId)!;
   };
