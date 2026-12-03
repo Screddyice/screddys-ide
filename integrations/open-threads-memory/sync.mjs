@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Writes the names of the open and most recently used threads in Screddy's IDE to ClaudeMem, so they
 // can be read from another device while this one is off (see the README).
-//   node integrations/open-threads-memory/sync.mjs [--dry-run]
+//   node integrations/open-threads-memory/sync.mjs [--dry-run] [--base-dir <IDE data folder>]
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -11,7 +11,11 @@ import { memoryFields, openThreads, recentThreads } from "./threads.mjs";
 
 const LIST = "screddy-ide-open-threads";
 const home = NodeOS.homedir();
-const baseDir = process.env.T3CODE_HOME ?? NodePath.join(home, ".screddys-ide");
+const baseDirFlag = process.argv.indexOf("--base-dir");
+const baseDir =
+  baseDirFlag > 0 && process.argv[baseDirFlag + 1]
+    ? process.argv[baseDirFlag + 1]
+    : NodePath.join(home, ".screddys-ide");
 const databasePath = NodePath.join(baseDir, "userdata", "statev2.sqlite");
 
 function workerPort() {
