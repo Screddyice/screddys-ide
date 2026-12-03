@@ -29,7 +29,7 @@ export function BlurtVoiceButton({
   readonly needsAttention?: boolean;
   readonly runs: readonly OrchestrationV2Run[];
   readonly messages: readonly OrchestrationV2ConversationMessage[];
-  readonly onSend: (messageId: MessageId, text: string) => Promise<void>;
+  readonly onSend: (messageId: MessageId, text: string) => Promise<void | { spoken: string }>;
 }) {
   const button = useRef<HTMLButtonElement>(null);
   const bridge = typeof window === "undefined" ? undefined : window.desktopBridge;
