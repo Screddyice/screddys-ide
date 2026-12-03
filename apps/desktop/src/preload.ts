@@ -286,6 +286,14 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.invoke(IpcChannels.TURN_BLURT_MODE_HANDOFF_CHANNEL, input),
   closeBlurtModeHandoff: (id: string) =>
     ipcRenderer.invoke(IpcChannels.CLOSE_BLURT_MODE_HANDOFF_CHANNEL, id),
+  // Turning Blurt mode on starts its microphone, so it needs a click in the IDE.
+  switchBlurtMode: (on?: boolean, fromShortcut = false) =>
+    on === true && !navigator.userActivation.isActive && !fromShortcut
+      ? Promise.resolve({ error: "Turn on Blurt mode from the IDE." })
+      : ipcRenderer.invoke(IpcChannels.SWITCH_BLURT_MODE_CHANNEL, {
+          ...(on === undefined ? {} : { on }),
+          fromShortcut,
+        }),
   getBlurtDictationStatus: () => ipcRenderer.invoke(IpcChannels.GET_BLURT_DICTATION_STATUS_CHANNEL),
   readMedia: (url: string) => ipcRenderer.invoke(IpcChannels.READ_MEDIA_CHANNEL, url),
   checkSystemPermission: (pane: string) =>
