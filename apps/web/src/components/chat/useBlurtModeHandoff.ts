@@ -33,6 +33,8 @@ export function useBlurtModeHandoff({
   const turn = bridge?.turnBlurtModeHandoff;
   const close = bridge?.closeBlurtModeHandoff;
   const session = useRef<string | null>(null);
+  const connecting = useRef(false);
+  const unmounted = useRef(false);
   const [pending, setPending] = useState<{
     turn: string;
     id: MessageId;
@@ -86,41 +88,51 @@ export function useBlurtModeHandoff({
     void waitForRequest(id);
   });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the local Blurt connection for as long as this thread can take a turn
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the local Blurt connection once this thread can take a turn
   useEffect(() => {
-    if (!open || !turn || !close || !canStart) return;
+    if (!open || !turn || !close || !canStart || session.current || connecting.current) return;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let stopped = false;
     const connect = async () => {
+      connecting.current = true;
       const id = newMessageId();
       const result = (await Promise.resolve()
         .then(() => open(id))
         .catch(() => null)) ?? { error: "Blurt is not running." };
-      if (stopped) {
-        if ("ok" in result)
-          void Promise.resolve()
-            .then(() => close(id))
-            .catch(() => {});
-        return;
-      }
-      if ("ok" in result) {
+      connecting.current = false;
+      if (!unmounted.current && "ok" in result) {
         session.current = id;
         await waitForRequest(id);
-      }
-      if (!stopped && session.current === null) retry = setTimeout(() => void connect(), RETRY_MS);
-    };
-    void connect();
-    return () => {
-      stopped = true;
-      clearTimeout(retry);
-      const id = session.current;
-      session.current = null;
-      if (id)
+      } else if ("ok" in result) {
         void Promise.resolve()
           .then(() => close(id))
           .catch(() => {});
+      }
+      if (!stopped && !unmounted.current && session.current === null) {
+        retry = setTimeout(() => void connect(), RETRY_MS);
+      }
+    };
+    void connect();
+    // A turn the thread just started makes it busy: stop retrying, but never hang up on that turn.
+    return () => {
+      stopped = true;
+      clearTimeout(retry);
     };
   }, [open, turn, close, canStart, waitForRequest]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- closes the local Blurt connection when this thread's view goes away
+  useEffect(
+    () => () => {
+      unmounted.current = true;
+      const id = session.current;
+      session.current = null;
+      if (id && close)
+        void Promise.resolve()
+          .then(() => close(id))
+          .catch(() => {});
+    },
+    [close],
+  );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- returns the completed, matching run to Blurt once
   useEffect(() => {

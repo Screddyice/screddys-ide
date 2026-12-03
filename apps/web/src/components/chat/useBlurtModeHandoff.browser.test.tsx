@@ -11,11 +11,12 @@ import { render } from "../../../test/render";
 import { useBlurtModeHandoff } from "./useBlurtModeHandoff";
 
 function Harness(props: {
+  readonly canStart?: boolean;
   readonly runs: readonly OrchestrationV2Run[];
   readonly messages: readonly OrchestrationV2ConversationMessage[];
   readonly onSend: (id: MessageId, text: string) => Promise<void>;
 }) {
-  useBlurtModeHandoff({ canStart: true, ...props });
+  useBlurtModeHandoff({ ...props, canStart: props.canStart ?? true });
   return <p>thread</p>;
 }
 
@@ -63,6 +64,31 @@ it("sends a handed-over request as a turn, replies for that turn, then waits aga
       { action: "wait" },
     ]);
     expect(turnBlurtModeHandoff.mock.calls.every((call) => call[0].id === id)).toBe(true);
+  } finally {
+    if (originalBridge) window.desktopBridge = originalBridge;
+    else Reflect.deleteProperty(window, "desktopBridge");
+  }
+});
+
+it("keeps the connection open while the turn it started makes the thread busy", async () => {
+  const closeBlurtModeHandoff = vi.fn().mockResolvedValue(undefined);
+  const originalBridge = window.desktopBridge;
+  window.desktopBridge = {
+    ...originalBridge,
+    openBlurtModeHandoff: vi.fn().mockResolvedValue({ ok: true }),
+    closeBlurtModeHandoff,
+    turnBlurtModeHandoff: vi
+      .fn<NonNullable<DesktopBridge["turnBlurtModeHandoff"]>>()
+      .mockResolvedValueOnce({ request: "run the tests", turn: "t1" })
+      .mockReturnValue(new Promise(() => {})),
+  } as DesktopBridge;
+  try {
+    const onSend = vi.fn(async () => {});
+    await using screen = await render(<Harness runs={[]} messages={[]} onSend={onSend} />);
+    await vi.waitFor(() => expect(onSend).toHaveBeenCalled());
+    // The turn starts, so the thread can no longer take another one.
+    await screen.rerender(<Harness canStart={false} runs={[]} messages={[]} onSend={onSend} />);
+    expect(closeBlurtModeHandoff).not.toHaveBeenCalled();
   } finally {
     if (originalBridge) window.desktopBridge = originalBridge;
     else Reflect.deleteProperty(window, "desktopBridge");
