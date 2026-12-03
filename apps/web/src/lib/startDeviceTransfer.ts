@@ -13,42 +13,73 @@ import {
   type DeviceTransferTarget,
   type TransferBranchState,
   deviceTransferPrompt,
+  TRANSFER_COMMIT_MESSAGE,
   transferBranchCheck,
+  transferCarriesUncommitted,
 } from "./deviceTransfer";
 import { randomUUID } from "./utils";
 
-/** Pushes the thread's branch when its checkout is still on it and ahead, and reports what the other machine can expect. */
+interface PreparedBranch {
+  readonly branch: string | null;
+  readonly branchState: TransferBranchState;
+  readonly uncommitted: boolean;
+}
+
+/**
+ * Gets the thread's work somewhere the other machine can fetch it. Uncommitted work goes onto a
+ * new branch as one commit, which moves the source checkout to that branch; commits already made
+ * are pushed. A checkout that has left the thread's branch is never touched.
+ */
 async function prepareSourceBranch(source: {
   readonly threadRef: ScopedThreadRef;
   readonly branch: string | null;
   readonly cwd: string | null;
-}): Promise<{ readonly branchState: TransferBranchState; readonly uncommitted: boolean }> {
-  if (source.cwd === null) return { branchState: "unknown", uncommitted: false };
+}): Promise<PreparedBranch> {
+  const untouched = { branch: source.branch, branchState: "unknown", uncommitted: false } as const;
+  if (source.cwd === null) return untouched;
   const scope = { environmentId: source.threadRef.environmentId, cwd: source.cwd };
   const status = await executeAtomQuery(
     appAtomRegistry,
     vcsEnvironment.status({ environmentId: scope.environmentId, input: { cwd: scope.cwd } }),
     { label: "Check the branch before a Device Transfer", reportFailure: false, refresh: true },
   );
-  if (status._tag === "Failure" || !status.value.isRepo) {
-    return { branchState: "unknown", uncommitted: false };
-  }
+  if (status._tag === "Failure" || !status.value.isRepo) return untouched;
   const uncommitted = status.value.hasWorkingTreeChanges;
   const check = transferBranchCheck(source.branch, status.value);
-  if (check !== "push") return { branchState: check, uncommitted };
-  const pushed = await runAtomCommand(
-    appAtomRegistry,
-    vcsActionManager.runStackedAction(scope),
-    { actionId: randomUUID(), action: "push", threadId: source.threadRef.threadId },
-    { label: "Push the branch for a Device Transfer", reportFailure: false },
-  );
-  return { branchState: pushed._tag === "Failure" ? "push-failed" : "pushed", uncommitted };
+  const run = (
+    input:
+      | { action: "push" }
+      | { action: "commit_push"; featureBranch: true; commitMessage: string },
+  ) =>
+    runAtomCommand(
+      appAtomRegistry,
+      vcsActionManager.runStackedAction(scope),
+      { actionId: randomUUID(), threadId: source.threadRef.threadId, ...input },
+      { label: "Push the branch for a Device Transfer", reportFailure: false },
+    );
+  if (transferCarriesUncommitted(check, uncommitted)) {
+    const carried = await run({
+      action: "commit_push",
+      featureBranch: true,
+      commitMessage: TRANSFER_COMMIT_MESSAGE,
+    });
+    const branch = carried._tag === "Failure" ? undefined : carried.value.branch.name;
+    if (branch !== undefined) return { branch, branchState: "carried", uncommitted: false };
+    // The commit did not happen or its branch is unknown: say the work stayed behind.
+    return { branch: source.branch, branchState: "push-failed", uncommitted: true };
+  }
+  if (check !== "push") return { branch: source.branch, branchState: check, uncommitted };
+  const pushed = await run({ action: "push" });
+  return {
+    branch: source.branch,
+    branchState: pushed._tag === "Failure" ? "push-failed" : "pushed",
+    uncommitted,
+  };
 }
 
 /**
- * Pushes the source branch if it is ahead, then opens a draft on the target machine, in the same
- * project and branch, with the source thread attached and a prompt to continue it. Uncommitted
- * work is never committed for the user; the prompt says it stayed behind.
+ * Pushes the thread's work, then opens a draft on the target machine, in the same project and on
+ * the pushed branch, with the source thread attached and a prompt to continue it.
  */
 export async function startDeviceTransfer(input: {
   readonly newThread: ReturnType<typeof useNewThreadHandler>;
@@ -65,13 +96,12 @@ export async function startDeviceTransfer(input: {
   const { source, target } = input;
   const prepared = await prepareSourceBranch(source);
   const created = await input.newThread(scopeProjectRef(target.environmentId, target.projectId), {
-    branch: source.branch,
+    branch: prepared.branch,
     envMode: "local",
     startFromOrigin: false,
     prompt: deviceTransferPrompt({
       sourceLabel: source.machineLabel,
       title: source.title,
-      branch: source.branch,
       ...prepared,
     }),
   });
@@ -94,6 +124,8 @@ export async function startDeviceTransfer(input: {
     description:
       prepared.branchState === "push-failed"
         ? `The branch could not be pushed. Send the message to continue on ${target.label} anyway.`
-        : `Send the message to continue on ${target.label}.`,
+        : prepared.branchState === "carried"
+          ? `Your uncommitted work is now a commit on ${prepared.branch}. Send the message to continue on ${target.label}.`
+          : `Send the message to continue on ${target.label}.`,
   });
 }

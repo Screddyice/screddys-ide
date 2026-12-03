@@ -83,7 +83,23 @@ export function pickDeviceTransferSetupTarget(
 }
 
 /** What happened to the source branch just before the transfer. */
-export type TransferBranchState = "pushed" | "current" | "push-failed" | "no-remote" | "unknown";
+export type TransferBranchState =
+  | "carried"
+  | "pushed"
+  | "current"
+  | "push-failed"
+  | "no-remote"
+  | "unknown";
+
+/** Uncommitted work is committed and pushed only where the thread's own branch can be pushed. */
+export function transferCarriesUncommitted(
+  check: ReturnType<typeof transferBranchCheck>,
+  uncommitted: boolean,
+): boolean {
+  return uncommitted && (check === "push" || check === "current");
+}
+
+export const TRANSFER_COMMIT_MESSAGE = "Device Transfer: work in progress";
 
 /**
  * What to do about the thread's branch before a transfer. A checkout that has moved to another
@@ -105,6 +121,8 @@ export function transferBranchCheck(
 }
 
 const BRANCH_NOTES: Record<TransferBranchState, string> = {
+  carried:
+    "The first machine's uncommitted work was committed to this new branch as a work-in-progress commit and pushed just now, so fetch it. That commit has not been reviewed.",
   pushed: "Its commits were pushed just now, so fetch before you compare.",
   current: "Its commits were already pushed.",
   "push-failed":

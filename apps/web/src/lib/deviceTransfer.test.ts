@@ -9,6 +9,7 @@ import {
   deviceTransferTargets,
   pickDeviceTransferTarget,
   transferBranchCheck,
+  transferCarriesUncommitted,
 } from "./deviceTransfer";
 
 const env = (id: string) => EnvironmentId.make(id);
@@ -166,4 +167,27 @@ it("recognises a sent transfer message, so the thread can show the completed car
   // An ordinary message that merely mentions a transfer is not one.
   expect(parseDeviceTransferPrompt("Device Transfer from my Mac was slow today")).toBeNull();
   expect(parseDeviceTransferPrompt("Please continue the attached thread")).toBeNull();
+});
+
+it("carries uncommitted work only from a checkout that is on the thread's branch and can push", () => {
+  expect(transferCarriesUncommitted("push", true)).toBe(true);
+  expect(transferCarriesUncommitted("current", true)).toBe(true);
+  // Nothing to carry, nowhere to push it, or a checkout that is not the thread's: leave it alone.
+  expect(transferCarriesUncommitted("current", false)).toBe(false);
+  expect(transferCarriesUncommitted("no-remote", true)).toBe(false);
+  expect(transferCarriesUncommitted("unknown", true)).toBe(false);
+});
+
+it("tells the next machine when uncommitted work came across as an unreviewed commit", () => {
+  const prompt = deviceTransferPrompt({
+    sourceLabel: "Mac",
+    title: "T",
+    branch: "feature/device-transfer-wip",
+    branchState: "carried",
+    uncommitted: false,
+  });
+  expect(prompt).toContain("feature/device-transfer-wip");
+  expect(prompt).toMatch(/uncommitted work .* committed .* new branch/i);
+  expect(prompt).toMatch(/not been reviewed/i);
+  expect(parseDeviceTransferPrompt(prompt)?.branch).toBe("feature/device-transfer-wip");
 });
