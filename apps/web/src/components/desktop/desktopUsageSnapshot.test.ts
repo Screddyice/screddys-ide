@@ -154,7 +154,30 @@ describe("limitAccounts", () => {
         [
           "mac",
           [
-            cursor("Cursor TMN", "shawn@work.test"),
+            cursor("Cursor TMN", "shawn@work.test", {
+              usageLimits: {
+                windows: [
+                  {
+                    kind: "monthly" as const,
+                    label: "Cursor Models",
+                    usedPercent: 22,
+                    resetsAt: "2026-12-03T00:00:00.000Z",
+                  },
+                  {
+                    kind: "monthly" as const,
+                    label: "Overall",
+                    usedPercent: 22,
+                    resetsAt: "2026-12-03T00:00:00.000Z",
+                  },
+                  {
+                    kind: "monthly" as const,
+                    label: "Auto",
+                    usedPercent: 5,
+                    resetsAt: "2026-12-03T00:00:00.000Z",
+                  },
+                ],
+              },
+            }),
             cursor("Cursor Personal", "me@home.test"),
             cursor("Signed out", "gone@home.test", { auth: { status: "unauthenticated" } }),
             cursor("Unreadable", "x@home.test", {
@@ -193,13 +216,15 @@ describe("limitAccounts", () => {
         name: "Cursor TMN",
         email: "shawn@work.test",
         plan: "Ultra",
+        // Two pools at the same use and reset show as one bar; a different pool stays.
         windows: [
           {
             kind: "monthly",
-            label: "Monthly",
+            label: "Cursor Models",
             usedPercent: 22,
             resetsAt: "2026-12-03T00:00:00.000Z",
           },
+          { kind: "monthly", label: "Auto", usedPercent: 5, resetsAt: "2026-12-03T00:00:00.000Z" },
         ],
       },
       {
