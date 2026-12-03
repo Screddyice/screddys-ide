@@ -12,11 +12,9 @@ import { ArrowUpRightIcon, ChevronLeftIcon, ChevronRightIcon, RefreshCwIcon } fr
 import { useEffect, useId, useState } from "react";
 
 import { cn } from "../lib/utils";
-import {
-  MissionControlHandoffButton,
-  useMissionControlHandoffs,
-} from "./MissionControlHandoffButton.tsx";
+import { MissionControlHandoffButton } from "./MissionControlHandoffButton.tsx";
 import { googleTasksBelow } from "./MissionControl.logic";
+import { useMissionControlHandoffs } from "./useMissionControlHandoffs";
 import { MissionControlItemAction } from "./MissionControlItemAction.tsx";
 import { MissionControlTaskButton } from "./MissionControlTaskDialog.tsx";
 import { Button } from "./ui/button";
