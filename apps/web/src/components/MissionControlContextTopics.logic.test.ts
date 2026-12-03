@@ -210,3 +210,21 @@ it("lays the map out by your focuses: work gathers around its focus, not its pro
   // The group they hang from is named for what they are.
   expect(focused.nodes.some((entry) => entry.tier === 1 && entry.label === "Focuses")).toBe(true);
 });
+
+it("lets a focus collect whole sources, so Tasks can be every Linear and Google Tasks priority", () => {
+  const focused = buildContextGraph({
+    ...input,
+    items: [
+      { id: "l1", title: "Ship the release", source: "linear", url: null },
+      { id: "g1", title: "Call the bank", source: "tasks", url: null },
+      { id: "m1", title: "Reply about the task list", source: "email", url: null },
+    ],
+    focuses: [{ name: "Tasks", keywords: [], sources: ["linear", "tasks"] }],
+  });
+  const tasks = contextTopics(focused).find((chip) => chip.label === "Tasks");
+  const under = (contextTopicDetail(focused, tasks?.index ?? -1)?.entries ?? []).map(
+    (entry) => entry.label,
+  );
+  // By source, not by wording: the email that merely mentions a task stays out.
+  expect(under.toSorted()).toEqual(["Call the bank", "Ship the release"]);
+});
