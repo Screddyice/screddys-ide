@@ -1,4 +1,8 @@
-import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
@@ -8,6 +12,7 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { useDeviceTransferStore } from "../deviceTransferStore";
 import type { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { readThreadShell } from "../state/entities";
 import { vcsActionManager, vcsEnvironment } from "../state/vcs";
 import {
   type DeviceTransferTarget,
@@ -126,11 +131,14 @@ export async function startDeviceTransfer(input: {
       insertAtCaret: false,
     });
   // The source thread shows "Continued on" once this draft has been sent and exists there.
-  useDeviceTransferStore.getState().remember(scopedThreadKey(source.threadRef), {
-    environmentId: target.environmentId,
-    threadId: created.threadId,
-    label: target.label,
-  });
+  useDeviceTransferStore
+    .getState()
+    .remember(
+      scopedThreadKey(source.threadRef),
+      { environmentId: target.environmentId, threadId: created.threadId, label: target.label },
+      (destination) =>
+        readThreadShell(scopeThreadRef(destination.environmentId, destination.threadId)) !== null,
+    );
   toastManager.add({
     type: "success",
     title: "Device Transfer ready",
