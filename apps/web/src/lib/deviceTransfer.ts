@@ -114,6 +114,37 @@ const BRANCH_NOTES: Record<TransferBranchState, string> = {
   unknown: "Whether its commits are pushed could not be checked, so this checkout may be behind.",
 };
 
+const OPENING_START = "Device Transfer from ";
+const OPENING_MIDDLE = ": continue the attached thread ";
+const OPENING_END = " on this machine.";
+const BRANCH_START = "It was working on the branch ";
+
+/**
+ * Reads back the opening of a transfer message, so the thread it starts can show the completed
+ * card. Built from the same pieces as the prompt, so the two cannot drift apart.
+ */
+export function parseDeviceTransferPrompt(
+  text: string,
+): { readonly sourceLabel: string; readonly title: string; readonly branch: string | null } | null {
+  if (!text.startsWith(OPENING_START)) return null;
+  const end = text.indexOf(OPENING_END);
+  // The title is JSON, so its quote is the last place the middle can sit before the ending.
+  const middle = text.lastIndexOf(`${OPENING_MIDDLE}"`, end);
+  if (end < 0 || middle < 0) return null;
+  let title: unknown;
+  try {
+    title = JSON.parse(text.slice(middle + OPENING_MIDDLE.length, end));
+  } catch {
+    return null;
+  }
+  if (typeof title !== "string") return null;
+  const rest = text.slice(end + OPENING_END.length);
+  const branchAt = rest.indexOf(BRANCH_START);
+  const branch =
+    branchAt < 0 ? null : (rest.slice(branchAt + BRANCH_START.length).split(". ")[0] ?? null);
+  return { sourceLabel: text.slice(OPENING_START.length, middle), title, branch };
+}
+
 /** The first message of the continued thread; the source thread rides along as an attachment. */
 export function deviceTransferPrompt(input: {
   readonly sourceLabel: string;
@@ -123,11 +154,11 @@ export function deviceTransferPrompt(input: {
   readonly uncommitted: boolean;
 }): string {
   return [
-    `Device Transfer from ${input.sourceLabel}: continue the attached thread ${JSON.stringify(input.title)} on this machine.`,
+    `${OPENING_START}${input.sourceLabel}${OPENING_MIDDLE}${JSON.stringify(input.title)}${OPENING_END}`,
     "Read the attached history first.",
     ...(input.branch
       ? [
-          `It was working on the branch ${input.branch}. ${BRANCH_NOTES[input.branchState]}`,
+          `${BRANCH_START}${input.branch}. ${BRANCH_NOTES[input.branchState]}`,
           "Check that this checkout is on that branch and has its latest commits before changing anything, and say so if it does not.",
         ]
       : [
