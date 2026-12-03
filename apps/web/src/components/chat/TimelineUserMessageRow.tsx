@@ -259,7 +259,12 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
       {modelSwitch ? (
         <ModelSwitchRow environmentId={ctx.activeThreadEnvironmentId} modelSwitch={modelSwitch} />
       ) : null}
-      <DeviceTransferCard text={row.message.text} />
+      <DeviceTransferCard
+        text={row.message.text}
+        hasAttachedThread={resolveUserMessageContext(row.message).records.some(
+          (record) => record.kind === "thread",
+        )}
+      />
       <UserMessageContent row={row} />
     </>
   );

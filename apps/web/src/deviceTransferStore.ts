@@ -11,18 +11,24 @@ export interface ThreadTransfer {
   readonly label: string;
 }
 
-type Transfers = Readonly<Record<string, ThreadTransfer>>;
+/** Newest first. Earlier destinations stay, because a newer one may be a draft that is never sent. */
+type Transfers = Readonly<Record<string, ReadonlyArray<ThreadTransfer>>>;
 
 const MAX_TRANSFERS = 200;
+const MAX_DESTINATIONS = 3;
 
-/** Re-adding moves a thread to the newest end; the oldest entries fall off past the cap. */
+/** Re-adding moves a thread to the newest end; the oldest threads fall off past the cap. */
 export function rememberTransfer(
   transfers: Transfers,
   sourceThreadKey: string,
   transfer: ThreadTransfer,
 ): Transfers {
+  const earlier = (transfers[sourceThreadKey] ?? []).filter(
+    (entry) =>
+      entry.threadId !== transfer.threadId || entry.environmentId !== transfer.environmentId,
+  );
   const entries = Object.entries(forgetTransfer(transfers, sourceThreadKey));
-  entries.push([sourceThreadKey, transfer]);
+  entries.push([sourceThreadKey, [transfer, ...earlier].slice(0, MAX_DESTINATIONS)]);
   return Object.fromEntries(entries.slice(-MAX_TRANSFERS));
 }
 
@@ -30,26 +36,36 @@ export function forgetTransfer(transfers: Transfers, sourceThreadKey: string): T
   return Object.fromEntries(Object.entries(transfers).filter(([key]) => key !== sourceThreadKey));
 }
 
+/** The newest destination that became a real thread; an unsent draft never counts. */
+export function transferDestination(
+  destinations: ReadonlyArray<ThreadTransfer>,
+  exists: (destination: ThreadTransfer) => boolean,
+): ThreadTransfer | undefined {
+  return destinations.find(exists);
+}
+
+function parseTransfer(value: unknown): ThreadTransfer[] {
+  if (typeof value !== "object" || value === null) return [];
+  const { environmentId, threadId, label } = value as Record<string, unknown>;
+  return typeof environmentId === "string" &&
+    typeof threadId === "string" &&
+    typeof label === "string"
+    ? [
+        {
+          environmentId: EnvironmentId.make(environmentId),
+          threadId: ThreadId.make(threadId),
+          label,
+        },
+      ]
+    : [];
+}
+
 export function parseTransfers(raw: unknown): Transfers {
   if (typeof raw !== "object" || raw === null) return {};
   return Object.fromEntries(
-    Object.entries(raw).flatMap(([key, value]): Array<[string, ThreadTransfer]> => {
-      if (typeof value !== "object" || value === null) return [];
-      const { environmentId, threadId, label } = value as Record<string, unknown>;
-      return typeof environmentId === "string" &&
-        typeof threadId === "string" &&
-        typeof label === "string"
-        ? [
-            [
-              key,
-              {
-                environmentId: EnvironmentId.make(environmentId),
-                threadId: ThreadId.make(threadId),
-                label,
-              },
-            ],
-          ]
-        : [];
+    Object.entries(raw).flatMap(([key, value]): Array<[string, ThreadTransfer[]]> => {
+      const destinations = (Array.isArray(value) ? value : [value]).flatMap(parseTransfer);
+      return destinations.length > 0 ? [[key, destinations.slice(0, MAX_DESTINATIONS)]] : [];
     }),
   );
 }

@@ -145,22 +145,25 @@ export function parseDeviceTransferPrompt(
   text: string,
 ): { readonly sourceLabel: string; readonly title: string; readonly branch: string | null } | null {
   if (!text.startsWith(OPENING_START)) return null;
-  const end = text.indexOf(OPENING_END);
-  // The title is JSON, so its quote is the last place the middle can sit before the ending.
-  const middle = text.lastIndexOf(`${OPENING_MIDDLE}"`, end);
-  if (end < 0 || middle < 0) return null;
-  let title: unknown;
-  try {
-    title = JSON.parse(text.slice(middle + OPENING_MIDDLE.length, end));
-  } catch {
-    return null;
+  // Names can contain the message's own wording, so take the first place where a whole JSON
+  // string sits between the middle and the ending.
+  let from = OPENING_START.length;
+  for (;;) {
+    const middle = text.indexOf(`${OPENING_MIDDLE}"`, from);
+    if (middle < 0) return null;
+    const quoted = /^"(?:[^"\\]|\\.)*"/.exec(text.slice(middle + OPENING_MIDDLE.length))?.[0];
+    const rest = quoted ? text.slice(middle + OPENING_MIDDLE.length + quoted.length) : "";
+    if (quoted && rest.startsWith(OPENING_END)) {
+      const branchAt = rest.indexOf(BRANCH_START);
+      return {
+        sourceLabel: text.slice(OPENING_START.length, middle),
+        title: JSON.parse(quoted) as string,
+        branch:
+          branchAt < 0 ? null : (rest.slice(branchAt + BRANCH_START.length).split(". ")[0] ?? null),
+      };
+    }
+    from = middle + 1;
   }
-  if (typeof title !== "string") return null;
-  const rest = text.slice(end + OPENING_END.length);
-  const branchAt = rest.indexOf(BRANCH_START);
-  const branch =
-    branchAt < 0 ? null : (rest.slice(branchAt + BRANCH_START.length).split(". ")[0] ?? null);
-  return { sourceLabel: text.slice(OPENING_START.length, middle), title, branch };
 }
 
 /** The first message of the continued thread; the source thread rides along as an attachment. */
