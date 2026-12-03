@@ -8,6 +8,7 @@ import { useEffect, useRef } from "react";
 
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { useBlurtModeHandoff } from "./useBlurtModeHandoff";
 import { phaseLabel, useBlurtVoiceSession } from "./useBlurtVoiceSession";
 
 export function BlurtVoiceButton({
@@ -33,6 +34,7 @@ export function BlurtVoiceButton({
     messages,
     onSend,
   });
+  useBlurtModeHandoff({ canStart, runs, messages, onSend });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- connects the native shortcut to the selected pane's control
   useEffect(() => {

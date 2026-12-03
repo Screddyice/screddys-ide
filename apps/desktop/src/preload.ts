@@ -280,6 +280,12 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   turnBlurtVoice: (input) => ipcRenderer.invoke(IpcChannels.TURN_BLURT_VOICE_CHANNEL, input),
   stopBlurtVoice: (id: string) => ipcRenderer.invoke(IpcChannels.STOP_BLURT_VOICE_CHANNEL, id),
   closeBlurtVoice: (id: string) => ipcRenderer.invoke(IpcChannels.CLOSE_BLURT_VOICE_CHANNEL, id),
+  openBlurtModeHandoff: (id: string) =>
+    ipcRenderer.invoke(IpcChannels.OPEN_BLURT_MODE_HANDOFF_CHANNEL, id),
+  turnBlurtModeHandoff: (input) =>
+    ipcRenderer.invoke(IpcChannels.TURN_BLURT_MODE_HANDOFF_CHANNEL, input),
+  closeBlurtModeHandoff: (id: string) =>
+    ipcRenderer.invoke(IpcChannels.CLOSE_BLURT_MODE_HANDOFF_CHANNEL, id),
   getBlurtDictationStatus: () => ipcRenderer.invoke(IpcChannels.GET_BLURT_DICTATION_STATUS_CHANNEL),
   readMedia: (url: string) => ipcRenderer.invoke(IpcChannels.READ_MEDIA_CHANNEL, url),
   checkSystemPermission: (pane: string) =>
