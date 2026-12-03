@@ -175,6 +175,12 @@ describe("limitAccounts", () => {
                     usedPercent: 5,
                     resetsAt: "2026-12-03T00:00:00.000Z",
                   },
+                  {
+                    kind: "weekly" as const,
+                    label: "Weekly",
+                    usedPercent: 22,
+                    resetsAt: "2026-12-03T00:00:00.000Z",
+                  },
                 ],
               },
             }),
@@ -237,6 +243,13 @@ describe("limitAccounts", () => {
             resetsAt: "2026-12-03T00:00:00.000Z",
           },
           { kind: "monthly", label: "Auto", usedPercent: 5, resetsAt: "2026-12-03T00:00:00.000Z" },
+          // A window of another kind stays even at the same use and reset.
+          {
+            kind: "weekly",
+            label: "Weekly",
+            usedPercent: 22,
+            resetsAt: "2026-12-03T00:00:00.000Z",
+          },
         ],
       },
       {
