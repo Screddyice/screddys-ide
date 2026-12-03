@@ -131,3 +131,82 @@ it("grounds a Blurt mode turn in what the map shows and what is open on it", () 
   // Whatever the map holds, the brief stays short enough to ride on every turn.
   expect(focused.length - "what is blocking this?".length).toBeLessThanOrEqual(1_600);
 });
+
+it("uses the focuses you set as the map's categories, in your order, in place of title words", () => {
+  const focused = buildContextGraph({
+    ...input,
+    focuses: [
+      { name: "Team Nebula", keywords: ["hyperscale", "blurt"] },
+      { name: "Health", keywords: ["sleep"] },
+      { name: "Tasks", keywords: ["invoice"] },
+    ],
+  });
+  const chips = contextTopics(focused);
+  // Only the focuses are offered: no recurring words, agents, sources or machines.
+  expect(chips.map((chip) => [chip.label, chip.kind])).toEqual([
+    ["Team Nebula", "Focus"],
+    ["Health", "Focus"],
+    ["Tasks", "Focus"],
+  ]);
+  const linked = (label: string) =>
+    (
+      contextTopicDetail(focused, chips.find((chip) => chip.label === label)?.index ?? -1)
+        ?.entries ?? []
+    ).map((entry) => entry.label);
+  // A thread joins a focus by its own title or its project's name; a priority by its title.
+  expect(linked("Team Nebula")).toEqual(
+    expect.arrayContaining([
+      "Launch the HyperScale campaign",
+      "HyperScale reply queue",
+      "Fix the voice button",
+      "HyperScale invoice due",
+    ]),
+  );
+  expect(linked("Tasks")).toEqual(["HyperScale invoice due"]);
+  // A focus with nothing under it still shows, so the set of categories stays the same.
+  expect(linked("Health")).toEqual([]);
+  expect(focused.nodes.some((node) => node.kind === "Topic")).toBe(false);
+});
+
+it("lays the map out by your focuses: work gathers around its focus, not its project or agent", () => {
+  const focused = buildContextGraph({
+    ...input,
+    focuses: [
+      { name: "Sales", keywords: ["campaign", "reply queue"] },
+      { name: "Voice", keywords: ["voice"] },
+      { name: "Money", keywords: ["invoice"] },
+    ],
+  });
+  const node = (id: string) => focused.nodes.find((entry) => entry.id === id)!;
+  const gap = (a: string, b: string) =>
+    Math.hypot(node(a).x - node(b).x, node(a).y - node(b).y, node(a).z - node(b).z);
+  // Two threads in the same project land by different focuses when their work differs.
+  expect(gap("thread:a", "focus:Sales")).toBeLessThan(gap("thread:a", "project:p1"));
+  expect(gap("thread:c", "focus:Voice")).toBeLessThan(gap("thread:c", "project:p2"));
+  expect(gap("item:i1", "focus:Money")).toBeLessThan(gap("item:i1", "source:email"));
+  // It still connects to its project and source, so those cards keep listing it.
+  const under = (id: string) =>
+    (
+      contextTopicDetail(
+        focused,
+        focused.nodes.findIndex((entry) => entry.id === id),
+      )?.entries ?? []
+    ).map((entry) => entry.label);
+  expect(under("project:p1")).toContain("Launch the HyperScale campaign");
+  expect(under("source:email")).toContain("HyperScale invoice due");
+  // Work that matches no focus stays by its project, as before.
+  const unfocused = buildContextGraph({
+    ...input,
+    focuses: [{ name: "Health", keywords: ["sleep"] }],
+  });
+  const plain = (id: string) => unfocused.nodes.find((entry) => entry.id === id)!;
+  expect(
+    Math.hypot(
+      plain("thread:c").x - plain("project:p2").x,
+      plain("thread:c").y - plain("project:p2").y,
+      plain("thread:c").z - plain("project:p2").z,
+    ),
+  ).toBeLessThan(0.7);
+  // The group they hang from is named for what they are.
+  expect(focused.nodes.some((entry) => entry.tier === 1 && entry.label === "Focuses")).toBe(true);
+});

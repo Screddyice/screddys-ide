@@ -4,13 +4,12 @@ const LOW_BATTERY = 0.05;
 const MAX_OPEN = 40;
 const MAX_RECENT = 15;
 
-/** Fires once per drain: at 5% or less while unplugged, then not again until charging or above 5%. */
+/** Fires once each time the battery is at 5% or less, plugged in or not, then not until it is back above 5%. */
 export function batteryTrigger(
   armed: boolean,
-  battery: { readonly level: number; readonly charging: boolean },
+  battery: { readonly level: number },
 ): { readonly fire: boolean; readonly armed: boolean } {
-  const low = battery.level <= LOW_BATTERY && !battery.charging;
-  if (!low) return { fire: false, armed: true };
+  if (battery.level > LOW_BATTERY) return { fire: false, armed: true };
   return { fire: armed, armed: false };
 }
 

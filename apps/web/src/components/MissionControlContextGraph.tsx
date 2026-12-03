@@ -11,6 +11,10 @@ import {
   type ContextGraphInput,
   type ContextNode,
 } from "./MissionControlContextGraph.logic";
+import {
+  type ContextOrganizeProject,
+  MissionControlContextOrganize,
+} from "./MissionControlContextOrganize";
 import { ContextTopicCard, ContextTopicList } from "./MissionControlContextTopicCard";
 import type { MissionControlThreadStatus } from "./MissionControl.logic";
 import {
@@ -129,7 +133,7 @@ function drawGraph(
     const point = projected[index]!;
     if (node.tier !== 2 || point.depth < 0.45) return;
     const fontSize = Math.max(9, size * 0.019);
-    context.font = `${node.kind === "Topic" ? 600 : 400} ${fontSize}px ui-monospace, monospace`;
+    context.font = `${node.kind === "Topic" || node.kind === "Focus" ? 600 : 400} ${fontSize}px ui-monospace, monospace`;
     context.fillStyle = `rgba(220, 255, 230, ${0.35 + point.depth * 0.6})`;
     const text = node.label.length > 22 ? `${node.label.slice(0, 21)}…` : node.label;
     context.fillText(text, point.sx, point.sy - size * NODE_SIZE[node.tier] * 1.8);
@@ -171,8 +175,11 @@ function usePriorityItems() {
 export function MissionControlContextGraph({
   assistant,
   assistantStatus,
+  organizeProject,
   ...props
 }: Omit<ContextGraphInput, "items"> & {
+  /** Where "Organize with Grok" opens its thread; null when there is no project yet. */
+  readonly organizeProject: ContextOrganizeProject | null;
   /** The Texting assistant chat that Blurt mode, started from the map's centre, talks to. */
   readonly assistant: EnvironmentThreadShell | undefined;
   readonly assistantStatus: MissionControlThreadStatus | null;
@@ -401,6 +408,7 @@ export function MissionControlContextGraph({
         selected={focusIndex}
         onSelect={(index) => focusTopic(index === focusIndex ? null : index)}
       />
+      <MissionControlContextOrganize input={input} project={organizeProject} />
       {detail ? <ContextTopicCard detail={detail} onClose={() => focusTopic(null)} /> : null}
     </section>
   );
