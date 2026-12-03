@@ -48,16 +48,23 @@ export function pickDeviceTransferTarget(
 /** What happened to the source branch just before the transfer. */
 export type TransferBranchState = "pushed" | "current" | "push-failed" | "no-remote" | "unknown";
 
-/** Whether the source branch has commits its remote does not: a detached or remoteless checkout cannot push. */
-export function transferPushNeeded(status: {
-  readonly isRepo: boolean;
-  readonly hasPrimaryRemote: boolean;
-  readonly refName: string | null;
-  readonly hasUpstream: boolean;
-  readonly aheadCount: number;
-}): boolean {
-  if (!status.isRepo || !status.hasPrimaryRemote || status.refName === null) return false;
-  return !status.hasUpstream || status.aheadCount > 0;
+/**
+ * What to do about the thread's branch before a transfer. A checkout that has moved to another
+ * branch, or is detached, says nothing about the thread's branch, so it is never pushed or vouched for.
+ */
+export function transferBranchCheck(
+  branch: string | null,
+  status: {
+    readonly isRepo: boolean;
+    readonly hasPrimaryRemote: boolean;
+    readonly refName: string | null;
+    readonly hasUpstream: boolean;
+    readonly aheadCount: number;
+  },
+): "push" | "current" | "no-remote" | "unknown" {
+  if (!status.isRepo || branch === null || status.refName !== branch) return "unknown";
+  if (!status.hasPrimaryRemote) return "no-remote";
+  return !status.hasUpstream || status.aheadCount > 0 ? "push" : "current";
 }
 
 const BRANCH_NOTES: Record<TransferBranchState, string> = {
