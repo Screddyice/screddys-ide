@@ -11,6 +11,8 @@ import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useBlurtModeHandoff } from "./useBlurtModeHandoff";
 
+const MODE_EVENT = "blurt-mode-changed";
+
 /**
  * The composer's voice button turns on Blurt mode in the Blurt Mac app. While this IDE is in
  * front, Blurt hands what you say to this chat (useBlurtModeHandoff) and speaks the reply.
@@ -44,6 +46,9 @@ export function BlurtVoiceButton({
     if ("on" in result) {
       setOn(result.on);
       setError(null);
+      // Every pane's button shows the one Blurt mode.
+      if (next !== undefined)
+        window.dispatchEvent(new CustomEvent(MODE_EVENT, { detail: result.on }));
     } else if (next !== undefined) {
       setError(result.error);
     }
@@ -53,8 +58,15 @@ export function BlurtVoiceButton({
   useEffect(() => {
     void apply(undefined);
     const refresh = () => void apply(undefined);
+    const changed = (event: Event) => {
+      if (event instanceof CustomEvent && typeof event.detail === "boolean") setOn(event.detail);
+    };
     window.addEventListener("focus", refresh);
-    return () => window.removeEventListener("focus", refresh);
+    window.addEventListener(MODE_EVENT, changed);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener(MODE_EVENT, changed);
+    };
   }, [apply]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- connects the native shortcut to the selected pane's control

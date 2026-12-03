@@ -12,6 +12,7 @@ import {
   blurtListening,
   consumeBlurtVoiceShortcut,
   exchange,
+  openConnection,
   readBlurtEndpoint,
 } from "./blurtVoice.ts";
 
@@ -189,11 +190,21 @@ export const switchBlurtMode = DesktopIpc.makeIpcMethod({
       }
       let endpoint: ReturnType<typeof readBlurtEndpoint>;
       try {
-        endpoint = readBlurtEndpoint();
+        // Turning it on starts a closed Blurt in the background; reading never launches it.
+        if (on === true) {
+          endpoint = await openConnection(AbortSignal.timeout(15_000));
+        } else {
+          endpoint = readBlurtEndpoint();
+          if (!(await blurtListening(endpoint.path))) return { on: false };
+        }
       } catch (cause) {
-        return { error: cause instanceof Error ? cause.message : "Open Blurt to use Blurt mode." };
+        return {
+          error:
+            cause instanceof Error && !("code" in cause)
+              ? cause.message
+              : "Install the Blurt Mac app.",
+        };
       }
-      if (!(await blurtListening(endpoint.path))) return { error: "Open Blurt to use Blurt mode." };
       const socket = NodeNet.connect(endpoint.path);
       socket.on("error", () => socket.destroy());
       try {
