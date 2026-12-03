@@ -1,4 +1,8 @@
-import { CONTEXT_LIMITS, type ContextGraphInput } from "./MissionControlContextGraph.logic";
+import {
+  CONTEXT_LIMITS,
+  type ContextGraphInput,
+  shownPriorities,
+} from "./MissionControlContextGraph.logic";
 
 const collapse = (lines: readonly string[]) => {
   const counts = new Map<string, number>();
@@ -14,10 +18,9 @@ export function contextOrganizePrompt(input: ContextGraphInput): string {
   // The same caps the map draws with, so the draft never names something the map does not show.
   const projects = input.projects.slice(0, CONTEXT_LIMITS.projects);
   const threads = input.threads.slice(0, CONTEXT_LIMITS.threads);
-  // Lessons are dated context, not work that could be done or stale, so they stay out.
-  const items = input.items
-    .filter((item) => item.source !== "lessons")
-    .slice(0, CONTEXT_LIMITS.items);
+  // Exactly the priorities the map draws. Lessons are dated context, not work that could be done
+  // or stale, so they stay out.
+  const items = shownPriorities(input.items);
   const agents = input.agents.slice(0, CONTEXT_LIMITS.agents);
   const machine = new Map(input.environments.map((entry) => [entry.id, entry.label]));
   const titleCount = new Map<string, number>();
@@ -28,7 +31,7 @@ export function contextOrganizePrompt(input: ContextGraphInput): string {
     projects.map((project) => [
       project.key,
       (titleCount.get(project.title) ?? 0) > 1
-        ? `${project.title} (${machine.get(project.environmentId) ?? project.environmentId})`
+        ? `${project.title} (${machine.get(project.environmentId) ?? "another machine"})`
         : project.title,
     ]),
   );

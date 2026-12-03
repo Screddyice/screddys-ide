@@ -1,5 +1,6 @@
 import { expect, it } from "vite-plus/test";
 
+import { buildContextGraph } from "./MissionControlContextGraph.logic";
 import { contextOrganizePrompt, pickOrganizer } from "./MissionControlContextOrganize.logic";
 
 const input = {
@@ -83,28 +84,67 @@ it("sends only what the map shows, and leaves lessons out of the work to clean u
       environmentId: "mac",
       threadId: `${index}`,
     })),
-    items: [
-      ...Array.from({ length: 45 }, (_, index) => ({
-        id: `i${index}`,
-        title: `Priority number ${index}`,
-        source: "Linear",
-        url: null,
-      })),
-      {
-        id: "lessons:1",
-        title: "Check the branch before deploying.",
-        source: "lessons",
-        url: null,
-      },
-    ],
+    // The lesson sits among the first few items, well inside what the map shows.
+    items: Array.from({ length: 45 }, (_, index) => ({
+      id: `i${index}`,
+      title: `Priority number ${index}`,
+      source: "Linear",
+      url: null,
+    })).toSpliced(5, 0, {
+      id: "lessons:1",
+      title: "Check the branch before deploying.",
+      source: "lessons",
+      url: null,
+    }),
   });
   // The map stops at 60 threads and 40 priorities; the draft stops there too.
   expect(prompt).toContain("Thread number 59 (Claude)");
   expect(prompt).not.toContain("Thread number 60 (Claude)");
   expect(prompt).toContain("Priority number 39 (Linear)");
   expect(prompt).not.toContain("Priority number 40 (Linear)");
-  // A lesson is context, not a priority that could be done or stale.
+  // A lesson is context, not a priority that could be done or stale, even when the map shows it.
   expect(prompt).not.toContain("Check the branch before deploying.");
+});
+
+it("lists exactly the priorities the map draws", () => {
+  const items = Array.from({ length: 45 }, (_, index) => ({
+    id: `i${index}`,
+    title: `Priority number ${index}`,
+    source: index === 5 ? "lessons" : "Linear",
+    url: null,
+  }));
+  const drawn = buildContextGraph({ ...input, items })
+    .nodes.filter((node) => node.kind === "Linear priority")
+    .map((node) => node.label);
+  const prompt = contextOrganizePrompt({ ...input, items });
+  expect(drawn).toHaveLength(40);
+  for (const label of drawn) expect(prompt).toContain(`- ${label} (Linear)`);
+  expect(prompt.match(/- Priority number \d+ \(Linear\)/g)).toHaveLength(40);
+});
+
+it("never puts a machine's internal id in the draft", () => {
+  const prompt = contextOrganizePrompt({
+    ...input,
+    environments: [],
+    projects: [
+      { key: "p1", title: "screddys-ide", environmentId: "env-7f3a" },
+      { key: "p9", title: "screddys-ide", environmentId: "env-91bc" },
+    ],
+    threads: [
+      {
+        key: "a",
+        title: "Fix the build",
+        projectKey: "p1",
+        provider: "Claude",
+        environmentId: "env-7f3a",
+        threadId: "1",
+      },
+    ],
+    items: [],
+    agents: [],
+  });
+  expect(prompt).toContain("screddys-ide (another machine)");
+  expect(prompt).not.toMatch(/env-/);
 });
 
 it("keeps same-named projects on different machines apart", () => {
