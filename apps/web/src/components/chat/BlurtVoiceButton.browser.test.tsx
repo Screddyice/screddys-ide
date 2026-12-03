@@ -95,3 +95,43 @@ it("says why when Blurt mode cannot turn on", async () => {
     else Reflect.deleteProperty(navigator, "platform");
   }
 });
+
+it("updates every pane when Blurt mode is turned off in Blurt", async () => {
+  const originalBridge = window.desktopBridge;
+  const platform = Object.getOwnPropertyDescriptor(navigator, "platform");
+  let announce!: (result: { mode: boolean }) => void;
+  window.desktopBridge = {
+    ...originalBridge,
+    switchBlurtMode: vi
+      .fn<NonNullable<DesktopBridge["switchBlurtMode"]>>()
+      .mockResolvedValue({ on: true }),
+    openBlurtModeHandoff: vi.fn().mockResolvedValue({ ok: true }),
+    closeBlurtModeHandoff: vi.fn().mockResolvedValue(undefined),
+    turnBlurtModeHandoff: vi
+      .fn<NonNullable<DesktopBridge["turnBlurtModeHandoff"]>>()
+      .mockReturnValueOnce(new Promise((resolve) => (announce = resolve)))
+      .mockReturnValue(new Promise(() => {})),
+  } as DesktopBridge;
+  Object.defineProperty(navigator, "platform", { configurable: true, value: "MacIntel" });
+  try {
+    await using screen = await render(
+      <div>
+        <BlurtVoiceButton canStart runs={[]} messages={[]} onSend={vi.fn()} />
+        <BlurtVoiceButton canStart={false} splitPane runs={[]} messages={[]} onSend={vi.fn()} />
+      </div>,
+    );
+    await expect
+      .element(screen.getByRole("button", { name: "Turn off Blurt mode" }).nth(1))
+      .toBeVisible();
+    await vi.waitFor(() => expect(announce).toBeDefined());
+    announce({ mode: false });
+    await expect
+      .element(screen.getByRole("button", { name: "Turn on Blurt mode" }).nth(1))
+      .toBeVisible();
+  } finally {
+    if (originalBridge) window.desktopBridge = originalBridge;
+    else Reflect.deleteProperty(window, "desktopBridge");
+    if (platform) Object.defineProperty(navigator, "platform", platform);
+    else Reflect.deleteProperty(navigator, "platform");
+  }
+});

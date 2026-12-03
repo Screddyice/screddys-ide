@@ -36,8 +36,6 @@ export function BlurtVoiceButton({
   const switchBlurtMode = bridge?.switchBlurtMode;
   const [on, setOn] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Follows Blurt mode switched in Blurt itself (its X, a shortcut, Home).
-  useBlurtModeHandoff({ canStart, runs, messages, onSend, onModeChange: setOn });
 
   const apply = useStableCallback(async (next: boolean | undefined, fromShortcut?: boolean) => {
     if (!switchBlurtMode) return;
@@ -53,6 +51,17 @@ export function BlurtVoiceButton({
     } else if (next !== undefined) {
       setError(result.error);
     }
+  });
+
+  // Follows Blurt mode switched in Blurt itself (its X, a shortcut, Home), in every pane. A pane
+  // answering a turn is not waiting, so it reads the state again once the turn ends.
+  useBlurtModeHandoff({
+    canStart,
+    runs,
+    messages,
+    onSend,
+    onModeChange: (next) => window.dispatchEvent(new CustomEvent(MODE_EVENT, { detail: next })),
+    onTurnEnd: () => void apply(undefined),
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Blurt mode lives in the Blurt app and can change there; read it on mount and when the window comes back
