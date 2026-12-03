@@ -32,7 +32,7 @@ Under the map's topic chips, **Organize with Grok** opens a new Grok thread in y
 
 Switch between **Top priorities** and **Agent activity** with the view dropdown at the top of Mission Control. Changing the view scrolls the page back to the top.
 
-Top priorities starts with five rows. When those rows include work from other sources, your open Google Tasks that did not make the cut are listed in a **Google Tasks** block right under them, up to ten, so they are not hidden behind **See more**. Completing or changing one row leaves the other rows' handoff buttons in place; only a row that is new on screen looks its button up.
+Top priorities starts with five rows. When those rows include work from other sources, your open Google Tasks that did not make the cut are listed in a **Google Tasks** block right under them, up to ten, so they are not hidden behind **See more**. Completing or changing one row leaves the other rows' handoff buttons in place; only a row that is new on screen looks its button up. A row that leaves and comes back is looked up again, and a lookup that failed is tried again the next time the list changes.
 
 The **Sources** section under the list appears only when a connected source is unavailable, and lists just those sources with the reason. Sources that are connected or partly covered are not listed.
 

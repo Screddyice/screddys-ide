@@ -1,6 +1,11 @@
 import { expect, it } from "vite-plus/test";
 
-import { handoffKey, mergeHandoffs, missingHandoffKeys } from "./missionControlHandoffCache";
+import {
+  handoffKey,
+  mergeHandoffs,
+  missingHandoffKeys,
+  pruneHandoffs,
+} from "./missionControlHandoffCache";
 
 const row = (title: string, source: "tasks" | "linear" = "tasks") => ({ source, title });
 
@@ -31,4 +36,24 @@ it("keeps the buttons of rows that stayed when one row is completed", () => {
 it("asks once for rows that look the same, and tells sources apart", () => {
   const keys = [row("Same"), row("Same"), row("Same", "linear")].map((entry) => handoffKey(entry));
   expect(missingHandoffKeys(keys, new Map())).toEqual([keys[0], keys[2]]);
+});
+
+it("forgets a row that left the screen even when no new row replaced it", () => {
+  const keys = ["Call the bank", "Ship the release"].map((title) => handoffKey(row(title)));
+  const cache = new Map(keys.map((key) => [key, "route"]));
+  // The list just got shorter: nothing to fetch, but the row that left must be dropped.
+  const pruned = pruneHandoffs(cache, [keys[0]!]);
+  expect([...pruned.keys()]).toEqual([keys[0]]);
+  // So if it comes back it is looked up again, not served from before.
+  expect(missingHandoffKeys(keys, pruned)).toEqual([keys[1]]);
+  // Nothing to drop returns the same map, so the screen is not redrawn for nothing.
+  expect(pruneHandoffs(pruned, [keys[0]!])).toBe(pruned);
+});
+
+it("does not remember a failed lookup, so the row is tried again", () => {
+  const key = handoffKey(row("Call the bank"));
+  // A lookup that failed contributes nothing to what is kept.
+  const cache = mergeHandoffs(new Map<string, string>(), [key], new Map());
+  expect(cache.has(key)).toBe(false);
+  expect(missingHandoffKeys([key], cache)).toEqual([key]);
 });
