@@ -12,13 +12,14 @@ import {
   type DeviceTransferTarget,
   type TransferBranchState,
   deviceTransferPrompt,
-  transferPushNeeded,
+  transferBranchCheck,
 } from "./deviceTransfer";
 import { randomUUID } from "./utils";
 
-/** Pushes the source branch when it is ahead of its remote, and reports what the other machine can expect. */
+/** Pushes the thread's branch when its checkout is still on it and ahead, and reports what the other machine can expect. */
 async function prepareSourceBranch(source: {
   readonly threadRef: ScopedThreadRef;
+  readonly branch: string | null;
   readonly cwd: string | null;
 }): Promise<{ readonly branchState: TransferBranchState; readonly uncommitted: boolean }> {
   if (source.cwd === null) return { branchState: "unknown", uncommitted: false };
@@ -32,8 +33,8 @@ async function prepareSourceBranch(source: {
     return { branchState: "unknown", uncommitted: false };
   }
   const uncommitted = status.value.hasWorkingTreeChanges;
-  if (!status.value.hasPrimaryRemote) return { branchState: "no-remote", uncommitted };
-  if (!transferPushNeeded(status.value)) return { branchState: "current", uncommitted };
+  const check = transferBranchCheck(source.branch, status.value);
+  if (check !== "push") return { branchState: check, uncommitted };
   const pushed = await runAtomCommand(
     appAtomRegistry,
     vcsActionManager.runStackedAction(scope),
