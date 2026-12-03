@@ -148,3 +148,28 @@ it("tells unlabelled machines apart without using their internal ids", () => {
   expect(prompt).not.toContain("×2");
   expect(prompt).not.toMatch(/env-/);
 });
+
+it("does not give an unnamed machine a name a real machine already has", () => {
+  const thread = (key: string, projectKey: string, environmentId: string) => ({
+    key,
+    title: "Fix the build",
+    projectKey,
+    provider: "Claude",
+    environmentId,
+    threadId: key,
+  });
+  const prompt = contextOrganizePrompt({
+    ...input,
+    environments: [{ id: "named", label: "machine 1" }],
+    projects: [
+      { key: "p1", title: "screddys-ide", environmentId: "named" },
+      { key: "p9", title: "screddys-ide", environmentId: "env-91bc" },
+    ],
+    threads: [thread("a", "p1", "named"), thread("b", "p9", "env-91bc")],
+    items: [],
+    agents: [],
+  });
+  expect(prompt).toContain("screddys-ide (machine 1)\n- Fix the build (Claude)");
+  expect(prompt).toContain("screddys-ide (machine 2)\n- Fix the build (Claude)");
+  expect(prompt.match(/screddys-ide \(machine 1\)/g)).toHaveLength(1);
+});
