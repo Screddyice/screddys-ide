@@ -60,6 +60,8 @@ A thread's menu (right-click it in the sidebar, or use the menu in the chat head
 
 Once you send that first message, the new thread shows a card above it: **The Device Transfer is complete**, with the machine it came from, the branch and the original thread's name.
 
+The original thread then shows **Continued on <machine>** above its composer, with **Open thread** to jump to the new one. That notice is saved on the device you transferred from, so another device looking at the original thread does not see it yet.
+
 If the branch on the first machine has commits that are not pushed yet, they are pushed first. That only happens while the first machine's checkout is still on the thread's branch; if it has moved to another branch, nothing is pushed and the message says the branch could not be checked. Uncommitted changes are never committed for you: the message says they stayed behind.
 
 It does not yet carry uncommitted changes across or move a thread when the first machine is switched off. The history is read from the first machine when you send, so that machine has to be reachable at that moment.

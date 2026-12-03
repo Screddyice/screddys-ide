@@ -377,7 +377,12 @@ import { ThreadVisitWatermark } from "./chat/ThreadVisitWatermark";
 import { ChatTerminalDrawers } from "./chat/ChatTerminalDrawers";
 import { ChatRightPanel } from "./chat/ChatRightPanel";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
-import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
+import {
+  branchMismatchBannerItem,
+  deviceTransferMovedBannerItem,
+  extensionStatusBannerItem,
+} from "./chat/ThreadActivityBanners";
+import { useDeviceTransferStore } from "../deviceTransferStore";
 import { ThreadNow } from "./chat/ThreadNow";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
@@ -456,6 +461,10 @@ export default function ChatView(props: ChatViewProps) {
   const handleNewThread = useNewThreadHandler();
   const routeThreadRef = scopeThreadRef(environmentId, threadId);
   const routeThreadKey = scopedThreadKey(routeThreadRef);
+  const transfer = useDeviceTransferStore((state) => state.transfers[routeThreadKey]) ?? null;
+  const transferredThread = useQuietThreadShell(
+    transfer ? scopeThreadRef(transfer.environmentId, transfer.threadId) : null,
+  );
   const currentRouteThreadKeyRef = useRef<string | null>(routeThreadKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed route thread key to a ref that async handlers check before applying results
   useLayoutEffect(() => {
@@ -2662,6 +2671,24 @@ export default function ChatView(props: ChatViewProps) {
       deriveProviderExtensionStatuses(serverProjection),
     );
     const extensionStatusItems = extensionStatusBanner === null ? [] : [extensionStatusBanner];
+    // Shown only once the continued thread exists, so an unsent draft never claims a move.
+    const movedItems =
+      transfer && transferredThread
+        ? [
+            deviceTransferMovedBannerItem({
+              sourceThreadKey: routeThreadKey,
+              machineLabel: transfer.label,
+              onOpen: () =>
+                void navigate({
+                  to: "/$environmentId/$threadId",
+                  params: buildThreadRouteParams(
+                    scopeThreadRef(transfer.environmentId, transfer.threadId),
+                  ),
+                }),
+              onDismiss: () => useDeviceTransferStore.getState().forget(routeThreadKey),
+            }),
+          ]
+        : [];
     const usageLimitsItems = usageLimitsBanner === null ? [] : [usageLimitsBanner];
     const projectCloneItems = projectCloneBannerItem === null ? [] : [projectCloneBannerItem];
     // An approval's feedback goes to that approval; the armed session waits for the next message.
@@ -2671,6 +2698,7 @@ export default function ChatView(props: ChatViewProps) {
         : [];
     if (!localCheckoutBranchMismatch || !showBranchMismatchBanner || !activeBranchMismatchKey) {
       return [
+        ...movedItems,
         ...feedbackBannerItems,
         ...fallbackItems,
         ...limitRecoveryItems,
@@ -2682,6 +2710,7 @@ export default function ChatView(props: ChatViewProps) {
       ];
     }
     return [
+      ...movedItems,
       ...feedbackBannerItems,
       ...fallbackItems,
       ...limitRecoveryItems,
