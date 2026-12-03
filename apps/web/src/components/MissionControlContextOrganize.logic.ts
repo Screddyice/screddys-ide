@@ -1,4 +1,4 @@
-import type { ContextGraphInput } from "./MissionControlContextGraph.logic";
+import { CONTEXT_LIMITS, type ContextGraphInput } from "./MissionControlContextGraph.logic";
 
 const collapse = (lines: readonly string[]) => {
   const counts = new Map<string, number>();
@@ -11,28 +11,50 @@ const collapse = (lines: readonly string[]) => {
  * and an instruction to plan first. Names only; ids and machine addresses stay out.
  */
 export function contextOrganizePrompt(input: ContextGraphInput): string {
-  const projectTitle = new Map(input.projects.map((project) => [project.key, project.title]));
-  const byProject = new Map<string, string[]>();
-  for (const thread of input.threads) {
-    const project = (thread.projectKey && projectTitle.get(thread.projectKey)) || "No project";
-    byProject.set(project, [
-      ...(byProject.get(project) ?? []),
-      `${thread.title} (${thread.provider})`,
-    ]);
+  // The same caps the map draws with, so the draft never names something the map does not show.
+  const projects = input.projects.slice(0, CONTEXT_LIMITS.projects);
+  const threads = input.threads.slice(0, CONTEXT_LIMITS.threads);
+  // Lessons are dated context, not work that could be done or stale, so they stay out.
+  const items = input.items
+    .filter((item) => item.source !== "lessons")
+    .slice(0, CONTEXT_LIMITS.items);
+  const agents = input.agents.slice(0, CONTEXT_LIMITS.agents);
+  const machine = new Map(input.environments.map((entry) => [entry.id, entry.label]));
+  const titleCount = new Map<string, number>();
+  for (const project of projects)
+    titleCount.set(project.title, (titleCount.get(project.title) ?? 0) + 1);
+  // Same-named projects on different machines are different places: name the machine to tell them apart.
+  const heading = new Map(
+    projects.map((project) => [
+      project.key,
+      (titleCount.get(project.title) ?? 0) > 1
+        ? `${project.title} (${machine.get(project.environmentId) ?? project.environmentId})`
+        : project.title,
+    ]),
+  );
+  const byProject = new Map<string, { heading: string; threads: string[] }>();
+  for (const thread of threads) {
+    const key =
+      thread.projectKey !== null && heading.has(thread.projectKey) ? thread.projectKey : "";
+    const group = byProject.get(key) ?? { heading: heading.get(key) ?? "No project", threads: [] };
+    group.threads.push(`${thread.title} (${thread.provider})`);
+    byProject.set(key, group);
   }
   const section = (title: string, lines: readonly string[]) =>
     lines.length > 0 ? [`${title}\n${collapse(lines).join("\n")}`] : [];
   return [
     "Help me organize my context in Screddy and clean it up. This is everything on my Mission Control context map right now.",
     "Threads, by project:",
-    ...[...byProject].map(([project, threads]) => `${project}\n${collapse(threads).join("\n")}`),
+    ...[...byProject.values()].map(
+      (group) => `${group.heading}\n${collapse(group.threads).join("\n")}`,
+    ),
     ...section(
       "Priorities:",
-      input.items.map((item) => `${item.title} (${item.source})`),
+      items.map((item) => `${item.title} (${item.source})`),
     ),
     ...section(
       "Agents running outside Screddy:",
-      input.agents.map((agent) => `${agent.title} (${agent.source})`),
+      agents.map((agent) => `${agent.title} (${agent.source})`),
     ),
     [
       "Give me a numbered cleanup plan, shortest wins first:",
