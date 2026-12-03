@@ -38,9 +38,11 @@ async function readOwnerOnly(file: string) {
 export function dotenvValue(contents: string, key: string) {
   let value = "";
   for (const line of contents.split(/\r?\n/)) {
-    const match = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
+    // The space after `=` is kept, so `KEY= # note` reads as empty and not as the note.
+    const match = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/.exec(line);
     if (match?.[1] !== key) continue;
-    const raw = (match[2] ?? "").trim();
+    const rest = match[2] ?? "";
+    const raw = /^\s+#/.test(rest) ? "" : rest.trim();
     const quoted = /^(["'])(.*?)\1(?:\s+#.*)?$/.exec(raw);
     value = quoted ? (quoted[2] ?? "") : raw.replace(/\s+#.*$/, "").trim();
   }
