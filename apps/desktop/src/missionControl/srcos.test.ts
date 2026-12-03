@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import { routeItems } from "./handoff.ts";
-import { dotenvValue, lessonItems, srcosCredentials, srcosItems } from "./srcos.ts";
+import { dotenvValue, gatherLessons, lessonItems, srcosCredentials, srcosItems } from "./srcos.ts";
 
 const task = {
   id: "task-1",
@@ -232,5 +232,59 @@ describe("dotenvValue", () => {
     expect(dotenvValue("GATEWAY_TOKEN=\t# retired\n", "GATEWAY_TOKEN")).toBe("");
     // So a retired last line leaves no token, even after an earlier real one.
     expect(dotenvValue("GATEWAY_TOKEN=live\nGATEWAY_TOKEN= #retired\n", "GATEWAY_TOKEN")).toBe("");
+  });
+});
+
+describe("gatherLessons", () => {
+  const found = (text: string) => ({ content: [{ type: "text", text }] });
+
+  it("uses the newest-lessons tool when the server has it, and asks nothing else", async () => {
+    const calls: string[] = [];
+    const result = await gatherLessons(async (name) => {
+      calls.push(name);
+      // The newest-lessons tool's format: no relevance, just category and date.
+      return found(
+        "#55 [new_info 2026-12-01]\nPin the Node version before building.\n\n" +
+          "#40 [mistake 2026-11-27]\nCheck the branch before deploying.",
+      );
+    });
+    expect(calls).toEqual(["mcp.corpus.corpus_recent"]);
+    expect(result.items.map((item) => [item.id, item.detail])).toEqual([
+      ["lessons:55", "2026-12-01 · new info"],
+      ["lessons:40", "2026-11-27 · mistake"],
+    ]);
+    expect(result).not.toHaveProperty("note");
+  });
+
+  it("falls back to searching by kind of work when the server has no such tool", async () => {
+    const calls: string[] = [];
+    const result = await gatherLessons(async (name) => {
+      calls.push(name);
+      if (name === "mcp.corpus.corpus_recent") throw new Error("Unknown tool");
+      return found("#12 [new_info relevance 0.72 2026-08-31]\nRun the targeted tests first.");
+    });
+    expect(calls[0]).toBe("mcp.corpus.corpus_recent");
+    expect(calls.slice(1).every((name) => name === "mcp.corpus.corpus_search")).toBe(true);
+    expect(calls.length).toBeGreaterThan(1);
+    expect(result.items.map((item) => item.id)).toEqual(["lessons:12"]);
+    // The reader says these are the most recent among relevant lessons, not the newest overall.
+    expect(result.note).toMatch(/relevant/i);
+  });
+
+  it("treats every search coming back empty as unavailable, not as an empty corpus", async () => {
+    await expect(
+      gatherLessons(async (name) => {
+        if (name === "mcp.corpus.corpus_recent") throw new Error("Unknown tool");
+        return found("No relevant lessons in the corpus for that task.");
+      }),
+    ).rejects.toThrow("lessons unavailable");
+  });
+
+  it("fails only when neither way works", async () => {
+    await expect(
+      gatherLessons(async () => {
+        throw new Error("down");
+      }),
+    ).rejects.toThrow("lessons unavailable");
   });
 });

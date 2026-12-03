@@ -69,11 +69,12 @@ export async function srcosCredentials(file: string) {
 
 async function readTool(
   credentials: { origin: string; token: string },
-  name: "task_list" | "knowledge_search" | "mcp.corpus.corpus_search",
+  name: "task_list" | "knowledge_search" | "mcp.corpus.corpus_search" | "mcp.corpus.corpus_recent",
   args:
     | { status: (typeof openStatuses)[number]; limit: number }
     | { query: "Mission Control" }
-    | { task: string; limit: number },
+    | { task: string; limit: number }
+    | { limit: number },
 ): Promise<unknown> {
   const payload = JSON.stringify({
     jsonrpc: "2.0",
@@ -189,7 +190,8 @@ const lessonTasks = [
   "servers, infrastructure and credentials",
   "writing messages, documents and outreach",
 ];
-const lessonRow = /^#(\d+) \[([a-z_]+) relevance [\d.]+ (\d{4}-\d{2}-\d{2})\]\n([\s\S]+)$/;
+// Both result formats: a search carries "relevance N", the newest-lessons list does not.
+const lessonRow = /^#(\d+) \[([a-z_]+)(?: relevance [\d.]+)? (\d{4}-\d{2}-\d{2})\]\n([\s\S]+)$/;
 
 /** Corpus search results as Mission Control items: each lesson once, with its date, newest first. */
 export function lessonItems(
@@ -223,22 +225,45 @@ export function lessonItems(
 }
 
 /** Recent lessons from the learning corpus, read through the same SRCOS connection as tasks. */
-export async function readLessons(credentialFile: string) {
-  const credentials = await srcosCredentials(credentialFile);
+type LessonTool = "mcp.corpus.corpus_recent" | "mcp.corpus.corpus_search";
+
+/**
+ * The newest lessons when the server offers a tool for that; otherwise the most recent among
+ * lessons relevant to recurring kinds of work, which is all a search-only server can give.
+ */
+export async function gatherLessons(
+  call: (
+    name: LessonTool,
+    args: { limit: number } | { task: string; limit: number },
+  ) => Promise<unknown>,
+) {
+  const newest = await call("mcp.corpus.corpus_recent", { limit: lessonLimit }).then(
+    (value) => lessonItems([value]),
+    () => [],
+  );
+  if (newest.length > 0) return { items: newest };
   const reads = await Promise.allSettled(
-    lessonTasks.map((task) =>
-      readTool(credentials, "mcp.corpus.corpus_search", { task, limit: 10 }),
-    ),
+    lessonTasks.map((task) => call("mcp.corpus.corpus_search", { task, limit: 10 })),
   );
   const results = reads.flatMap((read) => (read.status === "fulfilled" ? [read.value] : []));
-  if (results.length === 0) throw new Error("SRCOS lessons unavailable");
+  const items = lessonItems(results);
+  // Five broad searches finding nothing means the corpus did not answer, not that it is empty:
+  // its search returns an empty result when a dependency is down.
+  if (items.length === 0) throw new Error("SRCOS lessons unavailable");
   return {
-    items: lessonItems(results),
-    ...(results.length < reads.length && {
-      partial: true,
-      note: "Some lesson searches failed; showing the rest.",
-    }),
+    items,
+    partial: results.length < reads.length,
+    note:
+      results.length < reads.length
+        ? "Some lesson searches failed; showing the most recent relevant lessons from the rest."
+        : "Most recent among lessons relevant to common work; this server cannot list the newest.",
   };
+}
+
+/** Lessons from the learning corpus, read through the same SRCOS connection as tasks. */
+export async function readLessons(credentialFile: string) {
+  const credentials = await srcosCredentials(credentialFile);
+  return gatherLessons((name, args) => readTool(credentials, name, args));
 }
 
 export async function readSrcos(credentialFile: string, tenantId: string) {
