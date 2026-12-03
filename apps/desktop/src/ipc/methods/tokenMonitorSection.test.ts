@@ -221,6 +221,21 @@ describe("the Screddy accounts cards", () => {
     expect(
       read({ nativeRows: [], file: { ...file, accounts: [pools] } }).windows.map((w) => w.label),
     ).toEqual(["Cursor TMN · Cursor Models", "Cursor TMN · API Models", "Cursor TMN · Weekly"]);
+    const labels = (...names: string[]) =>
+      read({
+        nativeRows: [],
+        file: {
+          ...file,
+          accounts: [
+            {
+              ...pools,
+              windows: names.map((label) => ({ kind: "monthly", label, usedPercent: 69 })),
+            },
+          ],
+        },
+      }).windows.map((w) => w.label);
+    expect(labels(" overall ", "Cursor Models")).toEqual(["Cursor TMN · Cursor Models"]);
+    expect(labels("Overall", " ")).toEqual(["Cursor TMN · Overall"]);
     const devin = {
       ...account("Devin", "", 1),
       provider: "devin",

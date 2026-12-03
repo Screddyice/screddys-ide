@@ -182,15 +182,17 @@ function screddyAccountsReading({ file, nativeRows, moduleId, now }) {
     .flatMap((account) => {
       // Cursor's Overall often repeats a named pool; drop only that repeat.
       const all = Array.isArray(account.windows) ? account.windows : [];
+      const isOverall = (window) => accountText(window?.label)?.toLowerCase() === "overall";
       const repeatsNamedPool = (window) =>
         moduleId === "cursor" &&
-        window?.label === "Overall" &&
+        isOverall(window) &&
         all.some(
           (other) =>
-            other?.label !== "Overall" &&
-            other?.kind === window.kind &&
-            other?.usedPercent === window.usedPercent &&
-            other?.resetsAt === window.resetsAt,
+            accountText(other?.label) !== null &&
+            !isOverall(other) &&
+            other.kind === window.kind &&
+            other.usedPercent === window.usedPercent &&
+            other.resetsAt === window.resetsAt,
         );
       return all.flatMap((window) => {
         if (repeatsNamedPool(window)) return [];
