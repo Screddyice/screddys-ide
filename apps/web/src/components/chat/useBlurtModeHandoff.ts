@@ -32,7 +32,8 @@ export function useBlurtModeHandoff({
   readonly onTurnEnd?: () => void;
   readonly runs: readonly OrchestrationV2Run[];
   readonly messages: readonly OrchestrationV2ConversationMessage[];
-  readonly onSend: (messageId: MessageId, text: string) => Promise<void>;
+  /** Starts a turn, or answers by itself with words for Blurt to say. */
+  readonly onSend: (messageId: MessageId, text: string) => Promise<void | { spoken: string }>;
 }) {
   const bridge = typeof window === "undefined" ? undefined : window.desktopBridge;
   const open = bridge?.openBlurtModeHandoff;
@@ -41,6 +42,7 @@ export function useBlurtModeHandoff({
   const session = useRef<string | null>(null);
   const connecting = useRef(false);
   const unmounted = useRef(false);
+  const replying = useRef(false);
   const retry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [ready, setReady] = useState(true);
   const [pending, setPending] = useState<{
@@ -81,7 +83,17 @@ export function useBlurtModeHandoff({
       const messageId = newMessageId();
       setPending({ turn: result.turn, id: messageId, accepted: false });
       try {
-        await onSend(messageId, result.request);
+        const answered = await onSend(messageId, result.request);
+        if (answered) {
+          setPending(null);
+          await Promise.resolve()
+            .then(() =>
+              turn({ id, request: { action: "reply", turn: result.turn, text: answered.spoken } }),
+            )
+            .catch(() => {});
+          onTurnEnd?.();
+          continue;
+        }
       } catch {
         setPending(null);
         await Promise.resolve()
@@ -107,9 +119,15 @@ export function useBlurtModeHandoff({
             turn: owed.turn,
             ...(outcome.text ? { text: outcome.text } : {}),
           };
+    replying.current = true;
     await Promise.resolve()
       .then(() => turn({ id, request }))
       .catch(() => {});
+    replying.current = false;
+    if (unmounted.current) {
+      drop(id);
+      return;
+    }
     void waitForRequest(id);
     onTurnEnd?.();
   });
@@ -140,7 +158,8 @@ export function useBlurtModeHandoff({
     unmounted.current = false;
     return () => {
       unmounted.current = true;
-      drop(session.current);
+      // Leaving the chat must not cut off the answer Blurt is speaking.
+      if (!replying.current) drop(session.current);
     };
   }, [drop]);
 
