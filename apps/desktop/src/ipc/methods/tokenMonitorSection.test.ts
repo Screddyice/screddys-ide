@@ -214,7 +214,11 @@ describe("the Screddy accounts cards", () => {
         file: { ...file, accounts: grouped },
       }).windows.map((w) => w.label);
     expect(labels("work")).toEqual(["Cursor TMN · Weekly", "Grok TMN · Weekly"]);
-    expect(labels("personal")).toEqual(["Cursor Personal · Weekly", "Grok · Weekly"]);
+    expect(labels("personal")).toEqual([
+      "Cursor Personal · Weekly",
+      "Grok · Weekly",
+      "No email · Weekly",
+    ]);
     const personalOnly = { ...file, accounts: [account("Cursor Personal", "me@gmail.com", 5)] };
     expect(read({ moduleId: "work", file: personalOnly }).status).toBe("notConfigured");
   });

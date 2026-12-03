@@ -162,11 +162,10 @@ const personalMailDomains = new Set([
   "yahoo.com",
   "proton.me",
 ]);
-/** "personal" for a consumer mailbox, "work" for any other address, null without one. */
+/** "work" for a company address; a consumer mailbox or no address is "personal". */
 const accountOwner = (email) => {
   const domain = accountText(email)?.toLowerCase().split("@")[1];
-  if (!domain) return null;
-  return personalMailDomains.has(domain) ? "personal" : "work";
+  return !domain || personalMailDomains.has(domain) ? "personal" : "work";
 };
 const accountsMaxAgeMs = 15 * 60 * 1000;
 // Token Monitor's window kinds. Screddy's "other" has no honest match, so it is left out.
