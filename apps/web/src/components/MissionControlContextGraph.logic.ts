@@ -20,7 +20,10 @@ export interface ContextGraphInput {
     readonly environmentId: string;
     readonly threadId: string;
   }>;
-  readonly items: ReadonlyArray<SourcedRecord & { readonly url: string | null }>;
+  /** `date` is set for lessons, which are dated context and not work to do. */
+  readonly items: ReadonlyArray<
+    SourcedRecord & { readonly url: string | null; readonly date?: string }
+  >;
   /** Agents running outside Screddy. */
   readonly agents: readonly SourcedRecord[];
   readonly environments: ReadonlyArray<{ readonly id: string; readonly label: string }>;
@@ -58,7 +61,14 @@ export interface ContextGraph {
   readonly summary: string;
 }
 
-export const CONTEXT_LIMITS = { projects: 24, threads: 60, items: 40, agents: 20 } as const;
+export const CONTEXT_LIMITS = {
+  projects: 24,
+  threads: 60,
+  items: 40,
+  agents: 20,
+  lessons: 12,
+} as const;
+const LESSONS = "lessons";
 const MAX_MACHINES = 8;
 
 const SHELL = { 1: 0.45, 2: 0.82, 3: 0.97 } as const;
@@ -66,6 +76,7 @@ const MAX_TOPICS = 8;
 const GOLDEN = Math.PI * (3 - Math.sqrt(5));
 
 const sourceLabels: Record<string, string> = {
+  lessons: "Lessons",
   nebos: "NEBOS",
   srcos: "SRCOS",
   context: "Team context",
@@ -173,7 +184,14 @@ export function buildContextGraph(input: ContextGraphInput): ContextGraph {
 
   const projects = input.projects.slice(0, CONTEXT_LIMITS.projects);
   const threads = input.threads.slice(0, CONTEXT_LIMITS.threads);
-  const items = input.items.slice(0, CONTEXT_LIMITS.items);
+  // Lessons ride alongside the priorities, so a full priority list cannot push them off the map.
+  const priorityItems = input.items
+    .filter((item) => item.source !== LESSONS)
+    .slice(0, CONTEXT_LIMITS.items);
+  const lessonItems = input.items
+    .filter((item) => item.source === LESSONS)
+    .slice(0, CONTEXT_LIMITS.lessons);
+  const items = [...priorityItems, ...lessonItems];
   const agents = input.agents.slice(0, CONTEXT_LIMITS.agents);
 
   // A word that already names an agent or source is that node, not a separate topic.
@@ -275,7 +293,16 @@ export function buildContextGraph(input: ContextGraphInput): ContextGraph {
       const source = add(`source:${item.source}`, label, "Source", 2, priorities);
       const target = item.url ? ({ kind: "url", url: item.url } as const) : undefined;
       const home = focusesFor(item.title, item.source, item.source)[0] ?? source;
-      const node = add(`item:${item.id}`, item.title, `${label} priority`, 3, home, target);
+      const lesson = item.source === LESSONS;
+      const node = add(
+        `item:${item.id}`,
+        // A lesson's date is part of what it says: it leads the label wherever the lesson shows.
+        lesson && item.date ? `${item.date} · ${item.title}` : item.title,
+        lesson ? "Lesson" : `${label} priority`,
+        3,
+        home,
+        target,
+      );
       link(node, source);
       linkTopics(node, item.title, item.source, item.source);
     }
@@ -286,7 +313,8 @@ export function buildContextGraph(input: ContextGraphInput): ContextGraph {
     plural(projects.length, "project"),
     plural(threads.length, "thread"),
     plural(agents.length, "outside run"),
-    plural(items.length, "priority"),
+    plural(priorityItems.length, "priority"),
+    ...(lessonItems.length > 0 ? [plural(lessonItems.length, "lesson")] : []),
     plural(sources, "source"),
   ]
     .filter((part) => !part.startsWith("0 "))

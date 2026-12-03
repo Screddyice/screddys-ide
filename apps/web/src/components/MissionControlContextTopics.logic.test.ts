@@ -228,3 +228,38 @@ it("lets a focus collect whole sources, so Tasks can be every Linear and Google 
   // By source, not by wording: the email that merely mentions a task stays out.
   expect(under.toSorted()).toEqual(["Call the bank", "Ship the release"]);
 });
+
+it("shows lessons on the map with their dates, apart from priorities", () => {
+  const priorities = Array.from({ length: 45 }, (_, index) => ({
+    id: `l${index}`,
+    title: `Priority ${index}`,
+    source: "linear",
+    url: null,
+  }));
+  const lessons = buildContextGraph({
+    ...input,
+    items: [
+      ...priorities,
+      {
+        id: "lessons:9",
+        title: "Check the branch before deploying.",
+        source: "lessons",
+        url: null,
+        date: "2026-11-27",
+      },
+    ],
+    focuses: [{ name: "Lessons Learned", keywords: [], sources: ["lessons"] }],
+  });
+  const lesson = lessons.nodes.find((node) => node.id === "item:lessons:9");
+  // Kept even though priorities alone fill the map's limit, and labelled with its date.
+  expect(lesson).toMatchObject({
+    label: "2026-11-27 · Check the branch before deploying.",
+    kind: "Lesson",
+  });
+  expect(lessons.summary).toContain("40 priorities");
+  expect(lessons.summary).toContain("1 lesson");
+  const chip = contextTopics(lessons).find((entry) => entry.label === "Lessons Learned");
+  expect(
+    (contextTopicDetail(lessons, chip?.index ?? -1)?.entries ?? []).map((entry) => entry.label),
+  ).toEqual(["2026-11-27 · Check the branch before deploying."]);
+});

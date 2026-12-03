@@ -37,8 +37,11 @@ async function srcosCredentials(file: string) {
 
 async function readTool(
   credentials: { origin: string; token: string },
-  name: "task_list" | "knowledge_search",
-  args: { status: (typeof openStatuses)[number]; limit: number } | { query: "Mission Control" },
+  name: "task_list" | "knowledge_search" | "mcp_corpus_corpus_search",
+  args:
+    | { status: (typeof openStatuses)[number]; limit: number }
+    | { query: "Mission Control" }
+    | { task: string; limit: number },
 ): Promise<unknown> {
   const payload = JSON.stringify({
     jsonrpc: "2.0",
@@ -142,6 +145,68 @@ export function srcosItems(
       },
     ];
   });
+}
+
+const lessonLimit = 12;
+// The corpus answers "what applies to this task", not "what is newest", so ask about the kinds
+// of work that recur and keep the most recent lessons across the answers.
+const lessonTasks = [
+  "deploying and releasing software",
+  "writing, testing and reviewing code changes",
+  "git branches, pull requests and merging",
+  "servers, infrastructure and credentials",
+  "writing messages, documents and outreach",
+];
+const lessonRow = /^#(\d+) \[([a-z_]+) relevance [\d.]+ (\d{4}-\d{2}-\d{2})\]\n([\s\S]+)$/;
+
+/** Corpus search results as Mission Control items: each lesson once, with its date, newest first. */
+export function lessonItems(
+  results: readonly unknown[],
+  limit = lessonLimit,
+): MissionControlItem[] {
+  const lessons = new Map<string, MissionControlItem>();
+  for (const result of results) {
+    const content = obj(result).content;
+    const text = Array.isArray(content) ? str(obj(content[0]).text) : "";
+    for (const block of text.split(/\n\n(?=#\d+ \[)/)) {
+      const [, id, kind, date, body] = lessonRow.exec(block.trim()) ?? [];
+      const title = plain(body, 220);
+      if (!id || !kind || !date || !title || lessons.has(id)) continue;
+      lessons.set(id, {
+        id: `lessons:${id}`,
+        source: "lessons",
+        account: "Personal",
+        title,
+        detail: `${date} · ${kind.replaceAll("_", " ")}`,
+        url: null,
+        activity: `${date}T00:00:00.000Z`,
+        due: null,
+        urgency: "normal",
+      });
+    }
+  }
+  return [...lessons.values()]
+    .toSorted((a, b) => b.activity.localeCompare(a.activity))
+    .slice(0, limit);
+}
+
+/** Recent lessons from the learning corpus, read through the same SRCOS connection as tasks. */
+export async function readLessons(credentialFile: string) {
+  const credentials = await srcosCredentials(credentialFile);
+  const reads = await Promise.allSettled(
+    lessonTasks.map((task) =>
+      readTool(credentials, "mcp_corpus_corpus_search", { task, limit: 10 }),
+    ),
+  );
+  const results = reads.flatMap((read) => (read.status === "fulfilled" ? [read.value] : []));
+  if (results.length === 0) throw new Error("SRCOS lessons unavailable");
+  return {
+    items: lessonItems(results),
+    ...(results.length < reads.length && {
+      partial: true,
+      note: "Some lesson searches failed; showing the rest.",
+    }),
+  };
 }
 
 export async function readSrcos(credentialFile: string, tenantId: string) {

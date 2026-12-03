@@ -44,6 +44,8 @@ The bar at the top of Mission Control shows today's total tokens and the current
 
 To connect SRCOS, set `srcosTenant` and the absolute path `srcosCredentialFile`. Store the HTTPS `origin` and access `token` together in that separate JSON file with owner-only permissions (`chmod 600`).
 
+With `srcosCredentialFile` set, Mission Control also reads lessons from your learning corpus through the same connection (`srcosTenant` is not needed for this). The corpus answers "what applies to this kind of work", not "what is newest", so Screddy asks about five recurring kinds of work and keeps the twelve most recent lessons across the answers. Each lesson shows on the Context map with its date in front, as `2026-11-27 · Check the branch before deploying.`, and never takes a row in the priority list. To gather them under one chip, give a focus `"sources": ["lessons"]`.
+
 Mission Control routes and prioritizes tasks locally by default. Enter your own OpenRouter API key in the optional JEV onboarding step, or set it up later under **Settings → General → Mission Control**. Screddy verifies JEV and stores the key in encrypted desktop storage. An independently configured `jevCommand` remains available when a saved OpenRouter key is absent. To show Cursor Cloud activity in Screddy, set `cursorCloud` to `true` and supply `CURSOR_API_KEY` to the desktop process through its environment.
 
 ## Automations
