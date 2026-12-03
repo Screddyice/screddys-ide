@@ -36,7 +36,8 @@ export function BlurtVoiceButton({
   const switchBlurtMode = bridge?.switchBlurtMode;
   const [on, setOn] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useBlurtModeHandoff({ canStart, runs, messages, onSend });
+  // Follows Blurt mode switched in Blurt itself (its X, a shortcut, Home).
+  useBlurtModeHandoff({ canStart, runs, messages, onSend, onModeChange: setOn });
 
   const apply = useStableCallback(async (next: boolean | undefined, fromShortcut?: boolean) => {
     if (!switchBlurtMode) return;
