@@ -64,10 +64,10 @@ it("names the open threads and the most recently used ones", () => {
 it("files the names under the home folder when the IDE's data lives in the usual place", () => {
   expect(
     memoryCwd({
-      keybindingsConfigPath: "/Users/shawn/.screddys-ide/userdata/keybindings.json",
-      cwd: "/Users/shawn/projects/SRC",
+      keybindingsConfigPath: "/accounts/example/.screddys-ide/userdata/keybindings.json",
+      cwd: "/accounts/example/work",
     }),
-  ).toBe("/Users/shawn");
+  ).toBe("/accounts/example");
   // Data kept elsewhere: fall back to where the server runs.
   expect(memoryCwd({ keybindingsConfigPath: "/srv/ide/keybindings.json", cwd: "/srv/work" })).toBe(
     "/srv/work",
