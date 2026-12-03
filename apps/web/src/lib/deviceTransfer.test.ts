@@ -3,6 +3,7 @@ import { expect, it } from "vite-plus/test";
 
 import {
   deviceTransferPrompt,
+  parseDeviceTransferPrompt,
   deviceTransferSetupTargets,
   pickDeviceTransferSetupTarget,
   deviceTransferTargets,
@@ -135,4 +136,34 @@ it("offers paired machines that lack the project for setup, and never the ones t
   // A machine that already has the project is a transfer target, not a setup target.
   expect(pickDeviceTransferSetupTarget("transfer-setup:cloud", setup)).toBeNull();
   expect(pickDeviceTransferSetupTarget("transfer:laptop", setup)).toBeNull();
+});
+
+it("recognises a sent transfer message, so the thread can show the completed card", () => {
+  const input = {
+    sourceLabel: "Shawn's Mac: studio",
+    title: 'Fix the "voice" button',
+    branchState: "pushed" as const,
+    uncommitted: true,
+  };
+  expect(
+    parseDeviceTransferPrompt(deviceTransferPrompt({ ...input, branch: "fix/voice" })),
+  ).toEqual({
+    sourceLabel: "Shawn's Mac: studio",
+    title: 'Fix the "voice" button',
+    branch: "fix/voice",
+  });
+  expect(parseDeviceTransferPrompt(deviceTransferPrompt({ ...input, branch: null }))).toEqual({
+    sourceLabel: "Shawn's Mac: studio",
+    title: 'Fix the "voice" button',
+    branch: null,
+  });
+  // Text the user added after the opening line does not hide the card.
+  expect(
+    parseDeviceTransferPrompt(
+      `${deviceTransferPrompt({ ...input, branch: null })} Also run the tests.`,
+    ),
+  )?.toMatchObject({ sourceLabel: "Shawn's Mac: studio" });
+  // An ordinary message that merely mentions a transfer is not one.
+  expect(parseDeviceTransferPrompt("Device Transfer from my Mac was slow today")).toBeNull();
+  expect(parseDeviceTransferPrompt("Please continue the attached thread")).toBeNull();
 });

@@ -58,6 +58,8 @@ A thread's menu (right-click it in the sidebar, or use the menu in the chat head
 2. **Put the project there.** A paired machine that does not have the thread's project yet shows as **Set up on <machine>…**. It opens the add-project dialog for that machine, which clones the project and copies only the env files you tick.
 3. **Continue.** A machine that has the project shows by name. Picking it opens a new draft there, in the same project and on the same branch, with the original thread attached as history and a short message asking the agent to read it, check that its checkout is on that branch with the latest commits, and carry on. Nothing runs until you send it, so you can edit the message first. The original thread stays where it is.
 
+Once you send that first message, the new thread shows a card above it: **The Device Transfer is complete**, with the machine it came from, the branch and the original thread's name.
+
 If the branch on the first machine has commits that are not pushed yet, they are pushed first. That only happens while the first machine's checkout is still on the thread's branch; if it has moved to another branch, nothing is pushed and the message says the branch could not be checked. Uncommitted changes are never committed for you: the message says they stayed behind.
 
 It does not yet carry uncommitted changes across or move a thread when the first machine is switched off. The history is read from the first machine when you send, so that machine has to be reachable at that moment.
