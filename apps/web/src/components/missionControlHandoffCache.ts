@@ -37,3 +37,14 @@ export function mergeHandoffs<Route>(
   }
   return next;
 }
+
+/** Drops recommendations for rows no longer on screen. Returns the same map when none left. */
+export function pruneHandoffs<Route>(
+  cache: ReadonlyMap<string, Route>,
+  keys: ReadonlyArray<string>,
+): ReadonlyMap<string, Route> {
+  const shown = new Set(keys);
+  return [...cache.keys()].every((key) => shown.has(key))
+    ? cache
+    : mergeHandoffs(cache, keys, new Map());
+}

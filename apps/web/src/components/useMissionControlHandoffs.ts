@@ -6,7 +6,12 @@ import type {
 } from "@t3tools/contracts";
 import { useEffect, useState } from "react";
 
-import { handoffKey, mergeHandoffs, missingHandoffKeys } from "./missionControlHandoffCache";
+import {
+  handoffKey,
+  mergeHandoffs,
+  missingHandoffKeys,
+  pruneHandoffs,
+} from "./missionControlHandoffCache";
 
 const UNAVAILABLE: MissionControlHandoff = { kind: "unavailable" };
 
@@ -21,7 +26,17 @@ export function useMissionControlHandoffs(
   const route = bridge?.routeMissionControlItems;
   const keys = items.map(handoffKey);
   const [cache, setCache] = useState<ReadonlyMap<string, MissionControlHandoff>>(() => new Map());
+  // Lookups that failed for the rows shown right now. They are not kept as answers, so the next
+  // change to the list tries them again.
+  const [failed, setFailed] = useState<{ shown: string; keys: ReadonlySet<string> }>();
   const shown = JSON.stringify(keys);
+  // When the rows change, forget the ones that left, also when nothing new arrived, so a returning
+  // row is looked up again. Adjusted while rendering, as React allows for state derived from props.
+  const [pruned, setPruned] = useState(shown);
+  if (pruned !== shown) {
+    setPruned(shown);
+    setCache(pruneHandoffs(cache, keys));
+  }
   const missing = JSON.stringify(missingHandoffKeys(keys, cache));
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Fetches recommendations for the rows on screen that do not have one yet.
@@ -38,18 +53,28 @@ export function useMissionControlHandoffs(
       batches.map((batch) =>
         route(batch).then(
           (routes) => batch.map((_, index) => routes[index] ?? UNAVAILABLE),
-          () => batch.map(() => UNAVAILABLE),
+          () => batch.map(() => null),
         ),
       ),
     ).then((routes) => {
       if (!active) return;
-      const fetched = new Map(routes.flat().map((handoff, index) => [wanted[index]!, handoff]));
+      const answers = routes.flat();
+      const fetched = new Map(
+        answers.flatMap((handoff, index) => (handoff ? [[wanted[index]!, handoff] as const] : [])),
+      );
       setCache((previous) => mergeHandoffs(previous, visible, fetched));
+      setFailed({
+        shown,
+        keys: new Set(wanted.filter((_, index) => answers[index] === null)),
+      });
     });
     return () => {
       active = false;
     };
   }, [shown, missing, route]);
 
-  return keys.map((key) => cache.get(key));
+  return keys.map(
+    (key) =>
+      cache.get(key) ?? (failed?.shown === shown && failed.keys.has(key) ? UNAVAILABLE : undefined),
+  );
 }
