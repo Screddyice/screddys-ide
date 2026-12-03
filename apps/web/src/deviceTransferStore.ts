@@ -73,6 +73,14 @@ export function markTransferSent(
   );
 }
 
+/** A destination that can be looked up right now but is not yet saved as sent. */
+export function unconfirmedSeenDestination(
+  destinations: ReadonlyArray<ThreadTransfer>,
+  exists: (destination: ThreadTransfer) => boolean,
+): ThreadTransfer | undefined {
+  return destinations.find((destination) => !destination.sent && exists(destination));
+}
+
 /** The newest destination that became a real thread; an unsent draft never counts. */
 export function transferDestination(
   destinations: ReadonlyArray<ThreadTransfer>,

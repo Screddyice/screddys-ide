@@ -7,6 +7,7 @@ import {
   parseTransfers,
   rememberTransfer,
   transferDestination,
+  unconfirmedSeenDestination,
 } from "./deviceTransferStore";
 
 const move = (thread: string) => ({
@@ -95,4 +96,22 @@ it("never forgets a destination once it has been seen as a thread, even while it
   expect(transferDestination(transfers["mac:t1"] ?? [], () => false)?.threadId).toBe("sent");
   // The flag survives being saved and loaded.
   expect(parseTransfers(JSON.parse(JSON.stringify(transfers)))["mac:t1"]?.[2]?.sent).toBe(true);
+});
+
+it("saves a destination it sees from the original thread, so the notice outlives a disconnect", () => {
+  // Saved before destinations carried a "sent" mark, as existing installs have them.
+  let transfers = parseTransfers({
+    "mac:t1": [{ environmentId: "cloud", threadId: "done", label: "Cloud box" }],
+  });
+  const destinations = () => transfers["mac:t1"] ?? [];
+  // Opening the original thread while the destination is reachable finds it by lookup.
+  const seen = unconfirmedSeenDestination(destinations(), () => true);
+  expect(seen?.threadId).toBe("done");
+  if (seen) transfers = markTransferSent(transfers, seen.environmentId, seen.threadId);
+  // Nothing left to save, so the view does not write again.
+  expect(unconfirmedSeenDestination(destinations(), () => true)).toBeUndefined();
+  // The destination then disconnects before anything else happens: the notice still has it.
+  expect(transferDestination(destinations(), () => false)?.threadId).toBe("done");
+  // A destination that cannot be looked up is never marked.
+  expect(unconfirmedSeenDestination([move("draft")], () => false)).toBeUndefined();
 });
