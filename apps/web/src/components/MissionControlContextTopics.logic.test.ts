@@ -2,6 +2,7 @@ import { expect, it } from "vite-plus/test";
 
 import {
   buildContextGraph,
+  shownPriorities,
   readableName,
   titleTopics,
   type ContextGraphInput,
@@ -262,4 +263,30 @@ it("shows lessons on the map with their dates, apart from priorities", () => {
   expect(
     (contextTopicDetail(lessons, chip?.index ?? -1)?.entries ?? []).map((entry) => entry.label),
   ).toEqual(["2026-11-27 · Check the branch before deploying."]);
+});
+
+it("shows health days on the map under their focus, and keeps them out of the priorities", () => {
+  const graph = buildContextGraph({
+    ...input,
+    items: [
+      {
+        id: "health:2026-10-31",
+        title: "10,456 steps",
+        source: "health",
+        url: null,
+        date: "2026-10-31",
+      },
+      { id: "l1", title: "Ship the release", source: "linear", url: null },
+    ],
+    focuses: [{ name: "Physical Health", keywords: [], sources: ["health"] }],
+  });
+  expect(graph.nodes.find((node) => node.id === "item:health:2026-10-31")).toMatchObject({
+    label: "2026-10-31 · 10,456 steps",
+    kind: "Health reading",
+  });
+  expect(graph.summary).toContain("1 priority");
+  expect(graph.summary).toContain("1 health day");
+  expect(
+    shownPriorities([{ source: "health" }, { source: "lessons" }, { source: "linear" }]),
+  ).toEqual([{ source: "linear" }]);
 });

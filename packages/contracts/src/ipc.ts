@@ -1045,6 +1045,8 @@ const MissionControlSourceSchema = Schema.Literals([
   "context",
   // Lessons from the learning corpus: context for the map, never a row in the priority list.
   "lessons",
+  // Readings from the user's own health store: shown on the map, never shared or listed as work.
+  "health",
 ]);
 export const MissionControlPriorityFilterSchema = Schema.Literals([
   "all",

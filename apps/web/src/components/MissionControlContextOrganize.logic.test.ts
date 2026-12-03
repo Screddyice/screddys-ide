@@ -173,3 +173,15 @@ it("does not give an unnamed machine a name a real machine already has", () => {
   expect(prompt).toContain("screddys-ide (machine 2)\n- Fix the build (Claude)");
   expect(prompt.match(/screddys-ide \(machine 1\)/g)).toHaveLength(1);
 });
+
+it("never puts health readings in the draft for Grok", () => {
+  const prompt = contextOrganizePrompt({
+    ...input,
+    items: [
+      { id: "health:2026-10-31", title: "10,456 steps · 9 flights", source: "health", url: null },
+      { id: "i1", title: "Ship Device Transfer", source: "Linear", url: null },
+    ],
+  });
+  expect(prompt).toContain("Ship Device Transfer");
+  expect(prompt).not.toMatch(/10,456|flights|health/i);
+});

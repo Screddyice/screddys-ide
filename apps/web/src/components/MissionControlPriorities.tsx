@@ -29,6 +29,7 @@ const labels = {
   tasks: "Google Tasks",
   context: "Team context",
   lessons: "Lessons",
+  health: "Health",
 } as const;
 
 const filters = [
@@ -216,8 +217,9 @@ export function MissionControlPriorities() {
   const scope = missionControlPrioritySources[filter];
   const displayed = (current?.items ?? []).filter(
     (item) =>
-      // Lessons are context for the map, not work to do, so they never take a row here.
+      // Lessons and health readings are context for the map, not work to do: no row here.
       item.source !== "lessons" &&
+      item.source !== "health" &&
       (account || scope.includes(item.source)) &&
       ((account && !replies) || resolved.get(item.id) !== item.activity),
   );
