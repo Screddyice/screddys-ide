@@ -198,7 +198,7 @@ async function launchBlurt(signal: AbortSignal) {
   });
 }
 
-async function openConnection(signal: AbortSignal) {
+export async function openConnection(signal: AbortSignal) {
   // `open` on a running Blurt makes it show its window, so a running one is used as it is.
   const running = runningBlurtEndpoint();
   if (running && (await blurtListening(running.path))) return running;

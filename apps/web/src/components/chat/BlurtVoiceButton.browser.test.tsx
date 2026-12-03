@@ -37,6 +37,36 @@ it("turns Blurt mode on and off in the Blurt app, and shows that it is on", asyn
   }
 });
 
+it("keeps every pane's button showing the one Blurt mode", async () => {
+  const originalBridge = window.desktopBridge;
+  const platform = Object.getOwnPropertyDescriptor(navigator, "platform");
+  window.desktopBridge = {
+    ...originalBridge,
+    switchBlurtMode: vi
+      .fn<NonNullable<DesktopBridge["switchBlurtMode"]>>()
+      .mockImplementation(async (on) => ({ on: on ?? false })),
+    openBlurtModeHandoff: vi.fn().mockResolvedValue({ error: "Blurt is not running." }),
+  } as DesktopBridge;
+  Object.defineProperty(navigator, "platform", { configurable: true, value: "MacIntel" });
+  try {
+    await using screen = await render(
+      <div>
+        <BlurtVoiceButton canStart runs={[]} messages={[]} onSend={vi.fn()} />
+        <BlurtVoiceButton canStart splitPane runs={[]} messages={[]} onSend={vi.fn()} />
+      </div>,
+    );
+    await screen.getByRole("button", { name: "Turn on Blurt mode" }).first().click();
+    await expect
+      .element(screen.getByRole("button", { name: "Turn off Blurt mode" }).nth(1))
+      .toBeVisible();
+  } finally {
+    if (originalBridge) window.desktopBridge = originalBridge;
+    else Reflect.deleteProperty(window, "desktopBridge");
+    if (platform) Object.defineProperty(navigator, "platform", platform);
+    else Reflect.deleteProperty(navigator, "platform");
+  }
+});
+
 it("says why when Blurt mode cannot turn on", async () => {
   const originalBridge = window.desktopBridge;
   const platform = Object.getOwnPropertyDescriptor(navigator, "platform");
