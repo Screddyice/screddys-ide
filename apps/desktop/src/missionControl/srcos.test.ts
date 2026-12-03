@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import { routeItems } from "./handoff.ts";
-import { lessonItems, srcosItems } from "./srcos.ts";
+import { lessonItems, srcosCredentials, srcosItems } from "./srcos.ts";
 
 const task = {
   id: "task-1",
@@ -132,5 +132,83 @@ describe("lessonItems", () => {
 
   it("ignores anything that is not a dated lesson", () => {
     expect(lessonItems([found("#x [bad]\nnope"), { content: "wrong" }, null], 5)).toEqual([]);
+  });
+});
+
+describe("srcosCredentials", () => {
+  const withFiles = async (
+    files: Record<string, { contents: string; mode?: number }>,
+    run: (dir: string) => Promise<void>,
+  ) => {
+    const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "srcos-credentials-"));
+    try {
+      for (const [name, file] of Object.entries(files)) {
+        await NodeFSP.writeFile(NodePath.join(dir, name), file.contents, {
+          mode: file.mode ?? 0o600,
+        });
+      }
+      await run(dir);
+    } finally {
+      await NodeFSP.rm(dir, { recursive: true, force: true });
+    }
+  };
+  const origin = "https://workspace.example.test";
+
+  it("reads a token kept in the credential file", async () => {
+    await withFiles(
+      { "c.json": { contents: JSON.stringify({ origin, token: "abc" }) } },
+      async (dir) => {
+        expect(await srcosCredentials(NodePath.join(dir, "c.json"))).toEqual({
+          origin,
+          token: "abc",
+        });
+      },
+    );
+  });
+
+  it("reads a token from an owner-only dotenv file the credential file names", async () => {
+    await withFiles(
+      { ".env": { contents: 'OTHER=1\nexport GATEWAY_TOKEN="from-env"\n' } },
+      async (dir) => {
+        const file = NodePath.join(dir, "c.json");
+        await NodeFSP.writeFile(
+          file,
+          JSON.stringify({
+            origin,
+            tokenEnvFile: NodePath.join(dir, ".env"),
+            tokenEnvKey: "GATEWAY_TOKEN",
+          }),
+          { mode: 0o600 },
+        );
+        expect(await srcosCredentials(file)).toEqual({ origin, token: "from-env" });
+        // A key the dotenv file does not have is a missing credential, not an empty token.
+        await NodeFSP.writeFile(
+          file,
+          JSON.stringify({
+            origin,
+            tokenEnvFile: NodePath.join(dir, ".env"),
+            tokenEnvKey: "ABSENT",
+          }),
+        );
+        await expect(srcosCredentials(file)).rejects.toThrow("credential or origin missing");
+      },
+    );
+  });
+
+  it("refuses a dotenv file that others can read", async () => {
+    await withFiles({ ".env": { contents: "GATEWAY_TOKEN=x\n", mode: 0o644 } }, async (dir) => {
+      const file = NodePath.join(dir, "c.json");
+      await NodeFSP.writeFile(
+        file,
+        JSON.stringify({
+          origin,
+          tokenEnvFile: NodePath.join(dir, ".env"),
+          tokenEnvKey: "GATEWAY_TOKEN",
+        }),
+        { mode: 0o600 },
+      );
+      await NodeFSP.chmod(NodePath.join(dir, ".env"), 0o644);
+      await expect(srcosCredentials(file)).rejects.toThrow("credential file unavailable");
+    });
   });
 });
