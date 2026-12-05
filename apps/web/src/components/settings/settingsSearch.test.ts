@@ -376,6 +376,11 @@ describe("movedSettingsPath", () => {
     expect(movedSettingsPath("/settings/storage", "storage-worktrees")).toBe("/settings/worktrees");
     expect(movedSettingsPath("/settings/storage", "")).toBe("/settings/maintenance");
     expect(movedSettingsPath("/settings/integrations", "devices")).toBe("/settings/devices");
+    expect(movedSettingsPath("/settings/integrations", "browser-recordings")).toBe(
+      "/settings/browser",
+    );
+    expect(movedSettingsPath("/settings/integrations", "")).toBeNull();
+    expect(movedSettingsPath("/settings/integrations", "custom-mcp-servers")).toBeNull();
     expect(movedSettingsPath("/settings/beta", "")).toBe("/settings/labs");
   });
 

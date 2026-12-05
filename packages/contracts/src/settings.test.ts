@@ -313,6 +313,30 @@ describe("resolveIdleCompaction", () => {
   });
 });
 
+describe("custom MCP server settings", () => {
+  it("round-trips saved servers and defaults existing settings to an empty list", () => {
+    const customMcpServers = [{ name: "Local MCP", url: "http://localhost:3000/mcp" }];
+    expect(decodeClientSettings({}).customMcpServers).toEqual([]);
+    expect(
+      decodeClientSettings(encodeClientSettings(decodeClientSettings({ customMcpServers })))
+        .customMcpServers,
+    ).toEqual(customMcpServers);
+  });
+
+  it.each([
+    "ftp://example.com/mcp",
+    "https://user:password@example.com/mcp",
+    "https://example.com/mcp?token=example",
+    "https://example.com/mcp#fragment",
+  ])("rejects unsupported URLs in saved settings: %s", (url) => {
+    expect(() =>
+      decodeClientSettings({
+        customMcpServers: [{ name: "Example", url }],
+      }),
+    ).toThrow();
+  });
+});
+
 describe("ClientSettings notifications", () => {
   it("requires opt-in when existing settings omit notification preferences", () => {
     expect(decodeClientSettings({}).notificationMode).toBe("off");
