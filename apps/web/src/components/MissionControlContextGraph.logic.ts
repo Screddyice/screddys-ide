@@ -20,10 +20,23 @@ export interface ContextGraphInput {
     readonly environmentId: string;
     readonly threadId: string;
   }>;
-  readonly items: ReadonlyArray<SourcedRecord & { readonly url: string | null }>;
+  /** `date` is set for lessons, which are dated context and not work to do. */
+  readonly items: ReadonlyArray<
+    SourcedRecord & { readonly url: string | null; readonly date?: string }
+  >;
   /** Agents running outside Screddy. */
   readonly agents: readonly SourcedRecord[];
   readonly environments: ReadonlyArray<{ readonly id: string; readonly label: string }>;
+  /**
+   * The user's own categories. When set they replace the topics found in titles: a thread or
+   * priority joins a focus when its title, project or source contains one of the keywords.
+   */
+  readonly focuses?: ReadonlyArray<{
+    readonly name: string;
+    readonly keywords: readonly string[];
+    /** Priority sources, such as "linear" or "tasks", whose items all belong to this focus. */
+    readonly sources?: readonly string[];
+  }>;
 }
 
 /** 0 is you in the middle, 1 a group, 2 a project, agent, source or machine, 3 a single record. */
@@ -48,7 +61,21 @@ export interface ContextGraph {
   readonly summary: string;
 }
 
-export const CONTEXT_LIMITS = { projects: 24, threads: 60, items: 40, agents: 20 } as const;
+export const CONTEXT_LIMITS = {
+  projects: 24,
+  threads: 60,
+  items: 40,
+  agents: 20,
+  lessons: 12,
+  health: 7,
+} as const;
+const LESSONS = "lessons";
+const HEALTH = "health";
+// Dated context drawn beside the priorities: never work to do, never counted as a priority.
+const CONTEXT_KINDS: Readonly<Record<string, string>> = {
+  [LESSONS]: "Lesson",
+  [HEALTH]: "Health reading",
+};
 const MAX_MACHINES = 8;
 
 const SHELL = { 1: 0.45, 2: 0.82, 3: 0.97 } as const;
@@ -56,12 +83,15 @@ const MAX_TOPICS = 8;
 const GOLDEN = Math.PI * (3 - Math.sqrt(5));
 
 const sourceLabels: Record<string, string> = {
+  lessons: "Lessons",
+  health: "Health",
   nebos: "NEBOS",
   srcos: "SRCOS",
   context: "Team context",
 };
 
 const groups = {
+  focuses: "Focuses",
   topics: "Topics",
   projects: "Projects",
   agents: "Agents",
@@ -117,6 +147,16 @@ interface Draft {
 }
 
 /**
+ * The priorities the map draws: lessons are counted apart, so they never use up a priority's
+ * place. Anything that describes the map's contents uses this, to match what is on screen.
+ */
+export function shownPriorities<Item extends { readonly source: string }>(
+  items: ReadonlyArray<Item>,
+): Item[] {
+  return items.filter((item) => !(item.source in CONTEXT_KINDS)).slice(0, CONTEXT_LIMITS.items);
+}
+
+/**
  * Everything Mission Control knows about you as one connected network: you in the middle, then
  * topics, projects, agents, priority sources and machines, then each thread, agent run and
  * priority. A thread joins its project, the agent running it and its topics, so the groups knit
@@ -162,7 +202,15 @@ export function buildContextGraph(input: ContextGraphInput): ContextGraph {
 
   const projects = input.projects.slice(0, CONTEXT_LIMITS.projects);
   const threads = input.threads.slice(0, CONTEXT_LIMITS.threads);
-  const items = input.items.slice(0, CONTEXT_LIMITS.items);
+  // Lessons ride alongside the priorities, so a full priority list cannot push them off the map.
+  const priorityItems = shownPriorities(input.items);
+  const lessonItems = input.items
+    .filter((item) => item.source === LESSONS)
+    .slice(0, CONTEXT_LIMITS.lessons);
+  const healthItems = input.items
+    .filter((item) => item.source === HEALTH)
+    .slice(0, CONTEXT_LIMITS.health);
+  const items = [...priorityItems, ...lessonItems, ...healthItems];
   const agents = input.agents.slice(0, CONTEXT_LIMITS.agents);
 
   // A word that already names an agent or source is that node, not a separate topic.
@@ -174,15 +222,33 @@ export function buildContextGraph(input: ContextGraphInput): ContextGraph {
   const topicWords = titleTopics([...threads, ...items].map((record) => record.title)).filter(
     (word) => !named.has(word),
   );
+  const focuses = input.focuses ?? [];
+  const focusNodes = focuses.map((focus) => ({
+    node: add(`focus:${focus.name}`, focus.name, "Focus", 2, group("focuses")),
+    keywords: focus.keywords.map((keyword) => keyword.trim().toLowerCase()).filter(Boolean),
+    sources: new Set((focus.sources ?? []).map((source) => source.trim().toLowerCase())),
+  }));
   const topicNodes = new Map<string, number>();
-  if (topicWords.length > 0) {
+  if (focuses.length === 0 && topicWords.length > 0) {
     const topicGroup = group("topics");
     for (const word of topicWords) {
       const label = word.charAt(0).toUpperCase() + word.slice(1);
       topicNodes.set(word, add(`topic:${word}`, label, "Topic", 2, topicGroup));
     }
   }
-  const linkTopics = (node: number, title: string) => {
+  /** `source` is a priority's source; a thread has none. */
+  const focusesFor = (title: string, also: string | undefined, source?: string) => {
+    const text = [title, also].join(" ").toLowerCase();
+    return focusNodes
+      .filter(
+        (focus) =>
+          (source !== undefined && focus.sources.has(source.toLowerCase())) ||
+          focus.keywords.some((keyword) => text.includes(keyword)),
+      )
+      .map((focus) => focus.node);
+  };
+  const linkTopics = (node: number, title: string, also?: string, source?: string) => {
+    for (const focus of focusesFor(title, also, source)) link(node, focus);
     const words = new Set(title.toLowerCase().match(/[a-z][a-z0-9]{3,}/gu) ?? []);
     for (const [word, topic] of topicNodes) if (words.has(word)) link(node, topic);
   };
@@ -221,13 +287,17 @@ export function buildContextGraph(input: ContextGraphInput): ContextGraph {
     for (const thread of threads) {
       const runner = agentNode(thread.provider);
       const project = thread.projectKey ? projectNodes.get(thread.projectKey) : undefined;
-      const node = add(`thread:${thread.key}`, thread.title, "Thread", 3, project ?? runner, {
+      const projectTitle = projects.find((candidate) => candidate.key === thread.projectKey)?.title;
+      // With focuses set, a thread sits by its first focus; its project stays a connection.
+      const home = focusesFor(thread.title, projectTitle)[0] ?? project ?? runner;
+      const node = add(`thread:${thread.key}`, thread.title, "Thread", 3, home, {
         kind: "thread",
         environmentId: thread.environmentId,
         threadId: thread.threadId,
       });
       link(node, runner);
-      linkTopics(node, thread.title);
+      if (project !== undefined) link(node, project);
+      linkTopics(node, thread.title, projectTitle);
     }
     for (const agent of agents) {
       add(`run:${agent.id}`, agent.title, `${agent.source} run`, 3, agentNode(agent.source));
@@ -241,8 +311,19 @@ export function buildContextGraph(input: ContextGraphInput): ContextGraph {
         sourceLabels[item.source] ?? item.source.charAt(0).toUpperCase() + item.source.slice(1);
       const source = add(`source:${item.source}`, label, "Source", 2, priorities);
       const target = item.url ? ({ kind: "url", url: item.url } as const) : undefined;
-      const node = add(`item:${item.id}`, item.title, `${label} priority`, 3, source, target);
-      linkTopics(node, item.title);
+      const home = focusesFor(item.title, item.source, item.source)[0] ?? source;
+      const contextKind = CONTEXT_KINDS[item.source];
+      const node = add(
+        `item:${item.id}`,
+        // A lesson's date is part of what it says: it leads the label wherever the lesson shows.
+        contextKind && item.date ? `${item.date} · ${item.title}` : item.title,
+        contextKind ?? `${label} priority`,
+        3,
+        home,
+        target,
+      );
+      link(node, source);
+      linkTopics(node, item.title, item.source, item.source);
     }
   }
 
@@ -251,7 +332,9 @@ export function buildContextGraph(input: ContextGraphInput): ContextGraph {
     plural(projects.length, "project"),
     plural(threads.length, "thread"),
     plural(agents.length, "outside run"),
-    plural(items.length, "priority"),
+    plural(priorityItems.length, "priority"),
+    ...(lessonItems.length > 0 ? [plural(lessonItems.length, "lesson")] : []),
+    ...(healthItems.length > 0 ? [plural(healthItems.length, "health day")] : []),
     plural(sources, "source"),
   ]
     .filter((part) => !part.startsWith("0 "))

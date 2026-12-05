@@ -11,7 +11,12 @@ import {
   type ContextGraphInput,
   type ContextNode,
 } from "./MissionControlContextGraph.logic";
+import {
+  type ContextOrganizeProject,
+  MissionControlContextOrganize,
+} from "./MissionControlContextOrganize";
 import { ContextTopicCard, ContextTopicList } from "./MissionControlContextTopicCard";
+import blurtLogoUrl from "./mcp/logos/blurt.png";
 import type { MissionControlThreadStatus } from "./MissionControl.logic";
 import {
   contextTopicDetail,
@@ -30,6 +35,10 @@ const HIT_RADIUS = 14;
 const CLICK_SLOP = 4;
 const ZOOM_RANGE = [0.8, 3] as const;
 const NODE_SIZE = [0.02, 0.011, 0.0075, 0.0045] as const;
+// Blurt's logo marks the centre, where Blurt mode starts. One decoded copy serves every repaint.
+const BLURT_LOGO =
+  typeof Image === "undefined" ? null : Object.assign(new Image(), { src: blurtLogoUrl });
+const LOGO_SCALE = 1.8;
 
 type Projected = { readonly sx: number; readonly sy: number; readonly depth: number };
 type View = { yaw: number; pitch: number; zoom: number };
@@ -111,14 +120,25 @@ function drawGraph(
     const point = projected[index]!;
     const dot =
       size * NODE_SIZE[node.tier] * (0.75 + point.depth * 0.5) * (index === hovered ? 1.6 : 1);
+    const logo =
+      node.tier === 0 && BLURT_LOGO?.complete && BLURT_LOGO.naturalWidth > 0 ? BLURT_LOGO : null;
+    const radius = logo ? dot * LOGO_SCALE : dot;
     context.shadowBlur = dot * 4;
+    // The pale dot also stands in for the logo until it has loaded.
     context.fillStyle =
       node.tier === 0 || index === hovered
         ? "rgba(236, 254, 250, 0.95)"
         : `rgba(${GREEN}, ${0.4 + point.depth * 0.6})`;
     context.beginPath();
-    context.arc(point.sx, point.sy, dot, 0, Math.PI * 2);
+    context.arc(point.sx, point.sy, radius, 0, Math.PI * 2);
     context.fill();
+    if (!logo) return;
+    // The logo is a square tile, so it is cut to the round node it replaces.
+    context.save();
+    context.shadowBlur = 0;
+    context.clip();
+    context.drawImage(logo, point.sx - radius, point.sy - radius, radius * 2, radius * 2);
+    context.restore();
   });
   context.shadowBlur = 0;
 
@@ -129,7 +149,7 @@ function drawGraph(
     const point = projected[index]!;
     if (node.tier !== 2 || point.depth < 0.45) return;
     const fontSize = Math.max(9, size * 0.019);
-    context.font = `${node.kind === "Topic" ? 600 : 400} ${fontSize}px ui-monospace, monospace`;
+    context.font = `${node.kind === "Topic" || node.kind === "Focus" ? 600 : 400} ${fontSize}px ui-monospace, monospace`;
     context.fillStyle = `rgba(220, 255, 230, ${0.35 + point.depth * 0.6})`;
     const text = node.label.length > 22 ? `${node.label.slice(0, 21)}…` : node.label;
     context.fillText(text, point.sx, point.sy - size * NODE_SIZE[node.tier] * 1.8);
@@ -171,8 +191,11 @@ function usePriorityItems() {
 export function MissionControlContextGraph({
   assistant,
   assistantStatus,
+  organizeProject,
   ...props
 }: Omit<ContextGraphInput, "items"> & {
+  /** Where "Organize with Grok" opens its thread; null when there is no project yet. */
+  readonly organizeProject: ContextOrganizeProject | null;
   /** The Texting assistant chat that Blurt mode, started from the map's centre, talks to. */
   readonly assistant: EnvironmentThreadShell | undefined;
   readonly assistantStatus: MissionControlThreadStatus | null;
@@ -180,7 +203,13 @@ export function MissionControlContextGraph({
   const items = usePriorityItems();
   const input = {
     ...props,
-    items: items.map(({ id, title, source, url }) => ({ id, title, source, url })),
+    items: items.map(({ id, title, source, url, activity }) => ({
+      id,
+      title,
+      source,
+      url,
+      ...((source === "lessons" || source === "health") && { date: activity.slice(0, 10) }),
+    })),
   };
   const graph = buildContextGraph(input);
   // The page rebuilds these arrays on every render; the canvas repaints only when their content does.
@@ -249,7 +278,9 @@ export function MissionControlContextGraph({
     resize();
     const stopObserving = observeResize(element, resize);
     element.addEventListener("wheel", onWheel, { passive: false });
+    BLURT_LOGO?.addEventListener("load", redraw);
     return () => {
+      BLURT_LOGO?.removeEventListener("load", redraw);
       cancelAnimationFrame(frame);
       cancelAnimationFrame(shared.tween);
       stopObserving();
@@ -408,6 +439,7 @@ export function MissionControlContextGraph({
         selected={focusIndex}
         onSelect={(index) => focusTopic(index === focusIndex ? null : index)}
       />
+      <MissionControlContextOrganize input={input} project={organizeProject} />
       {detail ? <ContextTopicCard detail={detail} onClose={() => focusTopic(null)} /> : null}
     </section>
   );

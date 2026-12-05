@@ -154,7 +154,42 @@ describe("limitAccounts", () => {
         [
           "mac",
           [
-            cursor("Cursor TMN", "shawn@work.test"),
+            cursor("Cursor TMN", "shawn@work.test", {
+              usageLimits: {
+                windows: [
+                  {
+                    kind: "monthly" as const,
+                    label: "Cursor Models",
+                    usedPercent: 22,
+                    resetsAt: "2026-12-03T00:00:00.000Z",
+                  },
+                  {
+                    kind: "monthly" as const,
+                    label: "Overall",
+                    usedPercent: 22,
+                    resetsAt: "2026-12-03T00:00:00.000Z",
+                  },
+                  {
+                    kind: "monthly" as const,
+                    label: "API Models",
+                    usedPercent: 22,
+                    resetsAt: "2026-12-03T00:00:00.000Z",
+                  },
+                  {
+                    kind: "monthly" as const,
+                    label: "Auto",
+                    usedPercent: 5,
+                    resetsAt: "2026-12-03T00:00:00.000Z",
+                  },
+                  {
+                    kind: "weekly" as const,
+                    label: "Weekly",
+                    usedPercent: 22,
+                    resetsAt: "2026-12-03T00:00:00.000Z",
+                  },
+                ],
+              },
+            }),
             cursor("Cursor Personal", "me@home.test"),
             cursor("Signed out", "gone@home.test", { auth: { status: "unauthenticated" } }),
             cursor("Unreadable", "x@home.test", {
@@ -165,12 +200,32 @@ describe("limitAccounts", () => {
             }),
             { driver: "opencode", auth: { status: "authenticated" }, usageLimits: { windows: [] } },
             {
+              driver: "claudeAgent",
+              displayName: "Claude",
+              auth: { status: "authenticated", label: "Claude Max" },
+              usageLimits: {
+                windows: [
+                  { kind: "weekly" as const, label: "Weekly", usedPercent: 0 },
+                  { kind: "weekly" as const, label: "Fable Weekly", usedPercent: 0 },
+                  { kind: "session" as const, label: "Session", usedPercent: 0 },
+                ],
+              },
+            },
+            {
               driver: "acpRegistry",
               displayName: "Devin",
               iconUrl: "https://cdn.agentclientprotocol.com/registry/v1/latest/devin.svg",
               auth: { status: "authenticated", label: "Devin Free" },
               usageLimits: {
-                windows: [{ kind: "weekly" as const, label: "Weekly", usedPercent: 1 }],
+                windows: [
+                  { kind: "weekly" as const, label: "Weekly", usedPercent: 1 },
+                  {
+                    kind: "other" as const,
+                    label: "Daily",
+                    usedPercent: 3,
+                    windowDurationMins: 1440,
+                  },
+                ],
               },
             },
             {
@@ -193,10 +248,25 @@ describe("limitAccounts", () => {
         name: "Cursor TMN",
         email: "shawn@work.test",
         plan: "Ultra",
+        // Only an Overall that repeats a named pool is dropped; named pools stay even when they match.
         windows: [
           {
             kind: "monthly",
-            label: "Monthly",
+            label: "Cursor Models",
+            usedPercent: 22,
+            resetsAt: "2026-12-03T00:00:00.000Z",
+          },
+          {
+            kind: "monthly",
+            label: "API Models",
+            usedPercent: 22,
+            resetsAt: "2026-12-03T00:00:00.000Z",
+          },
+          { kind: "monthly", label: "Auto", usedPercent: 5, resetsAt: "2026-12-03T00:00:00.000Z" },
+          // A window of another kind stays even at the same use and reset.
+          {
+            kind: "weekly",
+            label: "Weekly",
             usedPercent: 22,
             resetsAt: "2026-12-03T00:00:00.000Z",
           },
@@ -217,11 +287,27 @@ describe("limitAccounts", () => {
         ],
       },
       {
+        provider: "claude",
+        name: "Claude",
+        email: null,
+        plan: "Max",
+        // Only Cursor pools collapse: matching windows of other providers all stay.
+        windows: [
+          { kind: "weekly", label: "Weekly", usedPercent: 0, resetsAt: null },
+          { kind: "weekly", label: "Fable Weekly", usedPercent: 0, resetsAt: null },
+          { kind: "session", label: "Session", usedPercent: 0, resetsAt: null },
+        ],
+      },
+      {
         provider: "devin",
         name: "Devin",
         email: null,
         plan: "Free",
-        windows: [{ kind: "weekly", label: "Weekly", usedPercent: 1, resetsAt: null }],
+        // A one-day window goes out as "daily", which Token Monitor shows under its own label.
+        windows: [
+          { kind: "weekly", label: "Weekly", usedPercent: 1, resetsAt: null },
+          { kind: "daily", label: "Daily", usedPercent: 3, resetsAt: null },
+        ],
       },
     ]);
   });

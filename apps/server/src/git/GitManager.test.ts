@@ -576,6 +576,7 @@ function runStackedAction(
     actionId?: string;
     commitMessage?: string;
     featureBranch?: boolean;
+    expectedBranch?: string;
     filePaths?: readonly string[];
   },
   options?: Parameters<GitManager.GitManager["Service"]["runStackedAction"]>[1],
@@ -3256,6 +3257,38 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       );
       expect(statusStdout).toContain("b.txt");
       expect(statusStdout).not.toContain("a.txt");
+    }),
+  );
+
+  it.effect("refuses to commit or push when the checkout is not on the expected branch", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const remoteDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      yield* runGit(repoDir, ["checkout", "-b", "someone-elses-work"]);
+      NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "hello\nnot the thread's change\n");
+      const { manager } = yield* makeManager();
+
+      const error = yield* runStackedAction(manager, {
+        cwd: repoDir,
+        action: "commit_push",
+        featureBranch: true,
+        commitMessage: "Device Transfer: work in progress",
+        expectedBranch: "main",
+      }).pipe(Effect.flip);
+
+      expect(error._tag).toBe("GitManagerError");
+      expect(error.message).toContain("someone-elses-work");
+      // Nothing was committed, no branch was created, and nothing reached the remote.
+      expect((yield* runGit(repoDir, ["status", "--porcelain"])).stdout).toContain("README.md");
+      expect((yield* runGit(repoDir, ["branch", "--show-current"])).stdout.trim()).toBe(
+        "someone-elses-work",
+      );
+      expect((yield* runGit(repoDir, ["ls-remote", "--heads", "origin"])).stdout).not.toContain(
+        "someone",
+      );
     }),
   );
 

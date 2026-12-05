@@ -61,7 +61,13 @@ vi.mock("../state/entities", () => ({
   }),
   useProjects: () => [{ id: "project", environmentId: "secondary" }],
 }));
-vi.mock("../state/environments", () => ({ usePrimaryEnvironmentId: () => "primary" }));
+vi.mock("../state/environments", () => ({
+  usePrimaryEnvironmentId: () => "primary",
+  useEnvironments: () => ({ environments: [] }),
+}));
+// The starter reaches the composer store; this hook's tests cover the menu, not the draft.
+vi.mock("../lib/startDeviceTransfer", () => ({ startDeviceTransfer: vi.fn() }));
+vi.mock("../lib/deviceTransferSetup", () => ({ runDeviceTransferSetupAction: () => false }));
 vi.mock("../state/threads", () => ({ threadEnvironment: { updateMetadata: "metadata" } }));
 vi.mock("../state/use-atom-command", () => ({
   useAtomCommand: () => async () => {

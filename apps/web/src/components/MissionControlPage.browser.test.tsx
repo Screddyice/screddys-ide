@@ -158,6 +158,15 @@ it("shows the Jarvis voice view with its panels, and says how to start when ther
     .element(screen.getByRole("region", { name: "Your context" }).getByText(howToStart))
     .toBeVisible();
   expect(screen.getByText(howToStart).elements()).toHaveLength(2);
+  // The map's centre, where Blurt mode starts, carries Blurt's logo: blue beside its microphone,
+  // where the map's own green and white never are.
+  const map = screen.getByRole("img", { name: /^Your context:/ }).element() as HTMLCanvasElement;
+  await vi.waitFor(() => {
+    const [, green, blue] = map
+      .getContext("2d")!
+      .getImageData(Math.round(map.width * 0.48), Math.round(map.height / 2), 1, 1).data;
+    expect(blue).toBeGreaterThan(green! + 40);
+  });
   for (const panel of ["Usage", "Agents", "Priorities", "Transcript"]) {
     await expect.element(screen.getByRole("region", { name: panel, exact: true })).toBeVisible();
   }

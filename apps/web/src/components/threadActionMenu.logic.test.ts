@@ -1,6 +1,11 @@
+import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildThreadActionMenuItems, type ThreadActionMenuState } from "./threadActionMenu.logic";
+import {
+  buildThreadActionMenuItems,
+  threadActionRequiresOperate,
+  type ThreadActionMenuState,
+} from "./threadActionMenu.logic";
 
 const baseState: ThreadActionMenuState = {
   canOperate: true,
@@ -74,4 +79,31 @@ describe("buildThreadActionMenuItems", () => {
     expect(items.find((item) => item.id === "archive")?.disabled).toBe(true);
     expect(items.find((item) => item.id === "turn-into-project")?.disabled).toBe(true);
   });
+});
+
+it("leads from a thread to another machine: continue, set the project up, or pair one", () => {
+  const cloud = {
+    environmentId: EnvironmentId.make("cloud"),
+    projectId: ProjectId.make("p"),
+    label: "Cloud box",
+  };
+  const laptop = { environmentId: EnvironmentId.make("laptop"), label: "Laptop" };
+  const children = (transfer: NonNullable<ThreadActionMenuState["transfer"]>) =>
+    buildThreadActionMenuItems({ ...baseState, canOperate: false, transfer })
+      .find((item) => item.id === "transfer")
+      ?.children?.map((child) => [child.id, child.label, child.separatorBefore ?? false]);
+
+  expect(children({ targets: [cloud], setupTargets: [laptop] })).toEqual([
+    ["transfer:cloud", "Cloud box", false],
+    ["transfer-setup:laptop", "Set up on Laptop…", false],
+    ["transfer-pair", "Pair another machine…", true],
+  ]);
+  // With nothing paired, pairing is the only way forward and needs no divider.
+  expect(children({ targets: [], setupTargets: [] })).toEqual([
+    ["transfer-pair", "Pair another machine…", false],
+  ]);
+  for (const id of ["transfer:cloud", "transfer-setup:laptop", "transfer-pair"] as const) {
+    expect(threadActionRequiresOperate(id)).toBe(false);
+  }
+  expect(buildThreadActionMenuItems(baseState).some((item) => item.id === "transfer")).toBe(false);
 });

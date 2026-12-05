@@ -20,6 +20,7 @@ import {
   CircleStopIcon,
   GitBranchIcon,
   MessageCircleIcon,
+  MonitorUpIcon,
   ShieldQuestionIcon,
   TargetIcon,
   TerminalIcon,
@@ -269,6 +270,33 @@ export function backgroundWorkNowItem(input: {
 }
 
 /** The local checkout moved off the branch this thread last ran on. */
+/** On a thread a Device Transfer continued elsewhere: where it went, and a way there. */
+export function deviceTransferMovedBannerItem(input: {
+  readonly sourceThreadKey: string;
+  readonly machineLabel: string;
+  readonly onOpen: () => void;
+  readonly onDismiss: () => void;
+}): ComposerBannerStackItem {
+  return {
+    id: `device-transfer-moved:${input.sourceThreadKey}`,
+    variant: "info",
+    icon: <MonitorUpIcon />,
+    title: (
+      <span className="flex min-w-0 items-baseline gap-1.5">
+        <span className="shrink-0 font-normal text-muted-foreground">Continued on</span>
+        <span className="min-w-0 truncate font-medium text-foreground">{input.machineLabel}</span>
+      </span>
+    ),
+    actions: (
+      <Button size="xs" variant="ghost" onClick={input.onOpen}>
+        Open thread
+      </Button>
+    ),
+    dismissLabel: "Dismiss moved notice",
+    onDismiss: input.onDismiss,
+  };
+}
+
 export function branchMismatchBannerItem(input: {
   readonly mismatchKey: string;
   readonly mismatch: { readonly threadBranch: string; readonly currentBranch: string };
