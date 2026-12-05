@@ -3037,7 +3037,12 @@ code {
     view-transition-name: match-element;
   }
 
-  .split-thread-layout::view-transition {
+  /* pointer-events does not inherit, so the snapshot groups took clicks unless named too. */
+  .split-thread-layout::view-transition,
+  .split-thread-layout::view-transition-group(*),
+  .split-thread-layout::view-transition-image-pair(*),
+  .split-thread-layout::view-transition-old(*),
+  .split-thread-layout::view-transition-new(*) {
     pointer-events: none;
   }
 
