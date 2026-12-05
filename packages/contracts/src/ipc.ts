@@ -1523,6 +1523,18 @@ export interface DesktopBridge {
   /** Ends a running `until: "stop"` take; its pending turn then resolves with the full text. */
   stopBlurtVoice?: (id: string) => Promise<void>;
   closeBlurtVoice?: (id: string) => Promise<void>;
+  /** Blurt mode hands spoken requests to this window's thread while the IDE is in front. */
+  openBlurtModeHandoff?: (id: string) => Promise<{ ok: true } | { error: string }>;
+  turnBlurtModeHandoff?: (input: {
+    id: string;
+    request:
+      | { action: "wait" }
+      | { action: "reply"; turn: string; text?: string }
+      | { action: "failed"; turn: string };
+  }) => Promise<
+    { ok: true } | { request: string; turn: string } | { mode: boolean } | { error: string }
+  >;
+  closeBlurtModeHandoff?: (id: string) => Promise<void>;
   getBlurtDictationStatus?: () => Promise<BlurtDictationStatus>;
   /** Reads http(s) media in the main process, outside renderer CORS and CSP; null on network failure. */
   readMedia: (url: string) => Promise<DesktopMediaRead | null>;
