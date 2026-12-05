@@ -29,18 +29,18 @@ export function McpIntegrationsSettings() {
   ) {
     setSaving(true);
     setError("");
+    let saved = false;
     try {
       await persistClientSettingsUpdate((settings) => ({
         ...settings,
         customMcpServers: update(settings.customMcpServers),
       }));
-      return true;
+      saved = true;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not save MCP settings.");
-      return false;
-    } finally {
-      setSaving(false);
     }
+    setSaving(false);
+    return saved;
   }
 
   async function addServer(event: FormEvent<HTMLFormElement>) {
