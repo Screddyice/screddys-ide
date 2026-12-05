@@ -139,7 +139,7 @@ export function ContextTopicCard({
             </li>
           ))}
         </ul>
-      ) : topic.kind === "Topic" ? (
+      ) : topic.kind === "Topic" || topic.kind === "Focus" ? (
         <p className="mt-3 text-xs text-muted-foreground">Nothing recent under this topic.</p>
       ) : null}
     </section>

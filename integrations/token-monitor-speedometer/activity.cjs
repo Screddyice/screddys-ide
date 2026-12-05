@@ -149,15 +149,39 @@ async function writeSnapshotFile(directory, snapshot) {
 // Screddy writes every account it is signed in to; these cards add the ones Token Monitor
 // cannot see itself, such as a second Cursor login that lives only inside Screddy.
 const accountModules = new Set(["claude", "codex", "cursor", "devin", "grok"]);
+// These two cards gather Cursor and Grok by account owner instead of by tool.
+const ownerModules = new Set(["work", "personal"]);
+const ownerProviders = new Set(["cursor", "grok"]);
+const personalMailDomains = new Set([
+  "gmail.com",
+  "googlemail.com",
+  "icloud.com",
+  "me.com",
+  "outlook.com",
+  "hotmail.com",
+  "yahoo.com",
+  "proton.me",
+]);
+/** "work" for a company address; a consumer mailbox or no address is "personal". */
+const accountOwner = (email) => {
+  const domain = accountText(email)?.toLowerCase().split("@")[1];
+  return !domain || personalMailDomains.has(domain) ? "personal" : "work";
+};
 const accountsMaxAgeMs = 15 * 60 * 1000;
 // Token Monitor's window kinds. Screddy's "other" has no honest match, so it is left out.
-const accountWindowKinds = { session: "session", weekly: "weekly", monthly: "billing" };
+const accountWindowKinds = {
+  session: "session",
+  daily: "daily",
+  weekly: "weekly",
+  monthly: "billing",
+};
 const accountText = (value) =>
   typeof value === "string" && value.trim() ? value.trim().slice(0, 80) : null;
 
 /** The Screddy accounts card for one tool: accounts Token Monitor's own rows do not already show. */
 function screddyAccountsReading({ file, nativeRows, moduleId, now }) {
-  if (!accountModules.has(moduleId)) return { status: "error", windows: [] };
+  const byOwner = ownerModules.has(moduleId);
+  if (!byOwner && !accountModules.has(moduleId)) return { status: "error", windows: [] };
   const fresh =
     finite(file?.writtenAt) !== null && now - file.writtenAt <= accountsMaxAgeMs ? file : null;
   if (fresh === null || !Array.isArray(fresh.accounts))
@@ -167,15 +191,31 @@ function screddyAccountsReading({ file, nativeRows, moduleId, now }) {
       .filter((row) => row?.provider === moduleId && typeof row.accountEmail === "string")
       .map((row) => row.accountEmail.trim().toLowerCase()),
   );
-  const accounts = fresh.accounts.filter(
-    (account) =>
-      account?.provider === moduleId &&
-      !(typeof account.email === "string" && shown.has(account.email.trim().toLowerCase())),
+  const accounts = fresh.accounts.filter((account) =>
+    byOwner
+      ? ownerProviders.has(account?.provider) && accountOwner(account.email) === moduleId
+      : account?.provider === moduleId &&
+        !(typeof account.email === "string" && shown.has(account.email.trim().toLowerCase())),
   );
   if (accounts.length === 0) return { status: "notConfigured", windows: [] };
   const windows = accounts
-    .flatMap((account) =>
-      (Array.isArray(account.windows) ? account.windows : []).flatMap((window) => {
+    .flatMap((account) => {
+      // Cursor's Overall often repeats a named pool; drop only that repeat.
+      const all = Array.isArray(account.windows) ? account.windows : [];
+      const isOverall = (window) => accountText(window?.label)?.toLowerCase() === "overall";
+      const repeatsNamedPool = (window) =>
+        account.provider === "cursor" &&
+        isOverall(window) &&
+        all.some(
+          (other) =>
+            accountText(other?.label) !== null &&
+            !isOverall(other) &&
+            other.kind === window.kind &&
+            other.usedPercent === window.usedPercent &&
+            other.resetsAt === window.resetsAt,
+        );
+      return all.flatMap((window) => {
+        if (repeatsNamedPool(window)) return [];
         const usedPercent = finite(window?.usedPercent);
         const label = accountText(window?.label);
         const name = accountText(account.name);
@@ -191,8 +231,8 @@ function screddyAccountsReading({ file, nativeRows, moduleId, now }) {
             span: 2,
           },
         ];
-      }),
-    )
+      });
+    })
     .slice(0, 16);
   const plan = accounts.length === 1 ? accountText(accounts[0].plan) : null;
   return { status: windows.length > 0 ? "ok" : "unavailable", windows, ...(plan ? { plan } : {}) };

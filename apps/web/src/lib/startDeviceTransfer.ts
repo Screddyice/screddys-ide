@@ -1,0 +1,152 @@
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
+import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import type { ScopedThreadRef } from "@t3tools/contracts";
+import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+
+import { toastManager } from "../components/ui/toast";
+import { useComposerDraftStore } from "../composerDraftStore";
+import { useDeviceTransferStore } from "../deviceTransferStore";
+import type { useNewThreadHandler } from "../hooks/useHandleNewThread";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { readThreadShell } from "../state/entities";
+import { vcsActionManager, vcsEnvironment } from "../state/vcs";
+import {
+  type DeviceTransferTarget,
+  type TransferBranchState,
+  deviceTransferPrompt,
+  TRANSFER_COMMIT_MESSAGE,
+  transferBranchCheck,
+  transferCarriesUncommitted,
+} from "./deviceTransfer";
+import { randomUUID } from "./utils";
+
+interface PreparedBranch {
+  readonly branch: string | null;
+  readonly branchState: TransferBranchState;
+  readonly uncommitted: boolean;
+}
+
+/**
+ * Gets the thread's work somewhere the other machine can fetch it. Uncommitted work goes onto a
+ * new branch as one commit, which moves the source checkout to that branch; commits already made
+ * are pushed. A checkout that has left the thread's branch is never touched.
+ */
+async function prepareSourceBranch(source: {
+  readonly threadRef: ScopedThreadRef;
+  readonly branch: string | null;
+  readonly cwd: string | null;
+}): Promise<PreparedBranch> {
+  const untouched = { branch: source.branch, branchState: "unknown", uncommitted: false } as const;
+  if (source.cwd === null) return untouched;
+  const scope = { environmentId: source.threadRef.environmentId, cwd: source.cwd };
+  const status = await executeAtomQuery(
+    appAtomRegistry,
+    vcsEnvironment.status({ environmentId: scope.environmentId, input: { cwd: scope.cwd } }),
+    { label: "Check the branch before a Device Transfer", reportFailure: false, refresh: true },
+  );
+  if (status._tag === "Failure" || !status.value.isRepo) return untouched;
+  const uncommitted = status.value.hasWorkingTreeChanges;
+  const check = transferBranchCheck(source.branch, status.value);
+  const run = (
+    input:
+      | { action: "push" }
+      | { action: "commit_push"; featureBranch: true; commitMessage: string },
+  ) =>
+    runAtomCommand(
+      appAtomRegistry,
+      vcsActionManager.runStackedAction(scope),
+      {
+        actionId: randomUUID(),
+        threadId: source.threadRef.threadId,
+        // The server refuses if the checkout left the thread's branch after the check above.
+        ...(source.branch ? { expectedBranch: source.branch } : {}),
+        ...input,
+      },
+      { label: "Push the branch for a Device Transfer", reportFailure: false },
+    );
+  if (transferCarriesUncommitted(check, uncommitted)) {
+    const carried = await run({
+      action: "commit_push",
+      featureBranch: true,
+      commitMessage: TRANSFER_COMMIT_MESSAGE,
+    });
+    const branch = carried._tag === "Failure" ? undefined : carried.value.branch.name;
+    if (branch !== undefined) return { branch, branchState: "carried", uncommitted: false };
+    // The commit did not happen or its branch is unknown: say the work stayed behind.
+    return { branch: source.branch, branchState: "push-failed", uncommitted: true };
+  }
+  if (check !== "push") return { branch: source.branch, branchState: check, uncommitted };
+  const pushed = await run({ action: "push" });
+  // A server too old to know `expectedBranch` could still have pushed another branch.
+  const pushedBranch = pushed._tag === "Failure" ? undefined : pushed.value.push.branch;
+  return {
+    branch: source.branch,
+    branchState:
+      pushed._tag === "Failure"
+        ? "push-failed"
+        : pushedBranch !== undefined && pushedBranch !== source.branch
+          ? "unknown"
+          : "pushed",
+    uncommitted,
+  };
+}
+
+/**
+ * Pushes the thread's work, then opens a draft on the target machine, in the same project and on
+ * the pushed branch, with the source thread attached and a prompt to continue it.
+ */
+export async function startDeviceTransfer(input: {
+  readonly newThread: ReturnType<typeof useNewThreadHandler>;
+  readonly source: {
+    readonly threadRef: ScopedThreadRef;
+    readonly title: string;
+    readonly branch: string | null;
+    /** The source checkout (worktree or project folder); null skips the branch check. */
+    readonly cwd: string | null;
+    readonly machineLabel: string;
+  };
+  readonly target: DeviceTransferTarget;
+}): Promise<void> {
+  const { source, target } = input;
+  const prepared = await prepareSourceBranch(source);
+  const created = await input.newThread(scopeProjectRef(target.environmentId, target.projectId), {
+    branch: prepared.branch,
+    envMode: "local",
+    startFromOrigin: false,
+    prompt: deviceTransferPrompt({
+      sourceLabel: source.machineLabel,
+      title: source.title,
+      ...prepared,
+    }),
+  });
+  if (!created) return;
+  useComposerDraftStore
+    .getState()
+    .addThreadContexts(created.draftId, [threadContextRecord(source.threadRef, source.title)], {
+      appendReference: false,
+      insertAtCaret: false,
+    });
+  // The source thread shows "Continued on" once this draft has been sent and exists there.
+  useDeviceTransferStore
+    .getState()
+    .remember(
+      scopedThreadKey(source.threadRef),
+      { environmentId: target.environmentId, threadId: created.threadId, label: target.label },
+      (destination) =>
+        readThreadShell(scopeThreadRef(destination.environmentId, destination.threadId)) !== null,
+    );
+  toastManager.add({
+    type: "success",
+    title: "Device Transfer ready",
+    description:
+      prepared.branchState === "push-failed"
+        ? `The branch could not be pushed. Send the message to continue on ${target.label} anyway.`
+        : prepared.branchState === "carried"
+          ? `Your uncommitted work is now a commit on ${prepared.branch}. Send the message to continue on ${target.label}.`
+          : `Send the message to continue on ${target.label}.`,
+  });
+}

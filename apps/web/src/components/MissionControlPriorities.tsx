@@ -12,10 +12,9 @@ import { ArrowUpRightIcon, ChevronLeftIcon, ChevronRightIcon, RefreshCwIcon } fr
 import { useEffect, useId, useState } from "react";
 
 import { cn } from "../lib/utils";
-import {
-  MissionControlHandoffButton,
-  useMissionControlHandoffs,
-} from "./MissionControlHandoffButton.tsx";
+import { MissionControlHandoffButton } from "./MissionControlHandoffButton.tsx";
+import { googleTasksBelow } from "./MissionControl.logic";
+import { useMissionControlHandoffs } from "./useMissionControlHandoffs";
 import { MissionControlItemAction } from "./MissionControlItemAction.tsx";
 import { MissionControlTaskButton } from "./MissionControlTaskDialog.tsx";
 import { Button } from "./ui/button";
@@ -29,6 +28,8 @@ const labels = {
   srcos: "SRCOS",
   tasks: "Google Tasks",
   context: "Team context",
+  lessons: "Lessons",
+  health: "Health",
 } as const;
 
 const filters = [
@@ -216,11 +217,16 @@ export function MissionControlPriorities() {
   const scope = missionControlPrioritySources[filter];
   const displayed = (current?.items ?? []).filter(
     (item) =>
+      // Lessons and health readings are context for the map, not work to do: no row here.
+      item.source !== "lessons" &&
+      item.source !== "health" &&
       (account || scope.includes(item.source)) &&
       ((account && !replies) || resolved.get(item.id) !== item.activity),
   );
   const visible = displayed.slice(0, account ? mailPageSize : priorityLimit);
-  const handoffs = useMissionControlHandoffs(bridge, visible);
+  // Google Tasks the ranked rows left out, listed under them on the full view.
+  const taskRows = !account && filter === "all" ? googleTasksBelow(displayed, visible) : [];
+  const handoffs = useMissionControlHandoffs(bridge, [...visible, ...taskRows]);
   const sources = (current?.sources ?? []).filter(
     (source) => account || scope.includes(source.source),
   );
@@ -403,6 +409,29 @@ export function MissionControlPriorities() {
           </div>
         )}
       </div>
+      {taskRows.length > 0 && (
+        <section aria-label="Google Tasks" className="flex flex-col gap-2">
+          <h3 className="text-sm font-medium text-foreground">Google Tasks</h3>
+          <div className="overflow-hidden rounded-xl border border-border bg-card">
+            <ul className="divide-y divide-border/70">
+              {taskRows.map((item, index) => (
+                <ItemRow
+                  key={item.id}
+                  item={item}
+                  handoff={handoffs[visible.length + index]}
+                  resolved={resolved.get(item.id) === item.activity}
+                  onDone={(result) => {
+                    setResolved((previous) => new Map(previous).set(item.id, item.activity));
+                    toastManager.add({ type: "success", title: result.message });
+                    active.refresh();
+                  }}
+                  onChanged={onChanged}
+                />
+              ))}
+            </ul>
+          </div>
+        </section>
+      )}
       {active.isError && current && (
         <p role="status" className="text-xs text-warning-foreground">
           Refresh failed. Showing the last available results.
