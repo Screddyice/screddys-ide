@@ -16,6 +16,7 @@ import {
   MissionControlContextOrganize,
 } from "./MissionControlContextOrganize";
 import { ContextTopicCard, ContextTopicList } from "./MissionControlContextTopicCard";
+import blurtLogoUrl from "./mcp/logos/blurt.png";
 import type { MissionControlThreadStatus } from "./MissionControl.logic";
 import {
   contextTopicDetail,
@@ -34,6 +35,10 @@ const HIT_RADIUS = 14;
 const CLICK_SLOP = 4;
 const ZOOM_RANGE = [0.8, 3] as const;
 const NODE_SIZE = [0.02, 0.011, 0.0075, 0.0045] as const;
+// Blurt's logo marks the centre, where Blurt mode starts. One decoded copy serves every repaint.
+const BLURT_LOGO =
+  typeof Image === "undefined" ? null : Object.assign(new Image(), { src: blurtLogoUrl });
+const LOGO_SCALE = 1.8;
 
 type Projected = { readonly sx: number; readonly sy: number; readonly depth: number };
 type View = { yaw: number; pitch: number; zoom: number };
@@ -115,14 +120,25 @@ function drawGraph(
     const point = projected[index]!;
     const dot =
       size * NODE_SIZE[node.tier] * (0.75 + point.depth * 0.5) * (index === hovered ? 1.6 : 1);
+    const logo =
+      node.tier === 0 && BLURT_LOGO?.complete && BLURT_LOGO.naturalWidth > 0 ? BLURT_LOGO : null;
+    const radius = logo ? dot * LOGO_SCALE : dot;
     context.shadowBlur = dot * 4;
+    // The pale dot also stands in for the logo until it has loaded.
     context.fillStyle =
       node.tier === 0 || index === hovered
         ? "rgba(236, 254, 250, 0.95)"
         : `rgba(${GREEN}, ${0.4 + point.depth * 0.6})`;
     context.beginPath();
-    context.arc(point.sx, point.sy, dot, 0, Math.PI * 2);
+    context.arc(point.sx, point.sy, radius, 0, Math.PI * 2);
     context.fill();
+    if (!logo) return;
+    // The logo is a square tile, so it is cut to the round node it replaces.
+    context.save();
+    context.shadowBlur = 0;
+    context.clip();
+    context.drawImage(logo, point.sx - radius, point.sy - radius, radius * 2, radius * 2);
+    context.restore();
   });
   context.shadowBlur = 0;
 
@@ -246,7 +262,9 @@ export function MissionControlContextGraph({
     shared.redraw = redraw;
     resize();
     const stopObserving = observeResize(element, resize);
+    BLURT_LOGO?.addEventListener("load", redraw);
     return () => {
+      BLURT_LOGO?.removeEventListener("load", redraw);
       cancelAnimationFrame(frame);
       cancelAnimationFrame(shared.tween);
       stopObserving();
