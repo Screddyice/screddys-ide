@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 import { routeItems } from "./handoff.ts";
-import { lessonItems, srcosItems } from "./srcos.ts";
+import { dotenvValue, gatherLessons, lessonItems, srcosCredentials, srcosItems } from "./srcos.ts";
 
 const task = {
   id: "task-1",
@@ -132,5 +132,159 @@ describe("lessonItems", () => {
 
   it("ignores anything that is not a dated lesson", () => {
     expect(lessonItems([found("#x [bad]\nnope"), { content: "wrong" }, null], 5)).toEqual([]);
+  });
+});
+
+describe("srcosCredentials", () => {
+  const withFiles = async (
+    files: Record<string, { contents: string; mode?: number }>,
+    run: (dir: string) => Promise<void>,
+  ) => {
+    const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "srcos-credentials-"));
+    try {
+      for (const [name, file] of Object.entries(files)) {
+        await NodeFSP.writeFile(NodePath.join(dir, name), file.contents, {
+          mode: file.mode ?? 0o600,
+        });
+      }
+      await run(dir);
+    } finally {
+      await NodeFSP.rm(dir, { recursive: true, force: true });
+    }
+  };
+  const origin = "https://workspace.example.test";
+
+  it("reads a token kept in the credential file", async () => {
+    await withFiles(
+      { "c.json": { contents: JSON.stringify({ origin, token: "abc" }) } },
+      async (dir) => {
+        expect(await srcosCredentials(NodePath.join(dir, "c.json"))).toEqual({
+          origin,
+          token: "abc",
+        });
+      },
+    );
+  });
+
+  it("reads a token from an owner-only dotenv file the credential file names", async () => {
+    await withFiles(
+      { ".env": { contents: 'OTHER=1\nexport GATEWAY_TOKEN="from-env"\n' } },
+      async (dir) => {
+        const file = NodePath.join(dir, "c.json");
+        await NodeFSP.writeFile(
+          file,
+          JSON.stringify({
+            origin,
+            tokenEnvFile: NodePath.join(dir, ".env"),
+            tokenEnvKey: "GATEWAY_TOKEN",
+          }),
+          { mode: 0o600 },
+        );
+        expect(await srcosCredentials(file)).toEqual({ origin, token: "from-env" });
+        // A key the dotenv file does not have is a missing credential, not an empty token.
+        await NodeFSP.writeFile(
+          file,
+          JSON.stringify({
+            origin,
+            tokenEnvFile: NodePath.join(dir, ".env"),
+            tokenEnvKey: "ABSENT",
+          }),
+        );
+        await expect(srcosCredentials(file)).rejects.toThrow("credential or origin missing");
+      },
+    );
+  });
+
+  it("refuses a dotenv file that others can read", async () => {
+    await withFiles({ ".env": { contents: "GATEWAY_TOKEN=x\n", mode: 0o644 } }, async (dir) => {
+      const file = NodePath.join(dir, "c.json");
+      await NodeFSP.writeFile(
+        file,
+        JSON.stringify({
+          origin,
+          tokenEnvFile: NodePath.join(dir, ".env"),
+          tokenEnvKey: "GATEWAY_TOKEN",
+        }),
+        { mode: 0o600 },
+      );
+      await NodeFSP.chmod(NodePath.join(dir, ".env"), 0o644);
+      await expect(srcosCredentials(file)).rejects.toThrow("credential file unavailable");
+    });
+  });
+});
+
+describe("dotenvValue", () => {
+  it("reads a value the way dotenv loaders do", () => {
+    // A trailing comment is not part of the token.
+    expect(dotenvValue("GATEWAY_TOKEN=abc # production\n", "GATEWAY_TOKEN")).toBe("abc");
+    expect(dotenvValue('GATEWAY_TOKEN="abc" # production\n', "GATEWAY_TOKEN")).toBe("abc");
+    // Inside quotes a hash is part of the value.
+    expect(dotenvValue('GATEWAY_TOKEN="a #b"\n', "GATEWAY_TOKEN")).toBe("a #b");
+    // Without a space before it, a hash is part of an unquoted value too.
+    expect(dotenvValue("GATEWAY_TOKEN=abc#123\n", "GATEWAY_TOKEN")).toBe("abc#123");
+    // A rotated token set lower in the file replaces the earlier one.
+    expect(dotenvValue("GATEWAY_TOKEN=old\nOTHER=1\nGATEWAY_TOKEN=new\n", "GATEWAY_TOKEN")).toBe(
+      "new",
+    );
+    expect(dotenvValue("# GATEWAY_TOKEN=commented\nOTHER=1\n", "GATEWAY_TOKEN")).toBe("");
+    // An emptied value followed by a comment is empty, not the comment.
+    expect(dotenvValue("GATEWAY_TOKEN= #retired\n", "GATEWAY_TOKEN")).toBe("");
+    expect(dotenvValue("GATEWAY_TOKEN=\t# retired\n", "GATEWAY_TOKEN")).toBe("");
+    // So a retired last line leaves no token, even after an earlier real one.
+    expect(dotenvValue("GATEWAY_TOKEN=live\nGATEWAY_TOKEN= #retired\n", "GATEWAY_TOKEN")).toBe("");
+  });
+});
+
+describe("gatherLessons", () => {
+  const found = (text: string) => ({ content: [{ type: "text", text }] });
+
+  it("uses the newest-lessons tool when the server has it, and asks nothing else", async () => {
+    const calls: string[] = [];
+    const result = await gatherLessons(async (name) => {
+      calls.push(name);
+      // The newest-lessons tool's format: no relevance, just category and date.
+      return found(
+        "#55 [new_info 2026-12-01]\nPin the Node version before building.\n\n" +
+          "#40 [mistake 2026-11-27]\nCheck the branch before deploying.",
+      );
+    });
+    expect(calls).toEqual(["mcp.corpus.corpus_recent"]);
+    expect(result.items.map((item) => [item.id, item.detail])).toEqual([
+      ["lessons:55", "2026-12-01 · new info"],
+      ["lessons:40", "2026-11-27 · mistake"],
+    ]);
+    expect(result).not.toHaveProperty("note");
+  });
+
+  it("falls back to searching by kind of work when the server has no such tool", async () => {
+    const calls: string[] = [];
+    const result = await gatherLessons(async (name) => {
+      calls.push(name);
+      if (name === "mcp.corpus.corpus_recent") throw new Error("Unknown tool");
+      return found("#12 [new_info relevance 0.72 2026-08-31]\nRun the targeted tests first.");
+    });
+    expect(calls[0]).toBe("mcp.corpus.corpus_recent");
+    expect(calls.slice(1).every((name) => name === "mcp.corpus.corpus_search")).toBe(true);
+    expect(calls.length).toBeGreaterThan(1);
+    expect(result.items.map((item) => item.id)).toEqual(["lessons:12"]);
+    // The reader says these are the most recent among relevant lessons, not the newest overall.
+    expect(result.note).toMatch(/relevant/i);
+  });
+
+  it("treats every search coming back empty as unavailable, not as an empty corpus", async () => {
+    await expect(
+      gatherLessons(async (name) => {
+        if (name === "mcp.corpus.corpus_recent") throw new Error("Unknown tool");
+        return found("No relevant lessons in the corpus for that task.");
+      }),
+    ).rejects.toThrow("lessons unavailable");
+  });
+
+  it("fails only when neither way works", async () => {
+    await expect(
+      gatherLessons(async () => {
+        throw new Error("down");
+      }),
+    ).rejects.toThrow("lessons unavailable");
   });
 });

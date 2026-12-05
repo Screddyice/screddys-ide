@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 import { isElectron } from "../env";
 import {
@@ -30,17 +30,19 @@ export function LowBatteryThreadNames() {
     useEnvironments().environments.find((entry) => entry.environmentId === environmentId)?.label ??
     null;
 
+  // Outlives the subscription below: resubscribing while the battery is still low must not save again.
+  const armed = useRef(true);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the browser's battery events, which live outside React
   useEffect(() => {
     const getBattery = (navigator as { getBattery?: () => Promise<Battery> }).getBattery;
     if (!isElectron || environmentId === null || cwd === null || getBattery === undefined) return;
-    let armed = true;
     let battery: Battery | null = null;
     let stopped = false;
     const check = () => {
       if (battery === null) return;
-      const next = batteryTrigger(armed, battery);
-      armed = next.armed;
+      const next = batteryTrigger(armed.current, battery);
+      armed.current = next.armed;
       if (!next.fire) return;
       const fields = threadNameFields(
         readThreadShells().filter((thread) => thread.environmentId === environmentId),

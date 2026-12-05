@@ -2,7 +2,7 @@
   "tmApi": 1,
   "id": "screddy-speedometer",
   "name": "Screddy Token Speedometer",
-  "version": "1.7.6",
+  "version": "1.8.0",
   "ui": "speedometer.mjs",
   "backend": "activity.cjs",
   "css": ["speedometer.css"],
@@ -22,6 +22,14 @@
     "background": true
   },
   "limits": [
+    {
+      "id": "work",
+      "name": "Work"
+    },
+    {
+      "id": "personal",
+      "name": "Personal"
+    },
     {
       "id": "cursor",
       "name": "Cursor"

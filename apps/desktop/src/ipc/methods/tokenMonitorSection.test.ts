@@ -198,6 +198,31 @@ describe("the Screddy accounts cards", () => {
     });
   });
 
+  it("groups Cursor and Grok by whose account it is, even when Token Monitor shows one itself", () => {
+    const grouped = [
+      account("Cursor Personal", "me@Gmail.com", 5),
+      account("Cursor TMN", "admin@work.test", 69),
+      { ...account("Grok", "me@gmail.com", 7), provider: "grok" },
+      { ...account("Grok TMN", "Admin@Work.test", 68), provider: "grok" },
+      { ...account("Claude", "admin@work.test", 1), provider: "claude" },
+      { ...account("No email", "", 1), email: null },
+    ];
+    const labels = (moduleId: string) =>
+      read({
+        moduleId,
+        nativeRows: [{ provider: "cursor", accountEmail: "me@gmail.com" }],
+        file: { ...file, accounts: grouped },
+      }).windows.map((w) => w.label);
+    expect(labels("work")).toEqual(["Cursor TMN · Weekly", "Grok TMN · Weekly"]);
+    expect(labels("personal")).toEqual([
+      "Cursor Personal · Weekly",
+      "Grok · Weekly",
+      "No email · Weekly",
+    ]);
+    const personalOnly = { ...file, accounts: [account("Cursor Personal", "me@gmail.com", 5)] };
+    expect(read({ moduleId: "work", file: personalOnly }).status).toBe("notConfigured");
+  });
+
   it("waits when Screddy has not written recently, and has nothing for another tool", () => {
     expect(read({ file: { ...file, writtenAt: NOW - 60 * 60_000 } }).status).toBe("unavailable");
     expect(read({ file: null }).status).toBe("unavailable");

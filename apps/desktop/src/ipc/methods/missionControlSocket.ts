@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDate:off -- A private Unix socket lets the local Screddy server reach Mission Control.
+import { withoutPrivateSources } from "../../missionControl/health.ts";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
@@ -94,7 +95,9 @@ export function guardShownItems(dispatch: Dispatch, now: () => number = Date.now
     if ((op === "reply-preview" || (action && action.kind !== "create-task")) && !recent(target)) {
       return unshown;
     }
-    const result = await dispatch(op, payload);
+    const answer = await dispatch(op, payload);
+    // Connected apps get the same list the page does, minus the user's health readings.
+    const result = op === "priorities" ? withoutPrivateSources(answer) : answer;
     if (op === "priorities") {
       for (const item of Array.isArray(fields(result).items)
         ? (fields(result).items as unknown[])

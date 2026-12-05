@@ -12,11 +12,9 @@ import { ArrowUpRightIcon, ChevronLeftIcon, ChevronRightIcon, RefreshCwIcon } fr
 import { useEffect, useId, useState } from "react";
 
 import { cn } from "../lib/utils";
-import {
-  MissionControlHandoffButton,
-  useMissionControlHandoffs,
-} from "./MissionControlHandoffButton.tsx";
+import { MissionControlHandoffButton } from "./MissionControlHandoffButton.tsx";
 import { googleTasksBelow } from "./MissionControl.logic";
+import { useMissionControlHandoffs } from "./useMissionControlHandoffs";
 import { MissionControlItemAction } from "./MissionControlItemAction.tsx";
 import { MissionControlTaskButton } from "./MissionControlTaskDialog.tsx";
 import { Button } from "./ui/button";
@@ -31,6 +29,7 @@ const labels = {
   tasks: "Google Tasks",
   context: "Team context",
   lessons: "Lessons",
+  health: "Health",
 } as const;
 
 const filters = [
@@ -218,8 +217,9 @@ export function MissionControlPriorities() {
   const scope = missionControlPrioritySources[filter];
   const displayed = (current?.items ?? []).filter(
     (item) =>
-      // Lessons are context for the map, not work to do, so they never take a row here.
+      // Lessons and health readings are context for the map, not work to do: no row here.
       item.source !== "lessons" &&
+      item.source !== "health" &&
       (account || scope.includes(item.source)) &&
       ((account && !replies) || resolved.get(item.id) !== item.activity),
   );
