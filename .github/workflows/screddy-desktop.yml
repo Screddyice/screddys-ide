@@ -1,7 +1,9 @@
 name: Package Screddy for Apple Silicon
 
+# Crow CI checks every pull request. This workflow starts only by hand, so a commit is
+# never built twice: to package a preview, or to recheck one commit (fallback_sha) when
+# Crow is down.
 on:
-  status:
   workflow_dispatch:
     inputs:
       version:
@@ -18,21 +20,17 @@ permissions:
   contents: read
 
 concurrency:
-  group: screddy-desktop-preview-${{ github.event.sha || inputs.fallback_sha || github.ref }}
+  group: screddy-desktop-preview-${{ inputs.fallback_sha || github.ref }}
   cancel-in-progress: false
 
 jobs:
   package:
-    name: ${{ (github.event_name == 'status' || inputs.fallback_sha != '') && 'Verify Screddy changes' || 'Build Apple Silicon packages' }}
-    if: >-
-      github.repository == 'Screddyice/screddys-ide' &&
-      ((github.event_name == 'status' && github.event.context == 'ci/crow/pr/woodpecker' &&
-        (github.event.state == 'failure' || github.event.state == 'error')) ||
-       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    name: ${{ inputs.fallback_sha != '' && 'Verify Screddy changes' || 'Build Apple Silicon packages' }}
+    if: github.repository == 'Screddyice/screddys-ide' && github.ref == 'refs/heads/main'
     runs-on: macos-15
     timeout-minutes: 30
     env:
-      FALLBACK_SHA: ${{ github.event.sha || inputs.fallback_sha }}
+      FALLBACK_SHA: ${{ inputs.fallback_sha }}
       RELEASE_VERSION: ${{ inputs.version }}
       T3CODE_TELEMETRY_CHANNEL: dev
     steps:
@@ -121,9 +119,7 @@ jobs:
   report-fallback:
     name: Report fallback verification
     needs: package
-    if: >-
-      ${{ !cancelled() && needs.package.result != 'skipped' &&
-          (github.event_name == 'status' || inputs.fallback_sha != '') }}
+    if: ${{ !cancelled() && needs.package.result != 'skipped' && inputs.fallback_sha != '' }}
     runs-on: ubuntu-latest
     permissions:
       statuses: write
@@ -131,7 +127,7 @@ jobs:
       - name: Publish the fallback result on the PR head
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ github.event.sha || inputs.fallback_sha }}
+          SHA: ${{ inputs.fallback_sha }}
           RESULT: ${{ needs.package.result }}
         shell: bash
         run: |
