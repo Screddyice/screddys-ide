@@ -14,6 +14,7 @@ it("zooms on a pinch or Ctrl-scroll without scrolling the page, and lets plain s
       projects={[{ key: "p1", title: "blurt", environmentId: "mac" }]}
       threads={[]}
       agents={[]}
+      organizeProject={null}
       assistant={undefined}
       assistantStatus={null}
     />,
