@@ -225,6 +225,7 @@ export function MissionControlContextGraph({
   const state = useRef({
     view: { yaw: 0.6, pitch: HOME_PITCH, zoom: 1 } as View,
     focus: null as number | null,
+    focusId: null as string | null,
     tween: 0,
     graph,
     hovered: null as number | null,
@@ -241,6 +242,9 @@ export function MissionControlContextGraph({
     const shared = state.current;
     const current = buildContextGraph(JSON.parse(signature) as ContextGraphInput);
     shared.graph = current;
+    // Node order changes with the data, so the focus follows its id, not its old position.
+    const focusAt = current.nodes.findIndex((node) => node.id === shared.focusId);
+    shared.focus = focusAt < 0 ? null : focusAt;
     shared.hovered = shared.focus;
     let size = 0;
     let frame = 0;
@@ -259,15 +263,28 @@ export function MissionControlContextGraph({
       context.setTransform(scale, 0, 0, scale, 0, 0);
       redraw();
     };
+    // A trackpad pinch arrives as a wheel event with Ctrl held; plain scrolling scrolls the page.
+    // React's wheel listener is passive, so only a native one here can stop the page scrolling.
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      shared.view.zoom = Math.min(
+        ZOOM_RANGE[1],
+        Math.max(ZOOM_RANGE[0], shared.view.zoom * Math.exp(-event.deltaY / 300)),
+      );
+      redraw();
+    };
     shared.redraw = redraw;
     resize();
     const stopObserving = observeResize(element, resize);
+    element.addEventListener("wheel", onWheel, { passive: false });
     BLURT_LOGO?.addEventListener("load", redraw);
     return () => {
       BLURT_LOGO?.removeEventListener("load", redraw);
       cancelAnimationFrame(frame);
       cancelAnimationFrame(shared.tween);
       stopObserving();
+      element.removeEventListener("wheel", onWheel);
     };
   }, [signature, canvas, state]);
 
@@ -295,6 +312,7 @@ export function MissionControlContextGraph({
     const current = state.current;
     const node = index === null ? undefined : current.graph.nodes[index];
     current.focus = node ? index : null;
+    current.focusId = node?.id ?? null;
     current.hovered = current.focus;
     setFocusId(node?.id ?? null);
     turnTo(
@@ -379,17 +397,6 @@ export function MissionControlContextGraph({
           const drag = state.current.drag;
           state.current.drag = null;
           if (drag && !drag.moved) onPick(pointAt(event), event.currentTarget.clientWidth);
-        }}
-        onWheel={(event) => {
-          // A trackpad pinch arrives as a wheel event with Ctrl held; plain scrolling scrolls the page.
-          if (!event.ctrlKey && !event.metaKey) return;
-          event.preventDefault();
-          const view = state.current.view;
-          view.zoom = Math.min(
-            ZOOM_RANGE[1],
-            Math.max(ZOOM_RANGE[0], view.zoom * Math.exp(-event.deltaY / 300)),
-          );
-          state.current.redraw();
         }}
         onPointerCancel={() => {
           state.current.drag = null;
