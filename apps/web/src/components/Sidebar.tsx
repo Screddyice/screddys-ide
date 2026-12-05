@@ -233,6 +233,13 @@ import {
 } from "./sidebar/routeReveal";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { copyThreadReference } from "../lib/copyThreadReference";
+import {
+  deviceTransferSetupTargets,
+  deviceTransferTargets,
+  pickDeviceTransferTarget,
+} from "../lib/deviceTransfer";
+import { runDeviceTransferSetupAction } from "../lib/deviceTransferSetup";
+import { startDeviceTransfer } from "../lib/startDeviceTransfer";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { Button } from "./ui/button";
 import { isProjectPinShortcut, ProjectPinButton } from "./ProjectPinButton";
@@ -2638,9 +2645,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 projectRef.projectId === thread.projectId,
             ),
           ) ?? null;
+        const transferSource = { environmentId: thread.environmentId, projectId: thread.projectId };
+        const sameProject = threadProjectGroup?.memberProjectRefs ?? [];
+        const transferTargets = deviceTransferTargets(
+          transferSource,
+          sameProject,
+          environmentLabelById,
+        );
+        const setupTargets = threadProjectGroup
+          ? deviceTransferSetupTargets(transferSource, sameProject, environmentLabelById)
+          : [];
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             buildThreadActionMenuItems({
+              ...(threadProjectGroup
+                ? { transfer: { targets: transferTargets, setupTargets } }
+                : {}),
               canOperate: readEnvironmentScope(
                 threadRef.environmentId,
                 AuthOrchestrationOperateScope,
@@ -2679,6 +2699,43 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
         if (clicked._tag === "Failure" || clicked.value === null) return;
         if (threadActionRequiresOperate(clicked.value) && !checkThreadOperations([thread])) return;
+        if (
+          runDeviceTransferSetupAction({
+            action: clicked.value,
+            setupTargets,
+            projectRef: scopeProjectRef(thread.environmentId, thread.projectId),
+            openConnections: () => void router.navigate({ to: "/settings/connections" }),
+          })
+        ) {
+          return;
+        }
+        const transferTarget = pickDeviceTransferTarget(clicked.value, transferTargets);
+        if (transferTarget) {
+          const result = await settlePromise(() =>
+            startDeviceTransfer({
+              newThread: handleNewThread,
+              source: {
+                threadRef,
+                title: thread.title,
+                branch: thread.branch ?? null,
+                cwd: threadWorkspacePath,
+                machineLabel: environmentLabelById.get(thread.environmentId) ?? "another machine",
+              },
+              target: transferTarget,
+            }),
+          );
+          if (result._tag === "Failure") {
+            const error = squashAtomCommandFailure(result);
+            toastManager.add(
+              stackedThreadToast({
+                type: "error",
+                title: "Could not start the Device Transfer",
+                description: error instanceof Error ? error.message : "An error occurred.",
+              }),
+            );
+          }
+          return;
+        }
         if (clicked.value?.startsWith("snooze:")) {
           const preset =
             clicked.value === "snooze:custom"

@@ -483,6 +483,16 @@ export const ClientSettingsSchema = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
 
+  // The user's own categories for Mission Control's context map; empty uses words from titles.
+  missionControlFocuses: Schema.Array(
+    Schema.Struct({
+      name: TrimmedNonEmptyString,
+      keywords: Schema.Array(Schema.String),
+      // Priority sources ("linear", "tasks", ...) whose items all belong to this focus.
+      sources: Schema.optionalKey(Schema.Array(Schema.String)),
+    }),
+  ).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+
   browserDefaultProfileId: BrowserProfileId.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_BROWSER_PROFILE_ID)),
   ),

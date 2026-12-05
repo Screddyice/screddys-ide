@@ -40,6 +40,7 @@ import {
   LinkIcon,
 } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
+import { DeviceTransferCard } from "./DeviceTransferCard";
 import { FreshSessionRow, ModelSwitchRow } from "./V2LifecycleRow";
 import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
 import { AttachmentImage } from "../media/AttachmentImage";
@@ -258,6 +259,12 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
       {modelSwitch ? (
         <ModelSwitchRow environmentId={ctx.activeThreadEnvironmentId} modelSwitch={modelSwitch} />
       ) : null}
+      <DeviceTransferCard
+        text={row.message.text}
+        hasAttachedThread={resolveUserMessageContext(row.message).records.some(
+          (record) => record.kind === "thread",
+        )}
+      />
       <UserMessageContent row={row} />
     </>
   );

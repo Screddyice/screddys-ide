@@ -21,12 +21,9 @@ import { render } from "../../test/render";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import type { EnvironmentPresentation } from "../state/environments";
 import { environmentServerConfigsAtom } from "../state/server";
-import {
-  grokBotPromptUrl,
-  MissionControlHandoffButton,
-  useMissionControlHandoffs,
-} from "./MissionControlHandoffButton";
+import { grokBotPromptUrl, MissionControlHandoffButton } from "./MissionControlHandoffButton";
 import { toastManager } from "./ui/toast";
+import { useMissionControlHandoffs } from "./useMissionControlHandoffs";
 
 const calls = vi.hoisted(() => ({
   start: vi.fn(),

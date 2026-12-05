@@ -1043,6 +1043,10 @@ const MissionControlSourceSchema = Schema.Literals([
   "srcos",
   "tasks",
   "context",
+  // Lessons from the learning corpus: context for the map, never a row in the priority list.
+  "lessons",
+  // Readings from the user's own health store: shown on the map, never shared or listed as work.
+  "health",
 ]);
 export const MissionControlPriorityFilterSchema = Schema.Literals([
   "all",
@@ -1383,7 +1387,7 @@ export const DesktopLimitAccount = Schema.Struct({
   plan: Schema.NullOr(DesktopTokenUsageLabel),
   windows: Schema.Array(
     Schema.Struct({
-      kind: Schema.Literals(["session", "weekly", "monthly", "other"]),
+      kind: Schema.Literals(["session", "daily", "weekly", "monthly", "other"]),
       label: DesktopTokenUsageLabel,
       usedPercent: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
       resetsAt: Schema.NullOr(Schema.String),

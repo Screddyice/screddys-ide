@@ -30,6 +30,7 @@ export type Bindings = {
   srcosTenant: string;
   srcosCredentialFile?: string | undefined;
   jevCommand?: string | undefined;
+  healthCommand?: string | undefined;
   cursorCloud?: boolean;
   linearEmail?: string | undefined;
   nebosUrl?: string | undefined;
@@ -215,6 +216,7 @@ export async function bindingsAt(baseDir: string): Promise<Bindings | undefined>
       contextFile: localPath(raw.contextFile),
       srcosCredentialFile: localPath(raw.srcosCredentialFile),
       jevCommand: localPath(raw.jevCommand),
+      healthCommand: localPath(raw.healthCommand),
       cursorCloud: raw.cursorCloud === true,
       claudeWorkspaceDir: localPath(raw.claudeWorkspaceDir),
       restrictedTerms: Array.isArray(raw.restrictedTerms)
