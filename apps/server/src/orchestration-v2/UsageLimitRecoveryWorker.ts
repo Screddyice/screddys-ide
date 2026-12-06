@@ -1,4 +1,11 @@
-import { CommandId, MessageId, type OrchestrationV2Command } from "@t3tools/contracts";
+import {
+  CommandId,
+  MessageId,
+  type ModelSelection,
+  type OrchestrationV2Command,
+  type ServerProvider,
+} from "@t3tools/contracts";
+import { usableFallbackProvider } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -7,6 +14,7 @@ import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { forkParked } from "../serverActivation.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SelfPromptJudge from "../selfPrompt/SelfPromptJudge.ts";
 import { selfPromptGoal } from "../selfPrompt/SelfPromptCore.ts";
@@ -80,6 +88,51 @@ export function limitRecoveryCommand(
   };
 }
 
+/**
+ * Continues a limited thread on the fallback model instead of waiting for the reset. The thread
+ * keeps its conversation: the dispatch switches the model and hands the context over.
+ */
+export function limitFallbackCommand(
+  thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
+  fallbackSelection: ModelSelection | null,
+  providers: ReadonlyArray<ServerProvider>,
+  nowMs: number,
+): OrchestrationV2Command | null {
+  if (
+    fallbackSelection === null ||
+    thread.status !== "failed" ||
+    thread.lastErrorClass !== "usage_limit" ||
+    !thread.latestRunId ||
+    !thread.usageLimitResetAt ||
+    thread.archivedAt !== null ||
+    thread.settledOverride === "settled" ||
+    thread.pendingRuntimeRequest !== null ||
+    // A thread already on the fallback has nowhere else to go; it waits like any other.
+    thread.providerInstanceId === fallbackSelection.instanceId ||
+    // "Resume at reset" or snooze on this failure is the user's answer: wait for this model.
+    thread.limitRecovery?.runId === thread.latestRunId ||
+    (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs)
+  )
+    return null;
+  const resetMs = Date.parse(thread.usageLimitResetAt);
+  if (!Number.isFinite(resetMs) || resetMs <= nowMs) return null;
+  if (!usableFallbackProvider({ fallbackSelection, providers, now: nowMs })) return null;
+  // One switch per failed run: a repeated sweep reuses the id and the dispatch is a no-op.
+  const identity = `${thread.id}:${thread.latestRunId}`;
+  return {
+    type: "message.dispatch",
+    commandId: CommandId.make(`limit-fallback:${identity}`),
+    messageId: MessageId.make(`limit-fallback:${identity}`),
+    threadId: thread.id,
+    modelSelection: fallbackSelection,
+    text: "Continue where you left off.",
+    attachments: [],
+    dispatchMode: { type: "start_immediately" },
+    createdBy: "agent",
+    creationSource: "server",
+  };
+}
+
 // Events that can make a thread a candidate or change its command; streaming items cannot.
 const affectsLimitRecovery = (event: OrchestrationV2DomainEvent) =>
   event.type.startsWith("thread.") ||
@@ -95,6 +148,7 @@ const makeSweep = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const settings = yield* ServerSettings.ServerSettingsService;
   const selfPrompt = yield* SelfPromptJudge.SelfPromptJudge;
+  const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const due = DueHint.make();
   yield* forkParked(
     Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
@@ -112,15 +166,28 @@ const makeSweep = Effect.gen(function* () {
       now,
       autoResume: preferences.autoResumeLimitedThreads,
       snooze: preferences.snoozeLimitedThreads,
+      fallback: preferences.fallbackModelSelection !== null,
     });
+    const fallbackProviders =
+      preferences.fallbackModelSelection !== null && candidates.length > 0
+        ? yield* providerRegistry.getProviders
+        : [];
     let acted = false;
     for (const thread of candidates) {
-      const command = limitRecoveryCommand(
-        thread,
-        preferences.autoResumeLimitedThreads,
-        nowMs,
-        preferences.snoozeLimitedThreads,
-      );
+      // A usable fallback beats waiting: the thread continues now on the other model.
+      const command =
+        limitFallbackCommand(
+          thread,
+          preferences.fallbackModelSelection,
+          fallbackProviders,
+          nowMs,
+        ) ??
+        limitRecoveryCommand(
+          thread,
+          preferences.autoResumeLimitedThreads,
+          nowMs,
+          preferences.snoozeLimitedThreads,
+        );
       if (command === null) continue;
       acted = true;
       yield* Effect.gen(function* () {
