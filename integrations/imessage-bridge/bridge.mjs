@@ -3,6 +3,7 @@
 //   node integrations/imessage-bridge/bridge.mjs            run the bridge
 //   node integrations/imessage-bridge/bridge.mjs webhook-url print the URL to add in BlueBubbles
 // Config: ~/.screddys-ide/imessage-bridge.json, or the file after --config <path>.
+import { AsyncLocalStorage } from "node:async_hooks";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -67,7 +68,6 @@ import { notifyHandler } from "./notify.mjs";
 import {
   RESUME_MESSAGE,
   addTasks,
-  formatConfirmation,
   formatIdleNudge,
   formatWaiting,
   ledgerPath,
@@ -80,7 +80,6 @@ import {
   recordReminders,
   recordResume,
   recordWaitingNotified,
-  splitTasks,
 } from "./ledger.mjs";
 import { replyBook } from "./replies.mjs";
 
@@ -90,6 +89,14 @@ const AUTOPILOT_INTERVAL_MS = 20_000;
 const OFFER_TTL_MS = 30 * 60 * 1000;
 
 const log = (line) => console.log(`[imessage-bridge] ${redactLogText(line)}`);
+
+// A webhook advances the revision at receipt, before waiting behind an active CLI run.
+const execution = new AsyncLocalStorage();
+const currentTurn = () => execution.getStore()?.current() ?? true;
+
+export function withRevision(threads, key, revision, work) {
+  return execution.run({ current: () => threads.revision(key) === revision }, work);
+}
 
 /** The bridge's only ways out: the t3 CLI and BlueBubbles. Tests swap these for fakes. */
 const guard = sendGuard();
@@ -107,6 +114,7 @@ export const bridgeIo = {
  * text keeps its memoryKey and is remembered when the combined catch-up text is sent.
  */
 async function guardedSend(config, password, chatGuid, message, outbound, { memoryKey } = {}) {
+  if (!currentTurn()) return false;
   const chat = config.replyTo || chatGuid;
   const verdict = guard.check(chat, message);
   if (!verdict.ok) {
@@ -150,6 +158,8 @@ export async function flushHeldTexts(
 ) {
   for (const chat of box.chats()) {
     const combined = box.peek(chat);
+    const key = threadKey(config, chat);
+    const revision = threads?.revision?.(key);
     if (!combined) {
       box.clear(chat);
       continue;
@@ -157,11 +167,15 @@ export async function flushHeldTexts(
     if (!check.check(chat, combined).ok) continue;
     let ok = false;
     try {
-      ok = await send(config, password, chat, combined, outbound);
+      const deliver = () => send(config, password, chat, combined, outbound);
+      ok =
+        revision === undefined
+          ? await deliver()
+          : await withRevision(threads, key, revision, deliver);
     } finally {
       check.record(ok);
     }
-    if (ok) {
+    if (ok && threads?.revision?.(key) === revision) {
       log(`sent ${box.size(chat)} held text(s) as one`);
       for (const memoryKey of box.memoryKeys(chat))
         rememberSent(threads, memoryKey, true, combined);
@@ -228,11 +242,15 @@ export function bridgeState(path) {
     models: {},
     offers: {},
     operatorThreads: [],
+    receipts: {},
+    dismissed: {},
     proactive: { sent: [], queue: [], seen: null },
   };
   try {
     const raw = JSON.parse(NodeFS.readFileSync(path, "utf8"));
     data = {
+      receipts: raw.receipts ?? {},
+      dismissed: raw.dismissed ?? {},
       chats: raw.chats ?? {},
       conversations: raw.conversations ?? {},
       models: raw.models ?? {},
@@ -253,6 +271,23 @@ export function bridgeState(path) {
     NodeFS.renameSync(temp, path);
   };
   return {
+    revision: (key) => data.receipts[key]?.revision ?? 0,
+    accept(key, guid) {
+      const previous = data.receipts[key] ?? { revision: 0, guids: [] };
+      if (previous.guids.includes(guid)) return null;
+      const revision = previous.revision + 1;
+      data.receipts[key] = { revision, guids: [...previous.guids, guid].slice(-SEEN_LIMIT) };
+      save();
+      return revision;
+    },
+    dismissed(thread) {
+      const entry = data.dismissed[thread.threadId];
+      return entry !== undefined && entry === (thread.latestRunId ?? null);
+    },
+    dismiss(thread) {
+      data.dismissed[thread.threadId] = thread.latestRunId ?? null;
+      save();
+    },
     get: (chatGuid) => data.chats[chatGuid],
     set: (chatGuid, threadId) => {
       data.chats[chatGuid] = threadId;
@@ -361,8 +396,10 @@ async function currentSelection(context, key) {
   return saved;
 }
 
-async function collectIdeState(config, operatorThreadIds, ledger) {
-  const threads = await listAllThreads(config);
+async function collectIdeState(config, operatorThreadIds, ledger, stateStore) {
+  const threads = (await listAllThreads(config)).filter(
+    (thread) => !stateStore?.dismissed?.(thread),
+  );
   const pending = [];
   const finished = [];
   const now = Date.now();
@@ -505,6 +542,7 @@ async function resolveReplyChatGuid(config, password, incomingChatGuid) {
 
 async function sendBlueBubblesText(config, password, incomingChatGuid, message, outbound) {
   const chatGuid = await resolveReplyChatGuid(config, password, incomingChatGuid);
+  if (!currentTurn()) return false;
   // Record the text before the request so a webhook cannot race the reply.
   outbound?.remember(chatGuid, message);
   const url = new URL("/api/v1/message/text", config.blueBubblesUrl);
@@ -738,7 +776,7 @@ export async function handle(context, incoming) {
 
   const current = threads.get(key);
   const operatorIds = threads.operatorIds?.() ?? (current ? [current] : []);
-  const ideState = await collectIdeState(config, operatorIds, context.ledger);
+  const ideState = await collectIdeState(config, operatorIds, context.ledger, context.threads);
 
   if (command.kind === "status") {
     rememberUser(threads, key, memory, incoming.text);
@@ -755,13 +793,6 @@ export async function handle(context, incoming) {
     return reply(naturalStatusTexts(ideState).join("\n\n"));
   }
 
-  const drafts = splitTasks(incoming.text, command);
-  if (drafts.length && context.ledger) {
-    const added = addTasks(context.ledger.read(), drafts, { sourceChatKey: key, now: Date.now() });
-    context.ledger.write(added.ledger);
-    if (added.added.length) await reply(formatConfirmation(added.added));
-  }
-
   const routed = routeText(
     config,
     command,
@@ -771,10 +802,14 @@ export async function handle(context, incoming) {
   );
   if (!routed) return reply("No current thread. Text new: <task> to start one, or help.");
   const isOperatorStart = routed.kind === "new" && routed.title === OPERATOR_TITLE;
-  const action =
-    isOperatorStart && threads.model?.(key) ? { ...routed, model: threads.model(key) } : routed;
+  const backgroundStart = config.operator && config.autopilot && command.kind === "new";
+  const action = backgroundStart
+    ? { ...routed, wait: false }
+    : isOperatorStart && threads.model?.(key)
+      ? { ...routed, model: threads.model(key) }
+      : routed;
 
-  if (threads.setConversation && command.kind === "send") {
+  if (threads.setConversation && (command.kind === "send" || command.kind === "new")) {
     threads.setConversation(key, recordTurn(memory, "user", incoming.text, Date.now()));
   }
 
@@ -787,15 +822,56 @@ export async function handle(context, incoming) {
   if (action.kind === "new" && !config.operator) {
     await reply("Started. I'll text you when the agent finishes.");
   }
-  const ran = await bridgeIo.runT3(config, args, action.message);
+  const work = (ideState.allThreads ?? []).filter(
+    (thread) => thread.threadId && !isOperatorThread(thread, operatorIds),
+  );
+  let prompt = action.message;
+  if (config.operator && command.kind === "send") {
+    prompt +=
+      "\n\n[Bridge instructions] Treat the iMessage history as authoritative about what the user actually received. Interpret the latest text using that history. Answer conversational turns directly. Only dispatch work the user requested. For cancellations or replacements, identify the affected work, interrupt only the identified run with t3_thread_interrupt using its runId, and verify the outcome before confirming. Ask if the target is ambiguous. For each superseded thread append a separate final control line DISMISS_THREAD <threadId>. Use only IDs from this snapshot: " +
+      JSON.stringify(
+        work.map(({ threadId, title, latestRunId }) => ({ threadId, title, latestRunId })),
+      );
+  }
+  const ran = await bridgeIo.runT3(config, args, prompt);
   context.bridgeRuns.add(runIdFromRun(ran.stdout));
   const result = replyFromRun(ran);
+  if (backgroundStart && ran.code === 0 && result.threadId && runIdFromRun(ran.stdout)) {
+    result.failure = undefined;
+    result.text = "Started. I’ll keep track of that work.";
+  }
   if (result.threadId) {
-    threads.set(key, result.threadId);
+    if (command.kind === "new" && !result.failure && context.ledger) {
+      const created = addTasks(
+        context.ledger.read(),
+        [{ title: command.message, sourceText: command.message, threadId: result.threadId }],
+        { sourceChatKey: key },
+      );
+      context.ledger.write(created.ledger);
+    }
+    if (!config.operator || command.kind !== "new") threads.set(key, result.threadId);
     if (isOperatorStart) threads.addOperator?.(result.threadId, action.model ?? {});
   }
   if (result.failure && command.kind === "send") {
     return answerFailure(context, key, result, incoming.text, reply);
+  }
+  if (config.operator && command.kind === "send" && !result.failure) {
+    const lines = result.text.split("\n").filter((line) => {
+      if (!line.startsWith("DISMISS_THREAD ")) return true;
+      const thread = work.find((item) => item.threadId === line.slice(15).trim());
+      if (thread) {
+        threads.dismiss(thread);
+        if (context.ledger) {
+          const ledger = context.ledger.read();
+          context.ledger.write({
+            ...ledger,
+            tasks: ledger.tasks.filter((t) => t.threadId !== thread.threadId),
+          });
+        }
+      }
+      return false;
+    });
+    return reply(lines.join("\n").trim());
   }
   return reply(result.text);
 }
@@ -849,7 +925,7 @@ async function trackLedger(context, chatGuid, list) {
     await sendLedgerTexts(context, chatGuid, [updates.join("\n\n")]);
   }
   for (const item of tick.resumes) {
-    if (!item.threadId) continue;
+    if (!currentTurn() || !item.threadId) continue;
     log("resumed an idle chat that still had open work");
     await bridgeIo.runT3(
       config,
@@ -891,7 +967,7 @@ function startAutopilot(context, enqueue) {
     threads.setProactive({ ...threads.proactive(), ...patch });
   };
 
-  const deliver = async (event, text, ideState) => {
+  const deliver = async (event, text) => {
     const packed = { ...event, text, title: event.title };
     const id = proactiveEventId(packed);
     const state = threads.proactive ? threads.proactive() : { sent: [], queue: [], seen };
@@ -902,20 +978,28 @@ function startAutopilot(context, enqueue) {
       now: new Date(),
       alreadySent: (state.sent ?? []).includes(id),
     });
-    if (decision.action === "drop") return;
+    if (!currentTurn() || decision.action === "drop") return;
     if (decision.action === "queue") {
       persistProactive({
-        queue: [...(state.queue ?? []), { event: packed, text, queuedAt: Date.now() }],
+        queue: [
+          ...(state.queue ?? []).filter((item) => proactiveEventId(item.event) !== id),
+          { event: packed, text, queuedAt: Date.now() },
+        ],
       });
       return;
     }
     if (!isMeaningfulProactiveEvent(packed)) return;
-    const snapshot =
-      ideState ?? (await collectIdeState(config, threads.operatorIds(), context.ledger));
+    const snapshot = await collectIdeState(config, threads.operatorIds(), context.ledger, threads);
+    if (
+      !snapshot.allThreads.some(
+        (thread) => thread.threadId === event.threadId && thread.latestRunId === event.latestRunId,
+      )
+    )
+      return;
     const parts = outgoingParts(
       naturalStatusTexts(applyProactiveEvent(snapshot, packed, text)).join("\n\n"),
     );
-    if (parts.length === 0) return;
+    if (!currentTurn() || parts.length === 0) return;
     for (const part of parts) {
       const memoryKey = threadKey(config, chatGuid);
       const sent = await bridgeIo.sendText(config, password, chatGuid, part, outbound, {
@@ -929,12 +1013,18 @@ function startAutopilot(context, enqueue) {
     });
   };
 
-  const flushQueued = async () => {
+  const flushQueued = async (list) => {
     if (!threads.proactive) return;
     const state = threads.proactive();
     const { send, queue } = flushProactiveQueue(state.queue ?? [], new Date());
-    if (send.length !== (state.queue ?? []).length) persistProactive({ queue });
+    if (send.length) persistProactive({ queue });
     for (const item of send) {
+      if (
+        !list.some(
+          (t) => t.threadId === item.event.threadId && t.latestRunId === item.event.latestRunId,
+        )
+      )
+        continue;
       await deliver({ ...item.event, needsYou: eventNeedsYou(item.event) }, item.text);
     }
   };
@@ -960,12 +1050,14 @@ function startAutopilot(context, enqueue) {
       log("autopilot could not read the assistant chat's latest reply");
       return;
     }
+    if (!currentTurn()) return;
     if (reported === null) {
       reported = new Set(messages.map((message) => message.runId));
       return;
     }
     for (const report of assistantWakeReports(thread, bridgeRuns, reported, messages)) {
       reported.add(report.runId);
+      if (report.runId !== thread.latestRunId) continue;
       await deliver(
         {
           threadId: thread.threadId,
@@ -1002,7 +1094,9 @@ function startAutopilot(context, enqueue) {
       return;
     }
     lastError = "";
-    await flushQueued();
+    if (!currentTurn()) return;
+    list = list.filter((thread) => !threads.dismissed(thread));
+    await flushQueued(list);
     await trackLedger(context, chatGuid, list);
     const assistant = threads.get(chatGuid);
     const assistantThread = list.find((thread) => thread.threadId === assistant);
@@ -1020,13 +1114,14 @@ function startAutopilot(context, enqueue) {
       seen,
       operatorIds,
     );
-    seen = next.seen;
-    persistProactive({ seen });
+    if (!currentTurn()) return;
+    if (!seen) seen = next.seen;
     const memory = threads.conversation
       ? threads.conversation(chatGuid)
       : { summary: "", turns: [] };
-    const ideState = await collectIdeState(config, operatorIds, context.ledger);
+    const ideState = await collectIdeState(config, operatorIds, context.ledger, context.threads);
     for (const trigger of next.triggers) {
+      if (!currentTurn()) break;
       const action = routeText(
         config,
         { kind: "send", message: autopilotNote(trigger) },
@@ -1034,6 +1129,7 @@ function startAutopilot(context, enqueue) {
         brief,
         { summary: memory.summary, turns: memory.turns, ideState },
       );
+      seen[trigger.threadId] = trigger.latestRunId;
       const isStart = action.kind === "new";
       const model = isStart ? threads.model(chatGuid) : undefined;
       const ran = await bridgeIo.runT3(
@@ -1056,8 +1152,8 @@ function startAutopilot(context, enqueue) {
       if (context.ledger && trigger.title) {
         const isDone = typeof result.text === "string" && /^DONE:/i.test(result.text.trim());
         const next = isDone
-          ? markDone(context.ledger.read(), trigger.title, { now: Date.now(), outcome: text })
-          : markStepFinished(context.ledger.read(), trigger.title, { now: Date.now() });
+          ? markDone(context.ledger.read(), trigger.threadId, { now: Date.now(), outcome: text })
+          : markStepFinished(context.ledger.read(), trigger.threadId, { now: Date.now() });
         context.ledger.write(next.ledger);
       }
       if (text) {
@@ -1070,17 +1166,19 @@ function startAutopilot(context, enqueue) {
             needsYou: trigger.status === "waiting",
           },
           text,
-          ideState,
         );
       }
     }
+    if (currentTurn()) seen = next.seen;
+    persistProactive({ seen });
   };
 
   setInterval(() => {
     if (busy) return;
     busy = true;
     // Shares your chat's queue, so autopilot and your own texts never reach the assistant at once.
-    enqueue(chatGuid, tick)
+    const revision = threads.revision(chatGuid);
+    enqueue(chatGuid, () => withRevision(threads, chatGuid, revision, tick))
       .catch((error) => log(`autopilot failed: ${error.message}`))
       .finally(() => {
         busy = false;
@@ -1135,7 +1233,12 @@ function serve() {
     NodePath.join(NodePath.dirname(statePath), "imessage-bridge-replies.json"),
   );
   const notify = notifyHandler({
-    send: (text) => bridgeIo.sendText(config, password, undefined, text, outbound),
+    send: (text) => {
+      const key = threadKey(config);
+      return withRevision(context.threads, key, context.threads.revision(key), () =>
+        bridgeIo.sendText(config, password, undefined, text, outbound),
+      );
+    },
     replyTo: config.replyTo,
     log,
     onExpect: (source, expect) => replies.expect(source, expect),
@@ -1201,18 +1304,23 @@ function serve() {
       log("ignored a message from a sender not in allowedSenders");
       return;
     }
+    const key = threadKey(config, incoming.chatGuid);
+    const revision = context.threads.accept(key, incoming.guid);
+    if (revision === null) return;
+    held.clear(config.replyTo || incoming.chatGuid);
+    const scoped = (work) => withRevision(context.threads, key, revision, work);
     const routed = replies.match(incoming.text);
     if (routed.kind === "answered") {
       log(`routed a ${routed.answer} reply to ${routed.source}`);
       return;
     }
     if (routed.kind === "ask") {
-      bridgeIo
-        .sendText(config, password, incoming.chatGuid, routed.text, outbound)
-        .catch((error) => log(`a reply question failed: ${error.message}`));
+      scoped(() =>
+        bridgeIo.sendText(config, password, incoming.chatGuid, routed.text, outbound),
+      ).catch((error) => log(`a reply question failed: ${error.message}`));
       return;
     }
-    enqueue(incoming.chatGuid, () => handle(context, incoming)).catch((error) =>
+    enqueue(key, () => scoped(() => handle(context, incoming))).catch((error) =>
       log(`a message failed: ${error.message}`),
     );
   });
