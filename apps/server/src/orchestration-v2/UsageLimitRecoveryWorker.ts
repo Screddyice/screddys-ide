@@ -197,7 +197,10 @@ const makeSweep = Effect.gen(function* () {
             threadId: command.threadId,
             limitRecovery: command.limitRecovery,
           });
-        } else if (command.type === "message.dispatch") {
+        } else if (
+          command.type === "message.dispatch" &&
+          command.usageLimitContinuationOfRunId !== undefined
+        ) {
           // The resume prompt is self-written: the judge tailors it to the thread and route.
           const titles: Readonly<Record<string, string>> = yield* projections
             .getThreadTitles([command.threadId])

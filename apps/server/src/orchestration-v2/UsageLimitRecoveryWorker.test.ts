@@ -22,6 +22,7 @@ import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import { limitFallbackCommand, limitRecoveryCommand } from "./UsageLimitRecoveryWorker.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as SelfPromptJudge from "../selfPrompt/SelfPromptJudge.ts";
 
 it.effect("idle sweeps skip SQL until the next wake time or a relevant event", () =>
   Effect.gen(function* () {
@@ -126,6 +127,61 @@ describe("limitRecoveryCommand arming", () => {
     assert.isNull(limitRecoveryCommand(thread, true, nowMs));
   });
 });
+
+it.effect("the sweep moves a limited thread to the fallback with the plain resume text", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(nowMs);
+    const fallbackSelection = { instanceId: ProviderInstanceId.make("grok"), model: "grok-4.7" };
+    const dispatched = yield* Queue.unbounded<unknown>();
+    const layer = UsageLimitRecoveryWorker.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Scheduler.layer,
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getLimitRecoveryCandidates: (options) =>
+              Effect.succeed(options.fallback === true ? [failedThread(60_000, -3_600_000)] : []),
+            getLimitRecoveryWakeAt: () => Effect.succeed(null),
+          }),
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            dispatch: (command) => Queue.offer(dispatched, command).pipe(Effect.as({} as never)),
+          }),
+          Layer.mock(Orchestrator.OrchestratorV2)({ streamDomainEvents: Stream.never }),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({
+            getProviders: Effect.succeed([
+              {
+                instanceId: fallbackSelection.instanceId,
+                driver: "grok",
+                enabled: true,
+                installed: true,
+                auth: { status: "authenticated" },
+              } as ServerProvider,
+            ]),
+          }),
+          // A rewritten prompt would fail the text assertion below.
+          Layer.mock(SelfPromptJudge.SelfPromptJudge)({
+            choose: () => Effect.succeed({ text: "rewritten" } as never),
+          }),
+          Layer.mock(ServerSettings.ServerSettingsService)({
+            getSettings: Effect.succeed({
+              autoResumeLimitedThreads: false,
+              snoozeLimitedThreads: false,
+              fallbackModelSelection: fallbackSelection,
+            } as never),
+            streamChanges: Stream.never,
+          }),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const command = (yield* Queue.take(dispatched)) as {
+        readonly text: string;
+        readonly modelSelection: unknown;
+      };
+      assert.equal(command.text, "Continue where you left off.");
+      assert.deepEqual(command.modelSelection, fallbackSelection);
+    }).pipe(Effect.provide(layer));
+  }),
+);
 
 describe("limitFallbackCommand", () => {
   const fallback = { instanceId: ProviderInstanceId.make("grok"), model: "grok-4.7" };
