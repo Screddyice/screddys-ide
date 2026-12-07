@@ -358,10 +358,7 @@ export const setMissionControlConnector = makeIpcMethod({
   handler: Effect.fn("desktop.ipc.missionControl.setConnector")(function* (setup) {
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     if (!environment.isPackaged || environment.platform !== "darwin") {
-      return {
-        ok: false as const,
-        error: "Connectors are set up in the local Screddy app.",
-      };
+      return { ok: false as const, error: "Connectors are set up in the local Screddy app." };
     }
     return yield* Effect.promise(() => saveConnectorSetup(environment.baseDir, setup));
   }),
