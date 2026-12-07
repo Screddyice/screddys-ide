@@ -1,7 +1,7 @@
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { AgentElapsed } from "./AgentElapsed";
 import { projectedSubagentsToRuntime } from "@t3tools/client-runtime/state/subagentRuntime";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useThreadShell, useProject } from "../../state/entities";
 import { useEnvironment } from "../../state/environments";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -16,6 +16,7 @@ import * as DateTime from "effect/DateTime";
 import { WorkLogRow } from "./WorkLog";
 import {
   HANDOFF_TRIMMED_SUMMARY_PREFIX,
+  pendingHandoffProgress,
   resolveHandoffEndpoints,
   type HandoffEndpoints,
   type HandoffTimelineRun,
@@ -639,6 +640,8 @@ export function HandoffRow(props: {
   readonly pending?: boolean;
   readonly failed?: boolean;
   readonly note?: string;
+  /** When the transcript started preparing; null while it waits for the next message. */
+  readonly preparingSinceMs?: number | null;
   readonly onSkip?: () => void;
   readonly onCancel?: () => void;
 }) {
@@ -680,6 +683,9 @@ export function HandoffRow(props: {
           {props.note === undefined ? null : (
             <span className="max-w-80 text-center">{props.note}</span>
           )}
+          {props.preparingSinceMs === undefined ? null : (
+            <PendingHandoffProgressNote preparingSinceMs={props.preparingSinceMs} />
+          )}
           {props.onSkip === undefined && props.onCancel === undefined ? null : (
             <span className="inline-flex items-center gap-1">
               {props.onSkip === undefined ? null : (
@@ -707,6 +713,35 @@ export function HandoffRow(props: {
         </span>
       }
     />
+  );
+}
+
+function PendingHandoffProgressNote(props: { readonly preparingSinceMs: number | null }) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const ticking = props.preparingSinceMs !== null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a one-second timer keeps the elapsed count moving while the transcript prepares
+  useEffect(() => {
+    if (!ticking) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1_000);
+    return () => window.clearInterval(timer);
+  }, [ticking]);
+  const progress = pendingHandoffProgress(props.preparingSinceMs, nowMs);
+  return (
+    <span className="inline-flex max-w-80 flex-col items-center gap-1 text-center">
+      <span role="status" className={cn(progress.slow && "text-warning-foreground")}>
+        {progress.note}
+      </span>
+      {progress.preparing ? (
+        <span aria-hidden="true" className="h-0.5 w-24 overflow-hidden rounded-full bg-border/70">
+          <span
+            className={cn(
+              "block h-full w-1/3 animate-pulse rounded-full",
+              progress.slow ? "bg-warning" : "bg-info",
+            )}
+          />
+        </span>
+      ) : null}
+    </span>
   );
 }
 

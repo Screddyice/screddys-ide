@@ -1,4 +1,5 @@
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
+import * as DateTime from "effect/DateTime";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
@@ -97,11 +98,7 @@ import {
   resolveActiveThreadRun,
   threadSupportsProviderHandoff,
 } from "@t3tools/client-runtime/state/thread-workflows";
-import {
-  handoffCancelFollowUp,
-  pendingHandoffNote,
-  resolvePendingHandoff,
-} from "@t3tools/client-runtime/handoff";
+import { handoffCancelFollowUp, resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
 import { HandoffRow } from "./chat/V2LifecycleRow";
 import {
   codexFeedbackMessage,
@@ -3270,7 +3267,11 @@ export default function ChatView(props: ChatViewProps) {
               endpoints={pendingHandoff}
               providers={providerStatuses}
               pending
-              note={pendingHandoffNote(queuedHandoffRun !== undefined)}
+              preparingSinceMs={
+                queuedHandoffRun === undefined
+                  ? null
+                  : DateTime.toEpochMillis(queuedHandoffRun.requestedAt)
+              }
               onSkip={skipPendingHandoff}
               onCancel={cancelPendingHandoff}
             />
