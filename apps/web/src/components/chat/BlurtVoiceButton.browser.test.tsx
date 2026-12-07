@@ -20,7 +20,8 @@ it("routes speech only through the current thread's matching run and closes on s
     .fn<NonNullable<DesktopBridge["turnBlurtVoice"]>>()
     .mockResolvedValueOnce({ text: "Test this thread." })
     .mockResolvedValueOnce({ ok: true })
-    .mockResolvedValueOnce({ text: "" });
+    // Voice stays on through silence and pauses only after several quiet takes.
+    .mockResolvedValue({ text: "" });
   const originalBridge = window.desktopBridge;
   const platform = Object.getOwnPropertyDescriptor(navigator, "platform");
   window.desktopBridge = {
@@ -80,10 +81,11 @@ it("routes speech only through the current thread's matching run and closes on s
     );
     await expect.element(screen.getByRole("button", { name: "Resume" })).toBeVisible();
     const id = openBlurtVoice.mock.calls.at(0)?.[0];
+    // After the reply, it keeps listening through ten quiet takes before it pauses.
     expect(turnBlurtVoice.mock.calls.map(([input]) => input.request)).toEqual([
       { action: "listen" },
       { action: "speak", text: "This thread passed." },
-      { action: "listen" },
+      ...Array.from({ length: 10 }, () => ({ action: "listen" })),
     ]);
     await screen.getByRole("button", { name: "End Blurt voice mode" }).click();
     expect(closeBlurtVoice).toHaveBeenCalledWith(id);

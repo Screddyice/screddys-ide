@@ -20,6 +20,11 @@ import {
   closeBlurtVoice,
   getBlurtDictationStatus,
 } from "./methods/blurtVoice.ts";
+import {
+  openBlurtModeHandoff,
+  turnBlurtModeHandoff,
+  closeBlurtModeHandoff,
+} from "./methods/blurtModeHandoff.ts";
 import * as DesktopIpc from "./DesktopIpc.ts";
 import { installTokenUsageMenu } from "./methods/tokenUsage.ts";
 import { installMissionControlSocket } from "./methods/missionControlSocket.ts";
@@ -187,6 +192,9 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(turnBlurtVoice);
   yield* ipc.handle(stopBlurtVoice);
   yield* ipc.handle(closeBlurtVoice);
+  yield* ipc.handle(openBlurtModeHandoff);
+  yield* ipc.handle(turnBlurtModeHandoff);
+  yield* ipc.handle(closeBlurtModeHandoff);
   yield* ipc.handle(getBlurtDictationStatus);
   yield* ipc.handle(cancelProviderAuthCallback);
   yield* ipc.handle(openSystemSettings);
