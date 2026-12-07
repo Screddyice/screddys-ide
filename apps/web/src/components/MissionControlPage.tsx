@@ -122,6 +122,13 @@ function projectKey(project: EnvironmentProject) {
 
 export function MissionControlPage() {
   const cover = missionControlCoverForLaunch();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Marks the document while Mission Control is open so the sidebar, which lives outside this page, turns to glass over the cover
+  useEffect(() => {
+    document.documentElement.dataset.missionControlCoverOpen = "";
+    return () => {
+      delete document.documentElement.dataset.missionControlCoverOpen;
+    };
+  }, []);
   const [panel, setPanel] = useState<keyof typeof panelLabels>("priorities");
   const [view, setView] = useState<(typeof views)[number]["id"]>("recent");
   const [showAllProjects, setShowAllProjects] = useState(false);
@@ -229,8 +236,20 @@ export function MissionControlPage() {
   return (
     <SidebarInset
       {...workspaceAreaProps("home", 1, "Mission Control")}
-      className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
+      className="isolate h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
+      {/* The cover fills the whole window, so it also shows through the sidebar and the map. A
+          veil in the theme's own colour keeps light and dark mode readable over a night scene. */}
+      <img
+        src={coverUrls[cover]}
+        alt=""
+        data-mission-control-cover={cover}
+        className="pointer-events-none fixed inset-0 -z-10 size-full object-cover"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 -z-10 bg-background/70 dark:bg-background/45"
+      />
       <WorkspacePageHeader electron className="justify-between">
         <MissionControlTokenBar />
         <SplitThreadButton
@@ -244,17 +263,9 @@ export function MissionControlPage() {
       </WorkspacePageHeader>
       <div
         ref={scrollRef}
-        className="@container relative scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto overscroll-contain"
+        className="@container scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto overscroll-contain"
       >
-        {/* The covers are night scenes, so they sit behind the dark theme only. */}
-        <img
-          src={coverUrls[cover]}
-          alt=""
-          data-mission-control-cover={cover}
-          className="pointer-events-none absolute inset-x-0 top-0 hidden h-[34rem] w-full object-cover opacity-70 dark:block"
-          style={{ maskImage: "linear-gradient(to bottom, black 35%, transparent)" }}
-        />
-        <div className="relative mx-auto flex w-full max-w-6xl flex-col gap-6 px-5 pt-4 pb-10 @sm:px-7 @xl:pt-7">
+        <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-5 pt-4 pb-10 @sm:px-7 @xl:pt-7">
           <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-4 border-b border-border pr-chrome-hide-inset pb-5">
             <div className="flex min-w-0 items-center gap-3">
               <img src="/icon-192x192.png" alt="" className="size-11 shrink-0 object-contain" />

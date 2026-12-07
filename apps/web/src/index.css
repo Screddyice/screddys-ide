@@ -1453,6 +1453,13 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   background-size: var(--surface-grain-size);
 }
 
+/* While Mission Control is open its cover fills the window; the sidebar turns to glass in the
+   theme's own colour so the cover carries on behind it. */
+:root[data-mission-control-cover-open] [data-slot="sidebar-inner"] {
+  background-color: color-mix(in oklab, var(--sidebar) 62%, transparent);
+  backdrop-filter: blur(18px) saturate(1.15);
+}
+
 /* Suppress all transitions during theme changes */
 .no-transitions,
 .no-transitions *,

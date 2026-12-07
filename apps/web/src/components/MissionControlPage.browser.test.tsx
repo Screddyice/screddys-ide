@@ -174,7 +174,7 @@ it("shows the Jarvis voice view with its panels, and says how to start when ther
   expect(getMissionControl).toHaveBeenCalledWith({ view: "priorities", refresh: false });
 });
 
-it("sits on one of the Team Nebula covers in the dark theme, and on none in the light theme", async () => {
+it("sits on one of the Team Nebula covers in both themes, and lets it show through the sidebar", async () => {
   using _bridge = stubGlobal("desktopBridge", {
     getMissionControl: async () => ({
       configured: false,
@@ -190,20 +190,37 @@ it("sits on one of the Team Nebula covers in the dark theme, and on none in the 
     getLocalEnvironmentEnabled: () => false,
     getLocalEnvironmentBootstraps: () => [],
   } satisfies Partial<DesktopBridge>);
-  const wasDark = document.documentElement.classList.contains("dark");
+  const root = document.documentElement;
+  const wasDark = root.classList.contains("dark");
+  const sidebar = document.createElement("div");
+  sidebar.dataset.slot = "sidebar-inner";
+  sidebar.className = "bg-sidebar";
+  document.body.append(sidebar);
+  const alpha = (colour: string) => Number(/\/\s*([\d.]+)\)$/.exec(colour)?.[1] ?? 1);
   try {
-    await using screen = await render(<MissionControlPage />);
-    await expect.element(screen.getByRole("heading", { name: "Mission Control" })).toBeVisible();
-    const cover = document.querySelector<HTMLImageElement>("img[data-mission-control-cover]")!;
-    expect(["starlight", "still-lake", "spiral-galaxy", "double-horizon"]).toContain(
-      cover.dataset.missionControlCover,
-    );
-    document.documentElement.classList.add("dark");
-    await vi.waitFor(() => expect(cover.naturalWidth).toBeGreaterThan(0));
-    expect(getComputedStyle(cover).display).toBe("block");
-    document.documentElement.classList.remove("dark");
-    expect(getComputedStyle(cover).display).toBe("none");
+    expect(alpha(getComputedStyle(sidebar).backgroundColor)).toBe(1);
+    {
+      await using screen = await render(<MissionControlPage />);
+      await expect.element(screen.getByRole("heading", { name: "Mission Control" })).toBeVisible();
+      const cover = document.querySelector<HTMLImageElement>("img[data-mission-control-cover]")!;
+      expect(["starlight", "still-lake", "spiral-galaxy", "double-horizon"]).toContain(
+        cover.dataset.missionControlCover,
+      );
+      await vi.waitFor(() => expect(cover.naturalWidth).toBeGreaterThan(0));
+      for (const dark of [true, false]) {
+        root.classList.toggle("dark", dark);
+        // The cover fills the window in both themes, behind a veil in the theme's colour.
+        expect(getComputedStyle(cover).display).toBe("block");
+        expect(cover.getBoundingClientRect().width).toBe(window.innerWidth);
+        expect(alpha(getComputedStyle(sidebar).backgroundColor)).toBeLessThan(1);
+      }
+      const map = screen.getByRole("region", { name: "Your context" }).element();
+      expect(getComputedStyle(map).backgroundImage).toContain("0.62");
+    }
+    // Leaving Mission Control gives the sidebar its solid colour back.
+    await vi.waitFor(() => expect(alpha(getComputedStyle(sidebar).backgroundColor)).toBe(1));
   } finally {
-    document.documentElement.classList.toggle("dark", wasDark);
+    root.classList.toggle("dark", wasDark);
+    sidebar.remove();
   }
 });

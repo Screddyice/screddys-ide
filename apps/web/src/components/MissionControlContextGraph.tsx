@@ -377,7 +377,12 @@ export function MissionControlContextGraph({
     <section
       aria-label="Your context"
       className="relative flex flex-col items-center overflow-hidden rounded-xl border border-border px-4 pt-2 pb-5"
-      style={{ background: "radial-gradient(ellipse at center, #0b1f12 0%, #050906 70%)" }}
+      // Dark glass: Mission Control's cover shows through, and the map keeps its night colours in both themes.
+      style={{
+        background:
+          "radial-gradient(ellipse at center, rgb(11 31 18 / 0.62) 0%, rgb(5 9 6 / 0.74) 70%)",
+        backdropFilter: "blur(10px)",
+      }}
     >
       <canvas
         ref={canvas}
