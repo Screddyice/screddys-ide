@@ -274,6 +274,7 @@ import {
 } from "../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
+import { blurtPromptCommand } from "./chat/blurtPromptCommand";
 import { BlurtVoiceButton } from "./chat/BlurtVoiceButton";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
@@ -1948,8 +1949,20 @@ export default function ChatView(props: ChatViewProps) {
     !isWorking &&
     !isProviderSubagent &&
     !voiceNeedsAttention;
-  const sendBlurtTurn = useStableCallback(async (messageId: MessageId, text: string) => {
+  const sendBlurtTurn = useStableCallback(async (messageId: MessageId, said: string) => {
     if (!canStartBlurtVoice || activeThreadId === null) throw new Error("The thread is busy.");
+    const command = blurtPromptCommand(said);
+    let text = said;
+    if (command !== null) {
+      const suggestion = composerRef.current?.promptSuggestion() ?? null;
+      if (suggestion === null) return { spoken: "I don't have a next prompt to suggest yet." };
+      if (command === "write") {
+        return composerRef.current?.insertTextAtEnd(suggestion)
+          ? { spoken: `I put this in the message box: ${suggestion}` }
+          : { spoken: "I couldn't write in the message box." };
+      }
+      text = suggestion;
+    }
     if (composerRef.current?.validateProviderInput(text) === false)
       throw new Error("Invalid voice input.");
     const result = await startThreadTurn({

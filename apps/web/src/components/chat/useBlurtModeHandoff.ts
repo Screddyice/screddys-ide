@@ -12,6 +12,8 @@ import { getReply } from "./useBlurtVoiceSession";
 // Blurt may not be running yet; Blurt mode can only reach this window once it is.
 const RETRY_MS = 10_000;
 
+type Answer = { action: "reply"; turn: string; text?: string } | { action: "failed"; turn: string };
+
 /**
  * While Blurt mode is on and this IDE is in front, Blurt hands the spoken request to this
  * thread instead of reading the screen, and speaks the agent's reply. One wait at a time; a
@@ -32,7 +34,8 @@ export function useBlurtModeHandoff({
   readonly onTurnEnd?: () => void;
   readonly runs: readonly OrchestrationV2Run[];
   readonly messages: readonly OrchestrationV2ConversationMessage[];
-  readonly onSend: (messageId: MessageId, text: string) => Promise<void>;
+  /** Starts a turn, or answers by itself with words for Blurt to say. */
+  readonly onSend: (messageId: MessageId, text: string) => Promise<void | { spoken: string }>;
 }) {
   const bridge = typeof window === "undefined" ? undefined : window.desktopBridge;
   const open = bridge?.openBlurtModeHandoff;
@@ -41,6 +44,7 @@ export function useBlurtModeHandoff({
   const session = useRef<string | null>(null);
   const connecting = useRef(false);
   const unmounted = useRef(false);
+  const replying = useRef(false);
   const retry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [ready, setReady] = useState(true);
   const [pending, setPending] = useState<{
@@ -63,6 +67,17 @@ export function useBlurtModeHandoff({
     retry.current = setTimeout(() => setReady(true), RETRY_MS);
   });
 
+  // Ends a turn, which lasts as long as Blurt speaks. False when the view closed meanwhile.
+  const answer = useStableCallback(async (id: string, request: Answer) => {
+    replying.current = true;
+    await Promise.resolve()
+      .then(() => turn?.({ id, request }))
+      .catch(() => {});
+    replying.current = false;
+    if (unmounted.current) drop(id);
+    return !unmounted.current;
+  });
+
   const waitForRequest = useStableCallback(async (id: string) => {
     if (!turn) return;
     while (session.current === id) {
@@ -81,7 +96,14 @@ export function useBlurtModeHandoff({
       const messageId = newMessageId();
       setPending({ turn: result.turn, id: messageId, accepted: false });
       try {
-        await onSend(messageId, result.request);
+        const answered = await onSend(messageId, result.request);
+        if (answered) {
+          setPending(null);
+          if (!(await answer(id, { action: "reply", turn: result.turn, text: answered.spoken })))
+            return;
+          onTurnEnd?.();
+          continue;
+        }
       } catch {
         setPending(null);
         await Promise.resolve()
@@ -107,9 +129,7 @@ export function useBlurtModeHandoff({
             turn: owed.turn,
             ...(outcome.text ? { text: outcome.text } : {}),
           };
-    await Promise.resolve()
-      .then(() => turn({ id, request }))
-      .catch(() => {});
+    if (!(await answer(id, request))) return;
     void waitForRequest(id);
     onTurnEnd?.();
   });
@@ -140,7 +160,8 @@ export function useBlurtModeHandoff({
     unmounted.current = false;
     return () => {
       unmounted.current = true;
-      drop(session.current);
+      // Leaving the chat must not cut off the answer Blurt is speaking.
+      if (!replying.current) drop(session.current);
     };
   }, [drop]);
 
