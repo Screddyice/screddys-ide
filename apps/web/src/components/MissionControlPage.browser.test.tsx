@@ -222,6 +222,9 @@ it("sits on one of the Team Nebula covers in both themes, and lets it show throu
         expect(alpha(card.backgroundColor)).toBeLessThan(1);
         expect(card.backdropFilter).toContain("blur");
         expect(card.backgroundColor.startsWith("rgba(255, 255, 255")).toBe(!dark);
+        // Secondary text on glass is stronger than on a solid page, to hold 4.5:1 over any cover.
+        const muted = document.querySelector('[data-slot="sidebar-inset"] .text-muted-foreground')!;
+        expect(getComputedStyle(muted).color).toBe(dark ? "rgb(212, 212, 212)" : "rgb(63, 63, 70)");
         // The title, map glass and sidebar each have a light and a dark look.
         const looks = [
           getComputedStyle(screen.getByRole("heading", { name: "Mission Control" }).element())

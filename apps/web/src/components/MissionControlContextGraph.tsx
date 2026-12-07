@@ -143,10 +143,14 @@ function drawGraph(
     if (node.tier !== 2 || point.depth < 0.45) return;
     const fontSize = Math.max(9, size * 0.019);
     context.font = `${node.kind === "Topic" || node.kind === "Focus" ? 600 : 400} ${fontSize}px ui-monospace, monospace`;
-    context.fillStyle = `rgba(220, 255, 230, ${0.35 + point.depth * 0.6})`;
+    context.fillStyle = `rgba(236, 255, 242, ${0.6 + point.depth * 0.4})`;
+    // A dark halo keeps labels readable over the pale parts of a cover.
+    context.shadowColor = "rgba(0, 0, 0, 0.9)";
+    context.shadowBlur = fontSize * 0.6;
     const text = node.label.length > 22 ? `${node.label.slice(0, 21)}…` : node.label;
     context.fillText(text, point.sx, point.sy - size * NODE_SIZE[node.tier] * 1.8);
   });
+  context.shadowBlur = 0;
   return projected;
 }
 
@@ -399,7 +403,7 @@ export function MissionControlContextGraph({
       <div aria-hidden="true" className="-mt-6 h-9 @xl:h-10" />
       <p
         role={voice.error ? "alert" : "status"}
-        className="mt-0.5 font-mono text-2xs tracking-wider text-zinc-25/50"
+        className="mission-control-on-scene mt-0.5 font-mono text-2xs tracking-wider text-white/90"
       >
         {!voice.available
           ? "Blurt mode needs Blurt on macOS"
@@ -419,7 +423,7 @@ export function MissionControlContextGraph({
       ) : null}
       <p
         aria-live="polite"
-        className="mt-1 max-w-full truncate text-center font-mono text-xs tracking-wider text-zinc-25/70"
+        className="mission-control-on-scene mt-1 max-w-full truncate text-center font-mono text-xs tracking-wider text-white"
         dir="auto"
       >
         {hovered && hovered.tier > 0 ? `${hovered.kind} · ${hovered.label}` : graph.summary}
