@@ -43,7 +43,7 @@ const LOGO_SCALE = 1.8;
 // The logo file has a clear margin around its tile; these place the glass over the tile itself.
 const LOGO_TILE_INSET = 8 / 192;
 const LOGO_TILE_CORNER = 0.2;
-/** The logo at full strength under glass: a gloss across the top and a bright rim that catches light. */
+/** The logo at full strength under glass: a gloss across the top, with no outline. */
 function drawGlassLogo(
   context: CanvasRenderingContext2D,
   logo: HTMLImageElement,
@@ -71,24 +71,7 @@ function drawGlassLogo(
   context.beginPath();
   context.ellipse(left + tile / 2, top, tile * 0.85, tile * 0.52, 0, 0, Math.PI * 2);
   context.fill();
-  // A faint lift along the bottom edge, where glass gathers light.
-  const lift = context.createLinearGradient(0, top + tile * 0.8, 0, top + tile);
-  lift.addColorStop(0, "rgba(255, 255, 255, 0)");
-  lift.addColorStop(1, "rgba(255, 255, 255, 0.16)");
-  context.fillStyle = lift;
-  context.fillRect(left, top + tile * 0.8, tile, tile * 0.2);
   context.restore();
-  // The rim is brightest at the top left and bottom right, like a bevelled edge.
-  const rim = context.createLinearGradient(left, top, left + tile, top + tile);
-  rim.addColorStop(0, "rgba(255, 255, 255, 0.85)");
-  rim.addColorStop(0.35, "rgba(255, 255, 255, 0.18)");
-  rim.addColorStop(0.65, "rgba(255, 255, 255, 0.12)");
-  rim.addColorStop(1, "rgba(255, 255, 255, 0.55)");
-  context.lineWidth = Math.max(1, side / 40);
-  context.strokeStyle = rim;
-  context.beginPath();
-  context.roundRect(left, top, tile, tile, tile * LOGO_TILE_CORNER);
-  context.stroke();
   context.restore();
 }
 
