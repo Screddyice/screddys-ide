@@ -137,6 +137,16 @@ const OPENING_MIDDLE = ": continue the attached thread ";
 const OPENING_END = " on this machine.";
 const BRANCH_START = "It was working on the branch ";
 
+/** The quote scan is looser than JSON (it allows any escape), so parsing can still fail. */
+function parseJsonString(quoted: string): string | null {
+  try {
+    const value: unknown = JSON.parse(quoted);
+    return typeof value === "string" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Reads back the opening of a transfer message, so the thread it starts can show the completed
  * card. Built from the same pieces as the prompt, so the two cannot drift apart.
@@ -145,22 +155,26 @@ export function parseDeviceTransferPrompt(
   text: string,
 ): { readonly sourceLabel: string; readonly title: string; readonly branch: string | null } | null {
   if (!text.startsWith(OPENING_START)) return null;
-  const end = text.indexOf(OPENING_END);
-  // The title is JSON, so its quote is the last place the middle can sit before the ending.
-  const middle = text.lastIndexOf(`${OPENING_MIDDLE}"`, end);
-  if (end < 0 || middle < 0) return null;
-  let title: unknown;
-  try {
-    title = JSON.parse(text.slice(middle + OPENING_MIDDLE.length, end));
-  } catch {
-    return null;
+  // Names can contain the message's own wording, so take the first place where a whole JSON
+  // string sits between the middle and the ending.
+  let from = OPENING_START.length;
+  for (;;) {
+    const middle = text.indexOf(`${OPENING_MIDDLE}"`, from);
+    if (middle < 0) return null;
+    const quoted = /^"(?:[^"\\]|\\.)*"/.exec(text.slice(middle + OPENING_MIDDLE.length))?.[0];
+    const rest = quoted ? text.slice(middle + OPENING_MIDDLE.length + quoted.length) : "";
+    const title = quoted && rest.startsWith(OPENING_END) ? parseJsonString(quoted) : null;
+    if (title !== null) {
+      const branchAt = rest.indexOf(BRANCH_START);
+      return {
+        sourceLabel: text.slice(OPENING_START.length, middle),
+        title,
+        branch:
+          branchAt < 0 ? null : (rest.slice(branchAt + BRANCH_START.length).split(". ")[0] ?? null),
+      };
+    }
+    from = middle + 1;
   }
-  if (typeof title !== "string") return null;
-  const rest = text.slice(end + OPENING_END.length);
-  const branchAt = rest.indexOf(BRANCH_START);
-  const branch =
-    branchAt < 0 ? null : (rest.slice(branchAt + BRANCH_START.length).split(". ")[0] ?? null);
-  return { sourceLabel: text.slice(OPENING_START.length, middle), title, branch };
 }
 
 /** The first message of the continued thread; the source thread rides along as an attachment. */

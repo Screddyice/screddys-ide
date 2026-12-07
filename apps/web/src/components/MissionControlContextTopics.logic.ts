@@ -40,6 +40,20 @@ const TOPIC_ORDER = ["Topic", "Agent", "Source", "Machine"];
 
 /** The map's topics, then its agents, sources and machines, most connected first. */
 export function contextTopics(graph: ContextGraph): ContextTopic[] {
+  // Focuses the user set are the whole list, in their order.
+  const focuses = graph.nodes.flatMap((node, index) =>
+    node.kind === "Focus"
+      ? [
+          {
+            index,
+            label: node.label,
+            kind: node.kind,
+            connections: neighbours(graph, index).length,
+          },
+        ]
+      : [],
+  );
+  if (focuses.length > 0) return focuses;
   return graph.nodes
     .flatMap((node, index) =>
       node.tier === 2 && TOPIC_ORDER.includes(node.kind)

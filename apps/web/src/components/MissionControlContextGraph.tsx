@@ -11,8 +11,15 @@ import {
   type ContextGraph,
   type ContextGraphInput,
   type ContextNode,
+  iconEdgeOffset,
+  stepHoverLevels,
 } from "./MissionControlContextGraph.logic";
+import {
+  type ContextOrganizeProject,
+  MissionControlContextOrganize,
+} from "./MissionControlContextOrganize";
 import { ContextTopicCard, ContextTopicList } from "./MissionControlContextTopicCard";
+import blurtLogoUrl from "./mcp/logos/blurt.png";
 import type { MissionControlThreadStatus } from "./MissionControl.logic";
 import {
   contextTopicDetail,
@@ -30,6 +37,44 @@ const HIT_RADIUS = 14;
 const CLICK_SLOP = 4;
 const ZOOM_RANGE = [0.8, 3] as const;
 const NODE_SIZE = [0.02, 0.011, 0.0075, 0.0045] as const;
+// Blurt's logo marks the centre, where Blurt mode starts. One decoded copy serves every repaint.
+const BLURT_LOGO =
+  typeof Image === "undefined" ? null : Object.assign(new Image(), { src: blurtLogoUrl });
+const LOGO_SCALE = 1.8;
+// The logo file has a clear margin around its tile; these place the glass over the tile itself.
+const LOGO_TILE_INSET = 8 / 192;
+const LOGO_TILE_CORNER = 0.2;
+/** The logo at full strength under glass: a gloss across the top, with no outline. */
+function drawGlassLogo(
+  context: CanvasRenderingContext2D,
+  logo: HTMLImageElement,
+  x: number,
+  y: number,
+  side: number,
+) {
+  context.save();
+  context.drawImage(logo, x, y, side, side);
+  context.shadowBlur = 0;
+  const inset = side * LOGO_TILE_INSET;
+  const tile = side - inset * 2;
+  const left = x + inset;
+  const top = y + inset;
+  context.beginPath();
+  context.roundRect(left, top, tile, tile, tile * LOGO_TILE_CORNER);
+  context.save();
+  context.clip();
+  // The gloss: light falling on the upper half, fading before the middle.
+  const gloss = context.createLinearGradient(0, top, 0, top + tile * 0.55);
+  gloss.addColorStop(0, "rgba(255, 255, 255, 0.42)");
+  gloss.addColorStop(0.5, "rgba(255, 255, 255, 0.12)");
+  gloss.addColorStop(1, "rgba(255, 255, 255, 0)");
+  context.fillStyle = gloss;
+  context.beginPath();
+  context.ellipse(left + tile / 2, top, tile * 0.85, tile * 0.52, 0, 0, Math.PI * 2);
+  context.fill();
+  context.restore();
+  context.restore();
+}
 
 type Projected = { readonly sx: number; readonly sy: number; readonly depth: number };
 type View = { yaw: number; pitch: number; zoom: number };
@@ -54,6 +99,10 @@ function project(
   return { sx: centre + x * scale, sy: centre + y * scale, depth: (z + 1) / 2 };
 }
 
+function easeOut(level: number): number {
+  return 1 - (1 - level) ** 3;
+}
+
 /** Draws one still frame and returns where each real node landed, for hit testing. */
 function drawGraph(
   context: CanvasRenderingContext2D,
@@ -61,6 +110,7 @@ function drawGraph(
   graph: ContextGraph,
   view: View,
   hovered: number | null,
+  hoverLevels: ReadonlyMap<number, number>,
 ): Projected[] {
   const centre = size / 2;
   const radius = size * 0.52 * view.zoom;
@@ -94,32 +144,129 @@ function drawGraph(
 
   const projected = graph.nodes.map((node) => project(node, view, centre, radius));
   context.lineWidth = Math.max(1, size / 600);
+  const hubIndex = graph.nodes.findIndex((node) => node.tier === 0);
+  const hub = hubIndex < 0 ? null : projected[hubIndex]!;
+  const hubLogo = BLURT_LOGO?.complete && BLURT_LOGO.naturalWidth > 0;
+  // Half the logo tile's side: where a strand meets the icon's edge.
+  const hubHalf = hub
+    ? size *
+      NODE_SIZE[0] *
+      (0.75 + hub.depth * 0.5) *
+      (1 + 0.6 * easeOut(hoverLevels.get(hubIndex) ?? 0)) *
+      LOGO_SCALE *
+      (1 - 2 * LOGO_TILE_INSET)
+    : 0;
+  const ports: { x: number; y: number; alpha: number }[] = [];
+  const tethered = new Set<number>();
+  const strands: { index: number; alpha: number }[] = [];
+  // A strand leaves the icon's edge and bows around the sphere's axis, so the whole set swirls as
+  // the map turns instead of meeting in a point hidden behind the icon.
+  const strand = (index: number, alpha: number) => {
+    const node = graph.nodes[index]!;
+    const to = projected[index]!;
+    const bend = project(
+      { x: node.x * 0.5 - node.z * 0.32, y: node.y * 0.5, z: node.z * 0.5 + node.x * 0.32 },
+      view,
+      centre,
+      radius,
+    );
+    const [ox, oy] = iconEdgeOffset(bend.sx - hub!.sx, bend.sy - hub!.sy, hubLogo ? hubHalf : 0);
+    const [x, y] = [hub!.sx + ox, hub!.sy + oy];
+    const fade = context.createLinearGradient(x, y, to.sx, to.sy);
+    fade.addColorStop(0, `rgba(236, 254, 250, ${Math.min(1, alpha + 0.35)})`);
+    fade.addColorStop(0.3, `rgba(${GREEN}, ${alpha})`);
+    fade.addColorStop(1, `rgba(${GREEN}, ${alpha * 0.75})`);
+    context.strokeStyle = fade;
+    context.beginPath();
+    context.moveTo(x, y);
+    context.quadraticCurveTo(bend.sx, bend.sy, to.sx, to.sy);
+    context.stroke();
+    if (hubLogo) ports.push({ x, y, alpha: Math.min(1, alpha + 0.2) });
+  };
   for (const [a, b] of graph.edges) {
     const from = projected[a]!;
     const to = projected[b]!;
     const lit = hovered !== null && (a === hovered || b === hovered);
     const alpha = lit ? 1 : 0.26 + 0.6 * Math.min(from.depth, to.depth);
+    if (hub && (a === hubIndex || b === hubIndex)) {
+      const other = a === hubIndex ? b : a;
+      tethered.add(other);
+      strands.push({ index: other, alpha });
+      continue;
+    }
     context.strokeStyle = `rgba(${GREEN}, ${alpha})`;
     context.beginPath();
     context.moveTo(from.sx, from.sy);
     context.lineTo(to.sx, to.sy);
     context.stroke();
   }
+  // Named nodes with no direct edge to the centre still hang from the icon, on a fainter strand.
+  if (hub) {
+    graph.nodes.forEach((node, index) => {
+      if (node.tier === 0 || node.tier === 3 || tethered.has(index)) return;
+      strands.push({
+        index,
+        alpha: index === hovered ? 0.95 : 0.16 + 0.4 * projected[index]!.depth,
+      });
+    });
+    if (hubLogo) {
+      // Lines that only pass by fade out around the icon, so everything touching it is attached.
+      const clear = context.createRadialGradient(
+        hub.sx,
+        hub.sy,
+        hubHalf,
+        hub.sx,
+        hub.sy,
+        hubHalf * 3.4,
+      );
+      clear.addColorStop(0, "rgba(0, 0, 0, 0.92)");
+      clear.addColorStop(1, "rgba(0, 0, 0, 0)");
+      context.globalCompositeOperation = "destination-out";
+      context.fillStyle = clear;
+      context.beginPath();
+      context.arc(hub.sx, hub.sy, hubHalf * 3.4, 0, Math.PI * 2);
+      context.fill();
+      context.globalCompositeOperation = "source-over";
+    }
+    // Far strands first, so the ones facing you cross over them.
+    strands.sort((a, b) => projected[a.index]!.depth - projected[b.index]!.depth);
+    for (const { index, alpha } of strands) strand(index, alpha);
+  }
 
   context.shadowColor = `rgba(${GREEN}, 0.9)`;
   graph.nodes.forEach((node, index) => {
     const point = projected[index]!;
     const dot =
-      size * NODE_SIZE[node.tier] * (0.75 + point.depth * 0.5) * (index === hovered ? 1.6 : 1);
+      size *
+      NODE_SIZE[node.tier] *
+      (0.75 + point.depth * 0.5) *
+      (1 + 0.6 * easeOut(hoverLevels.get(index) ?? 0));
+    const logo =
+      node.tier === 0 && BLURT_LOGO?.complete && BLURT_LOGO.naturalWidth > 0 ? BLURT_LOGO : null;
+    const radius = logo ? dot * LOGO_SCALE : dot;
     context.shadowBlur = dot * 4;
+    if (logo) {
+      // The logo keeps its own shape, a square with rounded corners, and the node's glow.
+      drawGlassLogo(context, logo, point.sx - radius, point.sy - radius, radius * 2);
+      return;
+    }
+    // The pale dot also stands in for the logo until it has loaded.
     context.fillStyle =
       node.tier === 0 || index === hovered
         ? "rgba(236, 254, 250, 0.95)"
         : `rgba(${GREEN}, ${0.4 + point.depth * 0.6})`;
     context.beginPath();
-    context.arc(point.sx, point.sy, dot, 0, Math.PI * 2);
+    context.arc(point.sx, point.sy, radius, 0, Math.PI * 2);
     context.fill();
   });
+  // Each strand ends in a small lit port on the icon's edge.
+  context.shadowBlur = size * 0.006;
+  for (const port of ports) {
+    context.fillStyle = `rgba(236, 254, 250, ${port.alpha})`;
+    context.beginPath();
+    context.arc(port.x, port.y, Math.max(1.2, size * 0.0028), 0, Math.PI * 2);
+    context.fill();
+  }
   context.shadowBlur = 0;
 
   // Name the topics, projects, agents and sources that face you; records are named on hover.
@@ -129,7 +276,7 @@ function drawGraph(
     const point = projected[index]!;
     if (node.tier !== 2 || point.depth < 0.45) return;
     const fontSize = Math.max(9, size * 0.019);
-    context.font = `${node.kind === "Topic" ? 600 : 400} ${fontSize}px ui-monospace, monospace`;
+    context.font = `${node.kind === "Topic" || node.kind === "Focus" ? 600 : 400} ${fontSize}px ui-monospace, monospace`;
     context.fillStyle = `rgba(220, 255, 230, ${0.35 + point.depth * 0.6})`;
     const text = node.label.length > 22 ? `${node.label.slice(0, 21)}…` : node.label;
     context.fillText(text, point.sx, point.sy - size * NODE_SIZE[node.tier] * 1.8);
@@ -171,8 +318,11 @@ function usePriorityItems() {
 export function MissionControlContextGraph({
   assistant,
   assistantStatus,
+  organizeProject,
   ...props
 }: Omit<ContextGraphInput, "items"> & {
+  /** Where "Organize with Grok" opens its thread; null when there is no project yet. */
+  readonly organizeProject: ContextOrganizeProject | null;
   /** The Texting assistant chat that Blurt mode, started from the map's centre, talks to. */
   readonly assistant: EnvironmentThreadShell | undefined;
   readonly assistantStatus: MissionControlThreadStatus | null;
@@ -180,7 +330,13 @@ export function MissionControlContextGraph({
   const items = usePriorityItems();
   const input = {
     ...props,
-    items: items.map(({ id, title, source, url }) => ({ id, title, source, url })),
+    items: items.map(({ id, title, source, url, activity }) => ({
+      id,
+      title,
+      source,
+      url,
+      ...((source === "lessons" || source === "health") && { date: activity.slice(0, 10) }),
+    })),
   };
   const graph = buildContextGraph(input);
   // The page rebuilds these arrays on every render; the canvas repaints only when their content does.
@@ -195,9 +351,11 @@ export function MissionControlContextGraph({
   const state = useRef({
     view: { yaw: 0.6, pitch: HOME_PITCH, zoom: 1 } as View,
     focus: null as number | null,
+    focusId: null as string | null,
     tween: 0,
     graph,
     hovered: null as number | null,
+    hoverLevels: new Map<number, number>(),
     projected: [] as Projected[],
     drag: null as { x: number; y: number; yaw: number; pitch: number; moved: boolean } | null,
     redraw: () => {},
@@ -211,12 +369,29 @@ export function MissionControlContextGraph({
     const shared = state.current;
     const current = buildContextGraph(JSON.parse(signature) as ContextGraphInput);
     shared.graph = current;
+    // Node order changes with the data, so the focus follows its id, not its old position.
+    const focusAt = current.nodes.findIndex((node) => node.id === shared.focusId);
+    shared.focus = focusAt < 0 ? null : focusAt;
     shared.hovered = shared.focus;
+    shared.hoverLevels.clear();
     let size = 0;
     let frame = 0;
-    const paint = () => {
+    let paintedAt = 0;
+    const paint = (now: number) => {
       frame = 0;
-      shared.projected = drawGraph(context, size, current, shared.view, shared.hovered);
+      // A long gap means the map was idle, so the first frame of a hover takes one normal step.
+      const elapsed = Math.min(32, now - paintedAt);
+      paintedAt = now;
+      const moving = stepHoverLevels(shared.hoverLevels, shared.hovered, elapsed);
+      shared.projected = drawGraph(
+        context,
+        size,
+        current,
+        shared.view,
+        shared.hovered,
+        shared.hoverLevels,
+      );
+      if (moving) redraw();
     };
     const redraw = () => {
       if (frame === 0) frame = requestAnimationFrame(paint);
@@ -229,13 +404,28 @@ export function MissionControlContextGraph({
       context.setTransform(scale, 0, 0, scale, 0, 0);
       redraw();
     };
+    // A trackpad pinch arrives as a wheel event with Ctrl held; plain scrolling scrolls the page.
+    // React's wheel listener is passive, so only a native one here can stop the page scrolling.
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) return;
+      event.preventDefault();
+      shared.view.zoom = Math.min(
+        ZOOM_RANGE[1],
+        Math.max(ZOOM_RANGE[0], shared.view.zoom * Math.exp(-event.deltaY / 300)),
+      );
+      redraw();
+    };
     shared.redraw = redraw;
     resize();
     const stopObserving = observeResize(element, resize);
+    element.addEventListener("wheel", onWheel, { passive: false });
+    BLURT_LOGO?.addEventListener("load", redraw);
     return () => {
+      BLURT_LOGO?.removeEventListener("load", redraw);
       cancelAnimationFrame(frame);
       cancelAnimationFrame(shared.tween);
       stopObserving();
+      element.removeEventListener("wheel", onWheel);
     };
   }, [signature, canvas, state]);
 
@@ -263,6 +453,7 @@ export function MissionControlContextGraph({
     const current = state.current;
     const node = index === null ? undefined : current.graph.nodes[index];
     current.focus = node ? index : null;
+    current.focusId = node?.id ?? null;
     current.hovered = current.focus;
     setFocusId(node?.id ?? null);
     turnTo(
@@ -348,17 +539,6 @@ export function MissionControlContextGraph({
           state.current.drag = null;
           if (drag && !drag.moved) onPick(pointAt(event), event.currentTarget.clientWidth);
         }}
-        onWheel={(event) => {
-          // A trackpad pinch arrives as a wheel event with Ctrl held; plain scrolling scrolls the page.
-          if (!event.ctrlKey && !event.metaKey) return;
-          event.preventDefault();
-          const view = state.current.view;
-          view.zoom = Math.min(
-            ZOOM_RANGE[1],
-            Math.max(ZOOM_RANGE[0], view.zoom * Math.exp(-event.deltaY / 300)),
-          );
-          state.current.redraw();
-        }}
         onPointerCancel={() => {
           state.current.drag = null;
         }}
@@ -386,6 +566,7 @@ export function MissionControlContextGraph({
         selected={focusIndex}
         onSelect={(index) => focusTopic(index === focusIndex ? null : index)}
       />
+      <MissionControlContextOrganize input={input} project={organizeProject} />
       {detail ? <ContextTopicCard detail={detail} onClose={() => focusTopic(null)} /> : null}
     </section>
   );

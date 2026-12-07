@@ -155,6 +155,15 @@ it("shows the Jarvis voice view with its panels, and says how to start when ther
   await expect
     .element(screen.getByText("Text Screddy once to create the Texting assistant chat."))
     .toBeVisible();
+  // The map's centre, where Blurt mode starts, carries Blurt's parrot: red feathers left of
+  // centre, where the map's own green and white never are.
+  const map = screen.getByRole("img", { name: /^Your context:/ }).element() as HTMLCanvasElement;
+  await vi.waitFor(() => {
+    const [red, green] = map
+      .getContext("2d")!
+      .getImageData(Math.round(map.width * 0.48), Math.round(map.height / 2), 1, 1).data;
+    expect(red).toBeGreaterThan(green! + 40);
+  });
   for (const panel of ["Usage", "Agents", "Priorities", "Transcript"]) {
     await expect.element(screen.getByRole("region", { name: panel, exact: true })).toBeVisible();
   }
@@ -207,4 +216,114 @@ it("turns Blurt mode on and off in the Blurt app when you click the centre of th
     if (platform) Object.defineProperty(navigator, "platform", platform);
     else Reflect.deleteProperty(navigator, "platform");
   }
+});
+
+it("lists every connector on the Context view with its state, and sets them up there", async () => {
+  const getMissionControlConnectors = vi
+    .fn<NonNullable<DesktopBridge["getMissionControlConnectors"]>>()
+    .mockResolvedValue([
+      {
+        source: "email",
+        account: "Work",
+        name: "Email · Work",
+        reads: "me@example.com",
+        state: "ready",
+        note: "",
+        setup: "mailbox",
+      },
+      {
+        source: "slack",
+        account: "Slack",
+        name: "Slack",
+        reads: "",
+        state: "unavailable",
+        note: "The sign-in for this account expired or was revoked. Reconnect it in Composio.",
+        setup: "connection",
+      },
+      {
+        source: "linear",
+        account: "Linear",
+        name: "Linear",
+        reads: "",
+        state: "off",
+        note: "Add your Composio Linear connection.",
+        setup: "connection",
+      },
+    ]);
+  const setMissionControlConnector = vi
+    .fn<NonNullable<DesktopBridge["setMissionControlConnector"]>>()
+    .mockResolvedValueOnce({ ok: false, error: "Enter the Composio connection name." })
+    .mockResolvedValue({ ok: true });
+  using _bridge = stubGlobal("desktopBridge", {
+    getMissionControl: async () => ({
+      configured: true,
+      fetchedAt: null,
+      mailboxes: [],
+      items: [],
+      sources: [],
+      context: null,
+      nextCursor: null,
+    }),
+    getMissionControlAgentActivity: async () => ({ checkedAt: null, rows: [], sources: [] }),
+    getClientSettings: async () => null,
+    getLocalEnvironmentEnabled: () => false,
+    getLocalEnvironmentBootstraps: () => [],
+    getMissionControlConnectors,
+    setMissionControlConnector,
+  } satisfies Partial<DesktopBridge>);
+  await using screen = await render(<MissionControlPage />);
+  await screen.getByRole("combobox", { name: "Mission Control view" }).click();
+  await page.getByRole("option", { name: "Context", exact: true }).click();
+
+  const list = screen.getByRole("region", { name: "Context connectors" });
+  await expect.element(list.getByText("1 of 3 connectors are feeding context")).toBeVisible();
+  await expect.element(list.getByText("me@example.com")).toBeVisible();
+  await expect.element(list.getByText("Feeding context", { exact: true })).toBeVisible();
+  await expect.element(list.getByText("Not answering")).toBeVisible();
+  await expect.element(list.getByText("Reconnect it in Composio.", { exact: false })).toBeVisible();
+  await expect.element(list.getByText("Not set up")).toBeVisible();
+  await expect.element(list.getByText("Add your Composio Linear connection.")).toBeVisible();
+
+  await list.getByRole("button", { name: "Check again" }).click();
+  await vi.waitFor(() => expect(getMissionControlConnectors).toHaveBeenCalledTimes(2));
+
+  // Setting a connector up: a refused value shows why, a saved one rereads the list.
+  await list.getByRole("button", { name: "Set up Linear" }).click();
+  const form = list.getByRole("form", { name: "Set up Linear" });
+  await form.getByLabelText("Composio connection name").fill("bad name");
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect
+    .element(form.getByRole("alert"))
+    .toHaveTextContent("Enter the Composio connection name.");
+  await form.getByLabelText("Composio connection name").fill("linear_work");
+  await form.getByRole("button", { name: "Save" }).click();
+  await vi.waitFor(() => expect(getMissionControlConnectors).toHaveBeenCalledTimes(3));
+  expect(setMissionControlConnector).toHaveBeenLastCalledWith({
+    connector: "linear",
+    connection: "linear_work",
+  });
+
+  // A connector that is set up can be turned off; a mailbox can be added.
+  await list.getByRole("button", { name: "Change Slack" }).click();
+  await list.getByRole("button", { name: "Turn off" }).click();
+  await vi.waitFor(() =>
+    expect(setMissionControlConnector).toHaveBeenLastCalledWith({
+      connector: "slack",
+      connection: "",
+    }),
+  );
+  await list.getByRole("button", { name: "Add a mailbox" }).click();
+  const mailbox = list.getByRole("form", { name: "Set up another mailbox" });
+  await mailbox.getByLabelText("Mailbox name").fill("Home");
+  await mailbox.getByLabelText("Email address").fill("home@example.com");
+  await mailbox.getByLabelText("Composio connection name").fill("gmail_home");
+  await mailbox.getByRole("button", { name: "Save" }).click();
+  await vi.waitFor(() =>
+    expect(setMissionControlConnector).toHaveBeenLastCalledWith({
+      connector: "email",
+      label: "Home",
+      email: "home@example.com",
+      connection: "gmail_home",
+    }),
+  );
 });

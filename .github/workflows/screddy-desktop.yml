@@ -1,8 +1,9 @@
 name: Package Screddy for Apple Silicon
 
+# Crow CI checks every pull request. This workflow starts only by hand, so a commit is
+# never built twice: to package a preview, or to recheck one commit (fallback_sha) when
+# Crow is down.
 on:
-  pull_request:
-    branches: [main]
   workflow_dispatch:
     inputs:
       version:
@@ -10,33 +11,45 @@ on:
         required: true
         default: 0.1.42-preview.20261122.1
         type: string
+      fallback_sha:
+        description: PR head commit SHA to verify if Crow cannot report
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: screddy-desktop-preview-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: screddy-desktop-preview-${{ inputs.fallback_sha || github.ref }}
+  cancel-in-progress: false
 
 jobs:
   package:
-    name: ${{ github.event_name == 'pull_request' && 'Verify Screddy changes' || 'Build Apple Silicon packages' }}
-    if: github.repository == 'Screddyice/screddys-ide' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main')
+    name: ${{ inputs.fallback_sha != '' && 'Verify Screddy changes' || 'Build Apple Silicon packages' }}
+    if: github.repository == 'Screddyice/screddys-ide' && github.ref == 'refs/heads/main'
     runs-on: macos-15
     timeout-minutes: 30
     env:
+      FALLBACK_SHA: ${{ inputs.fallback_sha }}
       RELEASE_VERSION: ${{ inputs.version }}
       T3CODE_TELEMETRY_CHANNEL: dev
     steps:
+      - name: Validate fallback commit
+        if: env.FALLBACK_SHA != ''
+        shell: bash
+        run: |
+          [[ "$FALLBACK_SHA" =~ ^[0-9a-f]{40}$ ]]
+
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ env.FALLBACK_SHA || github.sha }}
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version-file: package.json
-          cache: pnpm
+          cache: ${{ env.FALLBACK_SHA == '' && 'pnpm' || '' }}
+          package-manager-cache: false
 
       - name: Verify runner and Node version
         shell: bash
@@ -45,11 +58,20 @@ jobs:
           test "$(node -p 'process.version')" = "v$(node -p 'require("./package.json").engines.node')"
 
       - name: Validate build inputs
-        if: github.event_name == 'workflow_dispatch'
+        if: env.FALLBACK_SHA == ''
         shell: bash
         run: |
           [[ "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-preview\.[0-9]{8}\.[0-9]+$ ]]
           rustup target add aarch64-apple-darwin
+
+      - name: Load verification commands from the workflow revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+        run: |
+          gh api --header 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/scripts/verify-screddy-ci.sh?ref=$WORKFLOW_SHA" \
+            > "$RUNNER_TEMP/verify-screddy-ci.sh"
 
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile
@@ -57,35 +79,10 @@ jobs:
       - name: Verify Mission Control and chat regressions
         run: |
           node apps/web/node_modules/playwright/cli.js install --only-shell chromium
-          pnpm --filter @t3tools/shared exec vp test run src/usageLimits.test.ts src/grokBotPrompt.test.ts src/serverSettings.test.ts src/followUpSuggestion.test.ts src/modelCollaboration.test.ts
-          pnpm --filter @t3tools/scripts exec vp test run vendor-submodule.test.ts
-          pnpm --filter @t3tools/contracts exec vp test run src/orchestrationV2Lineage.test.ts
-          pnpm --filter @t3tools/client-runtime exec vp test run src/state/threadShell.test.ts
-          pnpm --filter t3 exec vp test run src/mcp/toolkits/missionControl.test.ts
-          pnpm --filter t3 exec vp test run src/selfPrompt/threadSelfPrompt.test.ts src/selfPrompt/SelfPromptCore.test.ts src/promptSuggestion/promptSuggestion.test.ts src/promptSuggestion/PromptSuggestionWorker.test.ts
-          pnpm --filter t3 exec vp test run src/orchestration-v2/ThreadSettlementService.test.ts src/orchestration-v2/ProjectionSettlement.test.ts
-          pnpm exec vp test run integrations/imessage-bridge/ledger.test.ts
-          pnpm --filter t3 exec vp test run src/usage/UsageService.test.ts -t "usage folders added in Settings|usage account is turned off"
-          pnpm --filter @t3tools/web exec vp test run --project unit src/components/usage/usageAccounts.test.ts src/components/MissionControl.logic.test.ts src/components/desktop/desktopUsageSnapshot.test.ts src/components/chat/usePromptSuggestion.test.ts src/components/chat/pendingUserInputLayout.test.ts src/components/Sidebar.logic.test.ts src/components/chat/splitPaneSelection.test.ts src/workspaceChromeHidden.test.ts
-          pnpm --filter @t3tools/desktop exec vp test run src/missionControl src/hostAutomations/hostAutomations.test.ts src/ipc/methods/missionControl.test.ts src/ipc/methods/missionControlSocket.test.ts src/backend/DesktopStaleServer.test.ts src/backend/DesktopBackendManager.test.ts src/backend/DesktopBackendPool.test.ts src/app/DesktopTokenMonitorPlugin.test.ts src/ipc/methods/tokenMonitorSection.test.ts src/ipc/methods/tokenMonitorPanel.test.ts src/ipc/methods/tokenUsage.test.ts src/electron/ElectronShell.test.ts src/app/DesktopApp.test.ts
-          pnpm --filter @t3tools/web exec vp test run --project browser \
-            src/components/MissionControlHandoffButton.browser.test.tsx \
-            src/components/MissionControlPriorities.browser.test.tsx \
-            src/components/settings/HostAutomationsSection.browser.test.tsx \
-            src/components/usage/UsageAccountBreakdown.browser.test.tsx \
-            src/components/MissionControlTokenBar.browser.test.tsx \
-            src/components/sidebar/SidebarChrome.browser.test.tsx \
-            src/components/onboarding/WelcomePage.import.browser.test.tsx \
-            src/components/ChatView.modelPick.browser.test.tsx \
-            src/components/ChatView.splitComposer.browser.test.tsx \
-            src/components/chat/SplitThreadWorkspace.browser.test.tsx \
-            src/components/chat/ComposerPendingUserInputPanel.layout.browser.test.tsx \
-            src/components/chat/QueuedRunsControl.browser.test.tsx \
-            src/components/chat/MessagesTimeline.browser.test.tsx \
-            src/components/WorkspaceChromeHideButton.browser.test.tsx
+          bash "$RUNNER_TEMP/verify-screddy-ci.sh"
 
       - name: Build Apple Silicon DMG and ZIP
-        if: github.event_name == 'workflow_dispatch'
+        if: env.FALLBACK_SHA == ''
         run: |
           cp .env.example .env
           pnpm exec node scripts/build-desktop-artifact.ts \
@@ -93,7 +90,7 @@ jobs:
             --build-version "$RELEASE_VERSION" --output-dir "$RUNNER_TEMP/screddy-packages"
 
       - name: Verify artifacts and write checksums
-        if: github.event_name == 'workflow_dispatch'
+        if: env.FALLBACK_SHA == ''
         working-directory: ${{ runner.temp }}/screddy-packages
         run: |
           dmg="Screddy-$RELEASE_VERSION-arm64.dmg"
@@ -108,7 +105,7 @@ jobs:
           shasum -a 256 -c SHA256SUMS
 
       - name: Upload preview packages
-        if: github.event_name == 'workflow_dispatch'
+        if: env.FALLBACK_SHA == ''
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: Screddy-${{ inputs.version }}-arm64
@@ -118,3 +115,26 @@ jobs:
             ${{ runner.temp }}/screddy-packages/SHA256SUMS
           if-no-files-found: error
           retention-days: 14
+
+  report-fallback:
+    name: Report fallback verification
+    needs: package
+    if: ${{ !cancelled() && needs.package.result != 'skipped' && inputs.fallback_sha != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      statuses: write
+    steps:
+      - name: Publish the fallback result on the PR head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ inputs.fallback_sha }}
+          RESULT: ${{ needs.package.result }}
+        shell: bash
+        run: |
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
+          state=failure
+          if [[ "$RESULT" == success ]]; then state=success; fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/statuses/$SHA" \
+            -f state="$state" -f context=ci/github/fallback \
+            -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --silent

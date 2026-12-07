@@ -5,6 +5,8 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import type {
+  MissionControlConnectorSetup,
+  MissionControlConnectorSetupResult,
   MissionControlItem,
   MissionControlResponse,
   MissionControlTaskContext,
@@ -30,6 +32,7 @@ export type Bindings = {
   srcosTenant: string;
   srcosCredentialFile?: string | undefined;
   jevCommand?: string | undefined;
+  healthCommand?: string | undefined;
   cursorCloud?: boolean;
   linearEmail?: string | undefined;
   nebosUrl?: string | undefined;
@@ -179,62 +182,150 @@ export function httpsOrigin(value: unknown): string | undefined {
   }
 }
 
+const bindingsFile = (baseDir: string) => NodePath.join(baseDir, "mission-control.json");
+
+/** Reads the bindings out of a parsed mission-control.json, dropping anything malformed. */
+function parseBindings(raw: Obj): Bindings {
+  const selector = (value: unknown) =>
+    /^[\w.@-]{1,128}$/.test(str(value)) && !str(value).startsWith("-");
+  const mail = rows(raw.mail).flatMap((entry) => {
+    const { label, email } = entry;
+    return typeof label === "string" &&
+      /^[a-zA-Z][\w -]{0,31}$/.test(label) &&
+      typeof email === "string" &&
+      /^[\w.+-]+@[\w.-]+$/.test(email) &&
+      selector(entry.selector)
+      ? [{ label, email, selector: str(entry.selector) }]
+      : [];
+  });
+  const linearEmail = str(raw.linearEmail).trim().toLowerCase();
+  const localPath = (value: unknown) => {
+    const path = str(value);
+    return NodePath.isAbsolute(path) && !path.includes("\0") ? path : undefined;
+  };
+  const repositories = obj(raw.projectRepositories);
+  const projectRepositories = Object.fromEntries(
+    ["nebos", "hyperscale", "hypercrawl"].flatMap((product) => {
+      const repository = str(repositories[product]).trim().toLowerCase();
+      return /^[a-z0-9-]+\/[a-z0-9_.-]+$/.test(repository) ? [[product, repository]] : [];
+    }),
+  );
+  return {
+    mail,
+    linearEmail: /^[\w.+-]+@[\w.-]+$/.test(linearEmail) ? linearEmail : undefined,
+    nebosUrl: httpsOrigin(raw.nebosUrl),
+    contextFile: localPath(raw.contextFile),
+    srcosCredentialFile: localPath(raw.srcosCredentialFile),
+    jevCommand: localPath(raw.jevCommand),
+    healthCommand: localPath(raw.healthCommand),
+    cursorCloud: raw.cursorCloud === true,
+    claudeWorkspaceDir: localPath(raw.claudeWorkspaceDir),
+    restrictedTerms: Array.isArray(raw.restrictedTerms)
+      ? raw.restrictedTerms
+          .slice(0, 50)
+          .map((term) => text(term, 80))
+          .filter(Boolean)
+      : [],
+    projectRepositories,
+    slack: selector(raw.slack) ? str(raw.slack) : "",
+    linear: selector(raw.linear) ? str(raw.linear) : "",
+    tasks: selector(raw.tasks) ? str(raw.tasks) : "",
+    nebos: selector(raw.nebos) ? str(raw.nebos) : "",
+    srcosTenant: /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(str(raw.srcosTenant))
+      ? str(raw.srcosTenant)
+      : "",
+  };
+}
+
 export async function bindingsAt(baseDir: string): Promise<Bindings | undefined> {
   try {
-    const raw = obj(
-      JSON.parse(await NodeFSP.readFile(NodePath.join(baseDir, "mission-control.json"), "utf8")),
-    );
-    const selector = (value: unknown) =>
-      /^[\w.@-]{1,128}$/.test(str(value)) && !str(value).startsWith("-");
-    const mail = rows(raw.mail).flatMap((entry) => {
-      const { label, email } = entry;
-      return typeof label === "string" &&
-        /^[a-zA-Z][\w -]{0,31}$/.test(label) &&
-        typeof email === "string" &&
-        /^[\w.+-]+@[\w.-]+$/.test(email) &&
-        selector(entry.selector)
-        ? [{ label, email, selector: str(entry.selector) }]
-        : [];
-    });
-    const linearEmail = str(raw.linearEmail).trim().toLowerCase();
-    const localPath = (value: unknown) => {
-      const path = str(value);
-      return NodePath.isAbsolute(path) && !path.includes("\0") ? path : undefined;
-    };
-    const repositories = obj(raw.projectRepositories);
-    const projectRepositories = Object.fromEntries(
-      ["nebos", "hyperscale", "hypercrawl"].flatMap((product) => {
-        const repository = str(repositories[product]).trim().toLowerCase();
-        return /^[a-z0-9-]+\/[a-z0-9_.-]+$/.test(repository) ? [[product, repository]] : [];
-      }),
-    );
-    return {
-      mail,
-      linearEmail: /^[\w.+-]+@[\w.-]+$/.test(linearEmail) ? linearEmail : undefined,
-      nebosUrl: httpsOrigin(raw.nebosUrl),
-      contextFile: localPath(raw.contextFile),
-      srcosCredentialFile: localPath(raw.srcosCredentialFile),
-      jevCommand: localPath(raw.jevCommand),
-      cursorCloud: raw.cursorCloud === true,
-      claudeWorkspaceDir: localPath(raw.claudeWorkspaceDir),
-      restrictedTerms: Array.isArray(raw.restrictedTerms)
-        ? raw.restrictedTerms
-            .slice(0, 50)
-            .map((term) => text(term, 80))
-            .filter(Boolean)
-        : [],
-      projectRepositories,
-      slack: selector(raw.slack) ? str(raw.slack) : "",
-      linear: selector(raw.linear) ? str(raw.linear) : "",
-      tasks: selector(raw.tasks) ? str(raw.tasks) : "",
-      nebos: selector(raw.nebos) ? str(raw.nebos) : "",
-      srcosTenant: /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(str(raw.srcosTenant))
-        ? str(raw.srcosTenant)
-        : "",
-    };
+    return parseBindings(obj(JSON.parse(await NodeFSP.readFile(bindingsFile(baseDir), "utf8"))));
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Saves one connector's setup into mission-control.json. The file path is fixed, only that
+ * connector's own keys change, and nothing is written unless the bindings reader accepts the
+ * result, so a save can never leave a file Mission Control would then ignore.
+ */
+export async function saveConnectorSetup(
+  baseDir: string,
+  setup: MissionControlConnectorSetup,
+): Promise<MissionControlConnectorSetupResult> {
+  const file = bindingsFile(baseDir);
+  const fail = (error: string) => ({ ok: false as const, error });
+  let raw: Record<string, unknown> = {};
+  try {
+    const parsed: unknown = JSON.parse(await NodeFSP.readFile(file, "utf8"));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("shape");
+    raw = { ...parsed };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+      return fail(
+        "mission-control.json could not be read. Fix or remove the file, then try again.",
+      );
+  }
+  const put = (key: string, value: string) => {
+    if (value) raw[key] = value;
+    else delete raw[key];
+  };
+  let accepted: (bindings: Bindings) => boolean;
+  switch (setup.connector) {
+    case "email": {
+      const { label, email, connection } = setup;
+      const others = (Array.isArray(raw.mail) ? raw.mail : []).filter(
+        (entry) => obj(entry).label !== label,
+      );
+      raw.mail = connection ? [...others, { label, email, selector: connection }] : others;
+      accepted = ({ mail }) =>
+        mail.some(
+          (entry) =>
+            entry.label === label && entry.email === email && entry.selector === connection,
+        ) === Boolean(connection);
+      break;
+    }
+    case "srcos":
+      put("srcosTenant", setup.tenant);
+      put("srcosCredentialFile", setup.credentialFile);
+      accepted = (bindings) =>
+        bindings.srcosTenant === setup.tenant &&
+        (bindings.srcosCredentialFile ?? "") === setup.credentialFile;
+      break;
+    case "context":
+    case "health": {
+      const key = setup.connector === "context" ? "contextFile" : "healthCommand";
+      put(key, setup.path);
+      accepted = (bindings) => (bindings[key] ?? "") === setup.path;
+      break;
+    }
+    default: {
+      const key = setup.connector;
+      put(key, setup.connection);
+      accepted = (bindings) => bindings[key] === setup.connection;
+    }
+  }
+  if (!accepted(parseBindings(raw)))
+    return fail(
+      setup.connector === "email"
+        ? "Enter a mailbox name that starts with a letter, its email address and its Composio connection name."
+        : "connection" in setup
+          ? "Enter the Composio connection name: letters, numbers, dots, dashes, @ or underscores."
+          : setup.connector === "srcos"
+            ? "Enter the tenant ID and the full path of the credential file."
+            : "Enter a full path that starts with /.",
+    );
+  const staging = `${file}.${process.pid}.tmp`;
+  try {
+    await NodeFSP.mkdir(baseDir, { recursive: true });
+    await NodeFSP.writeFile(staging, `${JSON.stringify(raw, null, 2)}\n`, { mode: 0o600 });
+    await NodeFSP.rename(staging, file);
+  } catch {
+    await NodeFSP.rm(staging, { force: true }).catch(() => {});
+    return fail("Could not save mission-control.json.");
+  }
+  return { ok: true };
 }
 
 async function readComposioArtifact(data: Obj, directory: string) {
@@ -775,6 +866,110 @@ export async function readNebos(api: Connector, bindings: Bindings): Promise<Ite
       ? "Internal NEBOS tasks."
       : "No internal NEBOS tasks were found in the checked batches.",
   };
+}
+
+/**
+ * Every connector Mission Control can read context from, set up or not. `source` and `account`
+ * match the rows `sourceStatus` reports, so a caller can attach each connector's live state.
+ */
+export function connectorCatalog(bindings: Bindings | undefined) {
+  const personal = "Personal";
+  const mail = bindings?.mail ?? [];
+  return [
+    ...(mail.length
+      ? mail.map(({ label, email }) => ({
+          source: "email" as const,
+          setup: "mailbox" as const,
+          account: label,
+          name: `Email · ${label}`,
+          reads: email,
+          enabled: true,
+          needs: "",
+        }))
+      : [
+          {
+            source: "email" as const,
+            setup: "mailbox" as const,
+            account: "",
+            name: "Email",
+            reads: "",
+            enabled: false,
+            needs: "Add a mailbox with its Composio Gmail connection.",
+          },
+        ]),
+    {
+      source: "slack" as const,
+      setup: "connection" as const,
+      account: "Slack",
+      name: "Slack",
+      reads: "",
+      enabled: Boolean(bindings?.slack),
+      needs: "Add your Composio Slack connection.",
+    },
+    {
+      source: "linear" as const,
+      setup: "connection" as const,
+      account: "Linear",
+      name: "Linear",
+      reads: bindings?.linearEmail ?? "",
+      enabled: Boolean(bindings?.linear),
+      needs: "Add your Composio Linear connection.",
+    },
+    {
+      source: "tasks" as const,
+      setup: "connection" as const,
+      account: personal,
+      name: "Google Tasks",
+      reads: "",
+      enabled: Boolean(bindings?.tasks),
+      needs: "Add your Composio Google Tasks connection.",
+    },
+    {
+      source: "nebos" as const,
+      setup: "connection" as const,
+      account: "NEBOS",
+      name: "NEBOS",
+      reads: bindings?.nebosUrl ?? "",
+      enabled: Boolean(bindings?.nebos),
+      needs: "Add your Composio NEBOS connection.",
+    },
+    {
+      source: "srcos" as const,
+      setup: "srcos" as const,
+      account: personal,
+      name: "SRC OS",
+      reads: "",
+      enabled: Boolean(bindings?.srcosTenant && bindings.srcosCredentialFile),
+      needs: "Add your SRC OS tenant and credential file.",
+    },
+    {
+      source: "context" as const,
+      setup: "path" as const,
+      account: "Workspace",
+      name: "Workspace context file",
+      reads: bindings?.contextFile ? NodePath.basename(bindings.contextFile) : "",
+      enabled: Boolean(bindings?.contextFile),
+      needs: "Point it at your shared context file.",
+    },
+    {
+      source: "lessons" as const,
+      setup: "none" as const,
+      account: personal,
+      name: "Lessons",
+      reads: "",
+      enabled: Boolean(bindings?.srcosCredentialFile),
+      needs: "Set up SRC OS and lessons come with it.",
+    },
+    {
+      source: "health" as const,
+      setup: "path" as const,
+      account: personal,
+      name: "Health",
+      reads: "",
+      enabled: Boolean(bindings?.healthCommand),
+      needs: "Point it at your local health server.",
+    },
+  ];
 }
 
 export function sourceStatus(

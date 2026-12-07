@@ -1043,6 +1043,10 @@ const MissionControlSourceSchema = Schema.Literals([
   "srcos",
   "tasks",
   "context",
+  // Lessons from the learning corpus: context for the map, never a row in the priority list.
+  "lessons",
+  // Readings from the user's own health store: shown on the map, never shared or listed as work.
+  "health",
 ]);
 export const MissionControlPriorityFilterSchema = Schema.Literals([
   "all",
@@ -1221,6 +1225,51 @@ export const MissionControlRequestSchema = Schema.Union([
     cursor: Schema.NullOr(Schema.String.check(Schema.isMaxLength(1024))),
   }),
 ]);
+/** One place Mission Control can read context from, and whether it is set up and answering. */
+export const MissionControlConnectorSchema = Schema.Struct({
+  source: MissionControlSourceSchema,
+  account: Schema.String,
+  name: Schema.String,
+  /** Which account or file it reads, when there is one to show. Never a credential. */
+  reads: Schema.String,
+  /** "off" means it has not been set up on this Mac. */
+  state: Schema.Literals(["ready", "partial", "unavailable", "off"]),
+  note: Schema.String,
+  /** Which form sets it up. "none" follows another connector's setup. */
+  setup: Schema.Literals(["connection", "mailbox", "srcos", "path", "none"]),
+});
+const ConnectorValue = (max: number) => Schema.String.check(Schema.isMaxLength(max));
+/** One connector's setup. Empty values turn the connector off. */
+export const MissionControlConnectorSetupSchema = Schema.Union([
+  Schema.Struct({
+    connector: Schema.Literals(["slack", "linear", "tasks", "nebos"]),
+    connection: ConnectorValue(128),
+  }),
+  Schema.Struct({
+    connector: Schema.Literal("email"),
+    label: ConnectorValue(32),
+    email: ConnectorValue(254),
+    connection: ConnectorValue(128),
+  }),
+  Schema.Struct({
+    connector: Schema.Literal("srcos"),
+    tenant: ConnectorValue(64),
+    credentialFile: ConnectorValue(1024),
+  }),
+  Schema.Struct({
+    connector: Schema.Literals(["context", "health"]),
+    path: ConnectorValue(1024),
+  }),
+]);
+export type MissionControlConnectorSetup = typeof MissionControlConnectorSetupSchema.Type;
+export const MissionControlConnectorSetupResultSchema = Schema.Union([
+  Schema.Struct({ ok: Schema.Literal(true) }),
+  Schema.Struct({ ok: Schema.Literal(false), error: Schema.String }),
+]);
+export type MissionControlConnectorSetupResult =
+  typeof MissionControlConnectorSetupResultSchema.Type;
+export type MissionControlConnector = typeof MissionControlConnectorSchema.Type;
+export const MissionControlConnectorsSchema = Schema.Array(MissionControlConnectorSchema);
 export const MissionControlResponseSchema = Schema.Struct({
   configured: Schema.Boolean,
   fetchedAt: Schema.NullOr(Schema.String),
@@ -1383,7 +1432,7 @@ export const DesktopLimitAccount = Schema.Struct({
   plan: Schema.NullOr(DesktopTokenUsageLabel),
   windows: Schema.Array(
     Schema.Struct({
-      kind: Schema.Literals(["session", "weekly", "monthly", "other"]),
+      kind: Schema.Literals(["session", "daily", "weekly", "monthly", "other"]),
       label: DesktopTokenUsageLabel,
       usedPercent: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
       resetsAt: Schema.NullOr(Schema.String),
@@ -1410,6 +1459,12 @@ export interface DesktopBridge {
   setMissionControlJevKey?: (key: string | null) => Promise<MissionControlJevSetupResult>;
   getMissionControlAgentActivity: (refresh: boolean) => Promise<MissionControlAgentActivity>;
   getMissionControl: (request: MissionControlRequest) => Promise<MissionControlResponse>;
+  /** Every connector that can feed Mission Control context, set up or not. */
+  getMissionControlConnectors?: () => Promise<readonly MissionControlConnector[]>;
+  /** Saves one connector's setup on this Mac. */
+  setMissionControlConnector?: (
+    setup: MissionControlConnectorSetup,
+  ) => Promise<MissionControlConnectorSetupResult>;
   getMissionControlReply: (itemId: string) => Promise<MissionControlReplyPreview>;
   runMissionControlAction: (
     request: MissionControlActionRequest,

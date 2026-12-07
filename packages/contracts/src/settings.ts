@@ -399,7 +399,32 @@ export const ClientVoiceTranscriptionDestination = Schema.Union([
 ]);
 export type ClientVoiceTranscriptionDestination = typeof ClientVoiceTranscriptionDestination.Type;
 
+export const CustomMcpServer = Schema.Struct({
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(80)),
+  url: TrimmedNonEmptyString.check(
+    Schema.isMaxLength(2048),
+    Schema.makeFilter((value) => {
+      try {
+        const url = new URL(value);
+        return (
+          (url.protocol === "http:" || url.protocol === "https:") &&
+          !url.username &&
+          !url.password &&
+          !url.href.includes("?") &&
+          !url.href.includes("#")
+        );
+      } catch {
+        return false;
+      }
+    }),
+  ),
+});
+export type CustomMcpServer = typeof CustomMcpServer.Type;
+
 export const ClientSettingsSchema = Schema.Struct({
+  customMcpServers: Schema.Array(CustomMcpServer).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
   notificationMode: NotificationMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("off" as const)),
   ),
@@ -457,6 +482,16 @@ export const ClientSettingsSchema = Schema.Struct({
   browserProfiles: Schema.Array(BrowserProfile).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
+
+  // The user's own categories for Mission Control's context map; empty uses words from titles.
+  missionControlFocuses: Schema.Array(
+    Schema.Struct({
+      name: TrimmedNonEmptyString,
+      keywords: Schema.Array(Schema.String),
+      // Priority sources ("linear", "tasks", ...) whose items all belong to this focus.
+      sources: Schema.optionalKey(Schema.Array(Schema.String)),
+    }),
+  ).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
 
   browserDefaultProfileId: BrowserProfileId.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_BROWSER_PROFILE_ID)),
@@ -2038,6 +2073,7 @@ export function requiredScopesForProjectMutation(
 }
 
 export const ClientSettingsPatch = Schema.Struct({
+  customMcpServers: Schema.optionalKey(Schema.Array(CustomMcpServer)),
   notificationMode: Schema.optionalKey(NotificationMode),
   inAppNotificationsEnabled: Schema.optionalKey(Schema.Boolean),
   diffColorScheme: Schema.optionalKey(DiffColorScheme),

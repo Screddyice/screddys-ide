@@ -1,4 +1,8 @@
-import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
@@ -8,6 +12,7 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { useDeviceTransferStore } from "../deviceTransferStore";
 import type { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { readThreadShell } from "../state/entities";
 import { vcsActionManager, vcsEnvironment } from "../state/vcs";
 import {
   type DeviceTransferTarget,
@@ -54,7 +59,13 @@ async function prepareSourceBranch(source: {
     runAtomCommand(
       appAtomRegistry,
       vcsActionManager.runStackedAction(scope),
-      { actionId: randomUUID(), threadId: source.threadRef.threadId, ...input },
+      {
+        actionId: randomUUID(),
+        threadId: source.threadRef.threadId,
+        // The server refuses if the checkout left the thread's branch after the check above.
+        ...(source.branch ? { expectedBranch: source.branch } : {}),
+        ...input,
+      },
       { label: "Push the branch for a Device Transfer", reportFailure: false },
     );
   if (transferCarriesUncommitted(check, uncommitted)) {
@@ -70,9 +81,16 @@ async function prepareSourceBranch(source: {
   }
   if (check !== "push") return { branch: source.branch, branchState: check, uncommitted };
   const pushed = await run({ action: "push" });
+  // A server too old to know `expectedBranch` could still have pushed another branch.
+  const pushedBranch = pushed._tag === "Failure" ? undefined : pushed.value.push.branch;
   return {
     branch: source.branch,
-    branchState: pushed._tag === "Failure" ? "push-failed" : "pushed",
+    branchState:
+      pushed._tag === "Failure"
+        ? "push-failed"
+        : pushedBranch !== undefined && pushedBranch !== source.branch
+          ? "unknown"
+          : "pushed",
     uncommitted,
   };
 }
@@ -113,11 +131,14 @@ export async function startDeviceTransfer(input: {
       insertAtCaret: false,
     });
   // The source thread shows "Continued on" once this draft has been sent and exists there.
-  useDeviceTransferStore.getState().remember(scopedThreadKey(source.threadRef), {
-    environmentId: target.environmentId,
-    threadId: created.threadId,
-    label: target.label,
-  });
+  useDeviceTransferStore
+    .getState()
+    .remember(
+      scopedThreadKey(source.threadRef),
+      { environmentId: target.environmentId, threadId: created.threadId, label: target.label },
+      (destination) =>
+        readThreadShell(scopeThreadRef(destination.environmentId, destination.threadId)) !== null,
+    );
   toastManager.add({
     type: "success",
     title: "Device Transfer ready",

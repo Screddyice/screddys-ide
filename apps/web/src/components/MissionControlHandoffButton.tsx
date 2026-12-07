@@ -6,10 +6,8 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   resolveProjectProviderInstanceEnabled,
-  type DesktopBridge,
   type GrokBotPromptResult,
   type MissionControlHandoff,
-  type MissionControlHandoffRequest,
   type MissionControlItem,
   type ProjectId,
   type ServerProvider,
@@ -21,7 +19,7 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowUpRightIcon, BotIcon, LoaderCircleIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 import { useScratchProject } from "../hooks/useScratchProject";
 import { newMessageId } from "../lib/utils";
@@ -60,7 +58,9 @@ import { toastManager } from "./ui/toast";
 
 type IdeAgent = "grok" | "cursor" | "codex" | "claudeAgent";
 const agentNames = { grok: "Grok", cursor: "Cursor", codex: "GPT", claudeAgent: "Claude" };
-const unavailable: MissionControlHandoff = { kind: "unavailable" };
+
+/** Rejects with a message, for handlers the React Compiler optimises (it cannot compile `throw`). */
+const fail = (message: string): Promise<never> => Promise.reject(new Error(message));
 
 function alternateDriver(agent: IdeAgent): IdeAgent | undefined {
   if (agent === "grok") return "cursor";
@@ -192,50 +192,6 @@ export function grokBotPromptUrl(conversationUrl: string, text: string): string 
   return grokBotPromptLink(id, text);
 }
 
-export function useMissionControlHandoffs(
-  bridge: DesktopBridge | undefined,
-  items: readonly MissionControlItem[],
-) {
-  const route = bridge?.routeMissionControlItems;
-  const request = JSON.stringify(
-    items.map(({ source, title, taskContext }) => ({
-      source,
-      title: title.slice(0, 320),
-      taskContext,
-    })),
-  );
-  const [result, setResult] = useState<{
-    request: string;
-    routes: readonly MissionControlHandoff[];
-  }>();
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Displays the recommendations for the currently visible source items.
-  useEffect(() => {
-    if (!route || request === "[]") return;
-    let active = true;
-    const entries = JSON.parse(request) as MissionControlHandoffRequest[];
-    const batches = [];
-    for (let index = 0; index < entries.length; index += 15)
-      batches.push(entries.slice(index, index + 15));
-    void Promise.all(
-      batches.map(async (batch) => {
-        try {
-          const routes = await route(batch);
-          return batch.map((_, index) => routes[index] ?? unavailable);
-        } catch {
-          return batch.map(() => unavailable);
-        }
-      }),
-    ).then((routes) => {
-      if (active) setResult({ request, routes: routes.flat() });
-    });
-    return () => {
-      active = false;
-    };
-  }, [request, route]);
-  return result?.request === request ? result.routes : [];
-}
-
 export function MissionControlHandoffButton({
   item,
   handoff,
@@ -306,10 +262,10 @@ export function MissionControlHandoffButton({
     launchRequest.current = true;
     setStarting(true);
     setError("");
-    try {
-      if (!localId) throw new Error("Connect the local Screddy environment to start a chat.");
+    const run = async () => {
+      if (!localId) return await fail("Connect the local Screddy environment to start a chat.");
       const config = appAtomRegistry.get(environmentServerConfigsAtom).get(localId);
-      if (!config) throw new Error("Connect the local Screddy environment to start a chat.");
+      if (!config) return await fail("Connect the local Screddy environment to start a chat.");
       const alternate = alternateDriver(agent);
       let launch: ReturnType<typeof resolveCodingHandoff>;
       if (alternate) {
@@ -347,14 +303,14 @@ export function MissionControlHandoffButton({
         launch = resolveCodingHandoff(agent, providers, config.settings, projectId);
       }
       if (!launch)
-        throw new Error(
+        return await fail(
           alternate
             ? "Chat skipped. Grok and Cursor are unavailable or at their usage limits."
             : `${agentNames[agent]} is unavailable. Check Settings → Providers to connect a coding agent.`,
         );
       const { entry, model, modelLabel } = launch;
       const project = selectedProject ?? (await openScratchProject(localId));
-      if (!project) throw new Error("Could not prepare the local workspace.");
+      if (!project) return await fail("Could not prepare the local workspace.");
 
       const text = taskBrief(item);
       const title = item.title;
@@ -424,13 +380,15 @@ export function MissionControlHandoffButton({
         });
         await openThread(submittedThread);
       }
+    };
+    try {
+      await run();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not start the chat.");
       setOpen(true);
-    } finally {
-      launchRequest.current = false;
-      setStarting(false);
     }
+    launchRequest.current = false;
+    setStarting(false);
   };
 
   const openGrok = async (target: Extract<MissionControlHandoff, { kind: "grok" }>) => {
@@ -438,12 +396,12 @@ export function MissionControlHandoffButton({
     launchRequest.current = true;
     setStarting(true);
     setError("");
-    try {
+    const run = async () => {
       const botName = target.botName ?? "Grok Bot";
       const prompt = target.url && grokBotPromptUrl(target.url, taskBrief(item));
       if (prompt && bridge.sendGrokBotPrompt) {
         const result = await bridge.sendGrokBotPrompt(prompt);
-        if (result.outcome === "failed") throw new Error("Could not open " + botName + ".");
+        if (result.outcome === "failed") return await fail("Could not open " + botName + ".");
         toastManager.add(
           result.outcome === "sent"
             ? { type: "success", title: "Sent to " + botName }
@@ -458,17 +416,19 @@ export function MissionControlHandoffButton({
       }
       const link = prompt ?? target.url ?? "grokbot://app";
       if (!(await bridge.openExternal(link))) {
-        throw new Error("Could not open " + botName + ".");
+        return await fail("Could not open " + botName + ".");
       }
       toastManager.add({ type: "info", title: "Opened " + botName });
       setOpen(false);
+    };
+    try {
+      await run();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not open Grok Bot.");
       setOpen(true);
-    } finally {
-      launchRequest.current = false;
-      setStarting(false);
     }
+    launchRequest.current = false;
+    setStarting(false);
   };
 
   const logo = coding?.entry.driverKind ?? ideAgent;

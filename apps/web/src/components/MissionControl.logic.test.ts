@@ -12,6 +12,7 @@ import {
   outsideAgentRows,
   summarizeRunningAgents,
   tokensPerMinute,
+  googleTasksBelow,
 } from "./MissionControl.logic";
 
 describe("summarizeRunningAgents", () => {
@@ -252,4 +253,35 @@ describe("retained throughput samples", () => {
     expect(resolveThroughput(retainedThroughputSamples(), "working")).toBe(3_000);
     clearRetainedThroughputSamples();
   });
+});
+
+it("lists Google Tasks under the priority list when the ranked rows above leave them out", () => {
+  const item = (id: string, source: string) => ({ id, source });
+  const all = [
+    item("l1", "linear"),
+    item("g1", "tasks"),
+    item("l2", "linear"),
+    item("g2", "tasks"),
+    item("m1", "email"),
+    ...Array.from({ length: 12 }, (_, index) => item(`g${index + 3}`, "tasks")),
+  ];
+  // The ranked list shows the first three; g1 is already on screen and is not repeated.
+  const below = googleTasksBelow(all, all.slice(0, 3));
+  expect(below.map((entry) => entry.id)).toEqual([
+    "g2",
+    "g3",
+    "g4",
+    "g5",
+    "g6",
+    "g7",
+    "g8",
+    "g9",
+    "g10",
+    "g11",
+  ]);
+  // Nothing to add when every task is already shown, or there are none.
+  expect(googleTasksBelow(all.slice(0, 2), all.slice(0, 2))).toEqual([]);
+  // A list that is only tasks pages through them itself.
+  const onlyTasks = all.filter((entry) => entry.source === "tasks");
+  expect(googleTasksBelow(onlyTasks, onlyTasks.slice(0, 5))).toEqual([]);
 });

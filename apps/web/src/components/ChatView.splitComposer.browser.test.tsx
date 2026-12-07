@@ -48,6 +48,31 @@ function isolateSplitWorkspace(): Disposable {
 
 // Every test loads the same threads, so the client's cached thread list never shrinks between tests.
 const THREAD_NAMES = ["Build", "Review", "Design", "Release"];
+
+// Opening a split snapshots the chat on the main thread and holds input until that finishes.
+function skipSplitViewTransition(): Disposable {
+  const media = window.matchMedia.bind(window);
+  const reduced = {
+    matches: true,
+    media: "(prefers-reduced-motion: reduce)",
+    onchange: null,
+    addListener: () => undefined,
+    removeListener: () => undefined,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+    dispatchEvent: () => false,
+  } as MediaQueryList;
+  window.matchMedia = ((query: string) =>
+    query === "(prefers-reduced-motion: reduce)"
+      ? reduced
+      : media(query)) as typeof window.matchMedia;
+  return {
+    [Symbol.dispose]: () => {
+      window.matchMedia = media;
+    },
+  };
+}
+
 const overlay = (editor: Element) => editor.closest<HTMLElement>("[data-chat-composer-overlay]")!;
 const height = (element: Element) => element.getBoundingClientRect().height;
 
@@ -62,7 +87,8 @@ async function mountSplitApp(threadNames: readonly string[]) {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
   stack.defer(() => page.viewport(viewport.width, viewport.height));
   await page.viewport(1512, 980);
-  const threads = threadNames.map((name) => threadWithHistory(name, 3));
+  // One exchange leaves the draft hero. Longer transcripts keep layout on the click path.
+  const threads = threadNames.map((name) => threadWithHistory(name, 1));
   stack.use(installFakeEnvironment(threads, { acceptCommands: true }));
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
@@ -81,6 +107,7 @@ async function mountSplitApp(threadNames: readonly string[]) {
 // Split from one scenario that sat near the 15s budget on CI runners.
 // Opposite corners of the 2x2 grid cover both rows and columns without opening every pane.
 it("uses a shorter composer in the corner panes of a four-pane split", async () => {
+  using _motion = skipSplitViewTransition();
   const app = await mountSplitApp(THREAD_NAMES);
   await using _cleanup = app.cleanup;
   const singlePaneHeight = height(overlay(app.primaryEditor.element()));
@@ -170,7 +197,7 @@ it("hides and restores the workspace toolbar without disturbing split chats or t
   };
   await page.viewport(1512, 980);
   const threads = ["Build", "Review", "Design", "Release"].map((name) =>
-    threadWithHistory(name, 3),
+    threadWithHistory(name, 1),
   );
   using _environment = installFakeEnvironment(threads, { acceptCommands: true });
   __setClientSettingsForTests({

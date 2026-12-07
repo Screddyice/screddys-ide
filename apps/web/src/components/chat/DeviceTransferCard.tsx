@@ -23,8 +23,12 @@ const LINKS = [
 ] as const;
 
 /** Marks the first message of a thread that was carried over from another machine. */
-export function DeviceTransferCard({ text }: { readonly text: string }) {
-  const transfer = parseDeviceTransferPrompt(text);
+export function DeviceTransferCard(props: {
+  readonly text: string;
+  /** Whether the message carries an attached thread; a pasted copy of the wording does not. */
+  readonly hasAttachedThread: boolean;
+}) {
+  const transfer = props.hasAttachedThread ? parseDeviceTransferPrompt(props.text) : null;
   if (transfer === null) return null;
   return (
     <div

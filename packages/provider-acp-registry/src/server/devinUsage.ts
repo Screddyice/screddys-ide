@@ -37,7 +37,8 @@ function quotaWindow(
   const resetsAt = isoOrUndefined(resetAt);
   return {
     id,
-    kind: id === "daily" ? "session" : "weekly",
+    // Token Monitor relabels "session" windows, which would hide that this one is daily.
+    kind: id === "daily" ? "other" : "weekly",
     label: id === "daily" ? "Daily" : "Weekly",
     usedPercent: clampPercent(percentage),
     ...(resetsAt ? { resetsAt } : {}),

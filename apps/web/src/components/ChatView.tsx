@@ -1,4 +1,5 @@
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
+import * as DateTime from "effect/DateTime";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
@@ -97,11 +98,7 @@ import {
   resolveActiveThreadRun,
   threadSupportsProviderHandoff,
 } from "@t3tools/client-runtime/state/thread-workflows";
-import {
-  handoffCancelFollowUp,
-  pendingHandoffNote,
-  resolvePendingHandoff,
-} from "@t3tools/client-runtime/handoff";
+import { handoffCancelFollowUp, resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
 import { HandoffRow } from "./chat/V2LifecycleRow";
 import {
   codexFeedbackMessage,
@@ -383,7 +380,12 @@ import {
   deviceTransferMovedBannerItem,
   extensionStatusBannerItem,
 } from "./chat/ThreadActivityBanners";
-import { useDeviceTransferStore } from "../deviceTransferStore";
+import {
+  type ThreadTransfer,
+  transferDestination,
+  unconfirmedSeenDestination,
+  useDeviceTransferStore,
+} from "../deviceTransferStore";
 import { ThreadNow } from "./chat/ThreadNow";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
@@ -462,10 +464,29 @@ export default function ChatView(props: ChatViewProps) {
   const handleNewThread = useNewThreadHandler();
   const routeThreadRef = scopeThreadRef(environmentId, threadId);
   const routeThreadKey = scopedThreadKey(routeThreadRef);
-  const transfer = useDeviceTransferStore((state) => state.transfers[routeThreadKey]) ?? null;
-  const transferredThread = useQuietThreadShell(
-    transfer ? scopeThreadRef(transfer.environmentId, transfer.threadId) : null,
-  );
+  const transferDestinations = useDeviceTransferStore((state) => state.transfers[routeThreadKey]);
+  // A fixed number of lookups, one per destination the store keeps (MAX_DESTINATIONS).
+  const destinationRef = (index: number) => {
+    const destination = transferDestinations?.[index];
+    return destination ? scopeThreadRef(destination.environmentId, destination.threadId) : null;
+  };
+  const sentDestinations = [
+    useQuietThreadShell(destinationRef(0)),
+    useQuietThreadShell(destinationRef(1)),
+    useQuietThreadShell(destinationRef(2)),
+  ];
+  const destinationExists = (destination: ThreadTransfer) =>
+    sentDestinations[(transferDestinations ?? []).indexOf(destination)] != null;
+  const transfer = transferDestination(transferDestinations ?? [], destinationExists) ?? null;
+  const seenDestination = unconfirmedSeenDestination(transferDestinations ?? [], destinationExists);
+  const seenEnvironmentId = seenDestination?.environmentId;
+  const seenThreadId = seenDestination?.threadId;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- saves that a destination was seen from the original thread, so its "Continued on" notice survives that machine disconnecting
+  useEffect(() => {
+    if (seenEnvironmentId !== undefined && seenThreadId !== undefined) {
+      useDeviceTransferStore.getState().markSent(seenEnvironmentId, seenThreadId);
+    }
+  }, [seenEnvironmentId, seenThreadId]);
   const currentRouteThreadKeyRef = useRef<string | null>(routeThreadKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed route thread key to a ref that async handlers check before applying results
   useLayoutEffect(() => {
@@ -520,6 +541,11 @@ export default function ChatView(props: ChatViewProps) {
         : null,
   );
   const serverThreadShell = useQuietThreadShell(routeThreadRef);
+  const routeThreadExists = serverThreadShell !== null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- saves that a transfer's destination became a real thread, so its "Continued on" notice survives that machine disconnecting
+  useEffect(() => {
+    if (routeThreadExists) useDeviceTransferStore.getState().markSent(environmentId, threadId);
+  }, [routeThreadExists, environmentId, threadId]);
   const routeThreadDetailRef = resolveThreadDetailRef(routeThreadRef, {
     shellExists: serverThreadShell !== null,
     waitForShell: draftThread !== null,
@@ -2685,23 +2711,22 @@ export default function ChatView(props: ChatViewProps) {
     );
     const extensionStatusItems = extensionStatusBanner === null ? [] : [extensionStatusBanner];
     // Shown only once the continued thread exists, so an unsent draft never claims a move.
-    const movedItems =
-      transfer && transferredThread
-        ? [
-            deviceTransferMovedBannerItem({
-              sourceThreadKey: routeThreadKey,
-              machineLabel: transfer.label,
-              onOpen: () =>
-                void navigate({
-                  to: "/$environmentId/$threadId",
-                  params: buildThreadRouteParams(
-                    scopeThreadRef(transfer.environmentId, transfer.threadId),
-                  ),
-                }),
-              onDismiss: () => useDeviceTransferStore.getState().forget(routeThreadKey),
-            }),
-          ]
-        : [];
+    const movedItems = transfer
+      ? [
+          deviceTransferMovedBannerItem({
+            sourceThreadKey: routeThreadKey,
+            machineLabel: transfer.label,
+            onOpen: () =>
+              void navigate({
+                to: "/$environmentId/$threadId",
+                params: buildThreadRouteParams(
+                  scopeThreadRef(transfer.environmentId, transfer.threadId),
+                ),
+              }),
+            onDismiss: () => useDeviceTransferStore.getState().forget(routeThreadKey),
+          }),
+        ]
+      : [];
     const usageLimitsItems = usageLimitsBanner === null ? [] : [usageLimitsBanner];
     const projectCloneItems = projectCloneBannerItem === null ? [] : [projectCloneBannerItem];
     // An approval's feedback goes to that approval; the armed session waits for the next message.
@@ -3255,7 +3280,11 @@ export default function ChatView(props: ChatViewProps) {
               endpoints={pendingHandoff}
               providers={providerStatuses}
               pending
-              note={pendingHandoffNote(queuedHandoffRun !== undefined)}
+              preparingSinceMs={
+                queuedHandoffRun === undefined
+                  ? null
+                  : DateTime.toEpochMillis(queuedHandoffRun.requestedAt)
+              }
               onSkip={skipPendingHandoff}
               onCancel={cancelPendingHandoff}
             />
