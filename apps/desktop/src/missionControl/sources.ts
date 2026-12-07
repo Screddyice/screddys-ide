@@ -779,6 +779,100 @@ export async function readNebos(api: Connector, bindings: Bindings): Promise<Ite
   };
 }
 
+/**
+ * Every connector Mission Control can read context from, set up or not. `source` and `account`
+ * match the rows `sourceStatus` reports, so a caller can attach each connector's live state.
+ */
+export function connectorCatalog(bindings: Bindings | undefined) {
+  const personal = "Personal";
+  const mail = bindings?.mail ?? [];
+  return [
+    ...(mail.length
+      ? mail.map(({ label, email }) => ({
+          source: "email" as const,
+          account: label,
+          name: `Email · ${label}`,
+          reads: email,
+          enabled: true,
+          needs: "",
+        }))
+      : [
+          {
+            source: "email" as const,
+            account: "",
+            name: "Email",
+            reads: "",
+            enabled: false,
+            needs: "Add a mailbox with its Composio Gmail connection.",
+          },
+        ]),
+    {
+      source: "slack" as const,
+      account: "Slack",
+      name: "Slack",
+      reads: "",
+      enabled: Boolean(bindings?.slack),
+      needs: "Add your Composio Slack connection.",
+    },
+    {
+      source: "linear" as const,
+      account: "Linear",
+      name: "Linear",
+      reads: bindings?.linearEmail ?? "",
+      enabled: Boolean(bindings?.linear),
+      needs: "Add your Composio Linear connection.",
+    },
+    {
+      source: "tasks" as const,
+      account: personal,
+      name: "Google Tasks",
+      reads: "",
+      enabled: Boolean(bindings?.tasks),
+      needs: "Add your Composio Google Tasks connection.",
+    },
+    {
+      source: "nebos" as const,
+      account: "NEBOS",
+      name: "NEBOS",
+      reads: bindings?.nebosUrl ?? "",
+      enabled: Boolean(bindings?.nebos),
+      needs: "Add your Composio NEBOS connection.",
+    },
+    {
+      source: "srcos" as const,
+      account: personal,
+      name: "SRC OS",
+      reads: "",
+      enabled: Boolean(bindings?.srcosTenant && bindings.srcosCredentialFile),
+      needs: "Add your SRC OS tenant and credential file.",
+    },
+    {
+      source: "context" as const,
+      account: "Workspace",
+      name: "Workspace context file",
+      reads: bindings?.contextFile ? NodePath.basename(bindings.contextFile) : "",
+      enabled: Boolean(bindings?.contextFile),
+      needs: "Point it at your shared context file.",
+    },
+    {
+      source: "lessons" as const,
+      account: personal,
+      name: "Lessons",
+      reads: "",
+      enabled: Boolean(bindings?.srcosCredentialFile),
+      needs: "Add your SRC OS credential file.",
+    },
+    {
+      source: "health" as const,
+      account: personal,
+      name: "Health",
+      reads: "",
+      enabled: Boolean(bindings?.healthCommand),
+      needs: "Point it at your local health server.",
+    },
+  ];
+}
+
 export function sourceStatus(
   source: Source["source"],
   account: string,

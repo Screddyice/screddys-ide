@@ -1225,6 +1225,19 @@ export const MissionControlRequestSchema = Schema.Union([
     cursor: Schema.NullOr(Schema.String.check(Schema.isMaxLength(1024))),
   }),
 ]);
+/** One place Mission Control can read context from, and whether it is set up and answering. */
+export const MissionControlConnectorSchema = Schema.Struct({
+  source: MissionControlSourceSchema,
+  account: Schema.String,
+  name: Schema.String,
+  /** Which account or file it reads, when there is one to show. Never a credential. */
+  reads: Schema.String,
+  /** "off" means it has not been set up on this Mac. */
+  state: Schema.Literals(["ready", "partial", "unavailable", "off"]),
+  note: Schema.String,
+});
+export type MissionControlConnector = typeof MissionControlConnectorSchema.Type;
+export const MissionControlConnectorsSchema = Schema.Array(MissionControlConnectorSchema);
 export const MissionControlResponseSchema = Schema.Struct({
   configured: Schema.Boolean,
   fetchedAt: Schema.NullOr(Schema.String),
@@ -1414,6 +1427,8 @@ export interface DesktopBridge {
   setMissionControlJevKey?: (key: string | null) => Promise<MissionControlJevSetupResult>;
   getMissionControlAgentActivity: (refresh: boolean) => Promise<MissionControlAgentActivity>;
   getMissionControl: (request: MissionControlRequest) => Promise<MissionControlResponse>;
+  /** Every connector that can feed Mission Control context, set up or not. */
+  getMissionControlConnectors?: () => Promise<readonly MissionControlConnector[]>;
   getMissionControlReply: (itemId: string) => Promise<MissionControlReplyPreview>;
   runMissionControlAction: (
     request: MissionControlActionRequest,

@@ -269,6 +269,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.invoke(IpcChannels.SET_MISSION_CONTROL_JEV_KEY_CHANNEL, key),
   getMissionControl: (request) =>
     ipcRenderer.invoke(IpcChannels.GET_MISSION_CONTROL_CHANNEL, request),
+  getMissionControlConnectors: () =>
+    ipcRenderer.invoke(IpcChannels.GET_MISSION_CONTROL_CONNECTORS_CHANNEL),
   getMissionControlReply: (itemId) =>
     ipcRenderer.invoke(IpcChannels.GET_MISSION_CONTROL_REPLY_CHANNEL, itemId),
   runMissionControlAction: (request) =>

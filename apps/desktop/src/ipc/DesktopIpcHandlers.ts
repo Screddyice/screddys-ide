@@ -4,6 +4,7 @@ import { getMissionControlAgentActivity } from "./methods/missionControlAgentAct
 import { deleteHostAutomation, getHostAutomations } from "./methods/hostAutomations.ts";
 import {
   getMissionControl,
+  getMissionControlConnectors,
   getMissionControlReply,
   getMissionControlJevStatus,
   setMissionControlJevKey,
@@ -180,6 +181,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(readMedia);
   yield* ipc.handle(receiveProviderAuthCallback);
   yield* ipc.handle(getMissionControl);
+  yield* ipc.handle(getMissionControlConnectors);
   yield* ipc.handle(getMissionControlReply);
   yield* ipc.handle(getMissionControlJevStatus);
   yield* ipc.handle(setMissionControlJevKey);

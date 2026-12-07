@@ -173,3 +173,65 @@ it("shows the Jarvis voice view with its panels, and says how to start when ther
   await expect.element(screen.getByText("Ship the billing page")).toBeVisible();
   expect(getMissionControl).toHaveBeenCalledWith({ view: "priorities", refresh: false });
 });
+
+it("lists every connector on the Context view with its state, and checks again on request", async () => {
+  const getMissionControlConnectors = vi
+    .fn<NonNullable<DesktopBridge["getMissionControlConnectors"]>>()
+    .mockResolvedValue([
+      {
+        source: "email",
+        account: "Work",
+        name: "Email · Work",
+        reads: "me@example.com",
+        state: "ready",
+        note: "",
+      },
+      {
+        source: "slack",
+        account: "Slack",
+        name: "Slack",
+        reads: "",
+        state: "unavailable",
+        note: "The sign-in for this account expired or was revoked. Reconnect it in Composio.",
+      },
+      {
+        source: "linear",
+        account: "Linear",
+        name: "Linear",
+        reads: "",
+        state: "off",
+        note: "Add your Composio Linear connection.",
+      },
+    ]);
+  using _bridge = stubGlobal("desktopBridge", {
+    getMissionControl: async () => ({
+      configured: true,
+      fetchedAt: null,
+      mailboxes: [],
+      items: [],
+      sources: [],
+      context: null,
+      nextCursor: null,
+    }),
+    getMissionControlAgentActivity: async () => ({ checkedAt: null, rows: [], sources: [] }),
+    getClientSettings: async () => null,
+    getLocalEnvironmentEnabled: () => false,
+    getLocalEnvironmentBootstraps: () => [],
+    getMissionControlConnectors,
+  } satisfies Partial<DesktopBridge>);
+  await using screen = await render(<MissionControlPage />);
+  await screen.getByRole("combobox", { name: "Mission Control view" }).click();
+  await page.getByRole("option", { name: "Context", exact: true }).click();
+
+  const list = screen.getByRole("region", { name: "Context connectors" });
+  await expect.element(list.getByText("1 of 3 connectors are feeding context")).toBeVisible();
+  await expect.element(list.getByText("me@example.com")).toBeVisible();
+  await expect.element(list.getByText("Feeding context", { exact: true })).toBeVisible();
+  await expect.element(list.getByText("Not answering")).toBeVisible();
+  await expect.element(list.getByText("Reconnect it in Composio.", { exact: false })).toBeVisible();
+  await expect.element(list.getByText("Not set up")).toBeVisible();
+  await expect.element(list.getByText("Add your Composio Linear connection.")).toBeVisible();
+
+  await list.getByRole("button", { name: "Check again" }).click();
+  await vi.waitFor(() => expect(getMissionControlConnectors).toHaveBeenCalledTimes(2));
+});
