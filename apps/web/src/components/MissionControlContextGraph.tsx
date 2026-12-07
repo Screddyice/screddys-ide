@@ -10,6 +10,7 @@ import {
   type ContextGraph,
   type ContextGraphInput,
   type ContextNode,
+  iconEdgeOffset,
   stepHoverLevels,
 } from "./MissionControlContextGraph.logic";
 import {
@@ -143,16 +144,93 @@ function drawGraph(
 
   const projected = graph.nodes.map((node) => project(node, view, centre, radius));
   context.lineWidth = Math.max(1, size / 600);
+  const hubIndex = graph.nodes.findIndex((node) => node.tier === 0);
+  const hub = hubIndex < 0 ? null : projected[hubIndex]!;
+  const hubLogo = BLURT_LOGO?.complete && BLURT_LOGO.naturalWidth > 0;
+  // Half the logo tile's side: where a strand meets the icon's edge.
+  const hubHalf = hub
+    ? size *
+      NODE_SIZE[0] *
+      (0.75 + hub.depth * 0.5) *
+      (1 + 0.6 * easeOut(hoverLevels.get(hubIndex) ?? 0)) *
+      LOGO_SCALE *
+      (1 - 2 * LOGO_TILE_INSET)
+    : 0;
+  const ports: { x: number; y: number; alpha: number }[] = [];
+  const tethered = new Set<number>();
+  const strands: { index: number; alpha: number }[] = [];
+  // A strand leaves the icon's edge and bows around the sphere's axis, so the whole set swirls as
+  // the map turns instead of meeting in a point hidden behind the icon.
+  const strand = (index: number, alpha: number) => {
+    const node = graph.nodes[index]!;
+    const to = projected[index]!;
+    const bend = project(
+      { x: node.x * 0.5 - node.z * 0.32, y: node.y * 0.5, z: node.z * 0.5 + node.x * 0.32 },
+      view,
+      centre,
+      radius,
+    );
+    const [ox, oy] = iconEdgeOffset(bend.sx - hub!.sx, bend.sy - hub!.sy, hubLogo ? hubHalf : 0);
+    const [x, y] = [hub!.sx + ox, hub!.sy + oy];
+    const fade = context.createLinearGradient(x, y, to.sx, to.sy);
+    fade.addColorStop(0, `rgba(236, 254, 250, ${Math.min(1, alpha + 0.35)})`);
+    fade.addColorStop(0.3, `rgba(${GREEN}, ${alpha})`);
+    fade.addColorStop(1, `rgba(${GREEN}, ${alpha * 0.75})`);
+    context.strokeStyle = fade;
+    context.beginPath();
+    context.moveTo(x, y);
+    context.quadraticCurveTo(bend.sx, bend.sy, to.sx, to.sy);
+    context.stroke();
+    if (hubLogo) ports.push({ x, y, alpha: Math.min(1, alpha + 0.2) });
+  };
   for (const [a, b] of graph.edges) {
     const from = projected[a]!;
     const to = projected[b]!;
     const lit = hovered !== null && (a === hovered || b === hovered);
     const alpha = lit ? 1 : 0.26 + 0.6 * Math.min(from.depth, to.depth);
+    if (hub && (a === hubIndex || b === hubIndex)) {
+      const other = a === hubIndex ? b : a;
+      tethered.add(other);
+      strands.push({ index: other, alpha });
+      continue;
+    }
     context.strokeStyle = `rgba(${GREEN}, ${alpha})`;
     context.beginPath();
     context.moveTo(from.sx, from.sy);
     context.lineTo(to.sx, to.sy);
     context.stroke();
+  }
+  // Named nodes with no direct edge to the centre still hang from the icon, on a fainter strand.
+  if (hub) {
+    graph.nodes.forEach((node, index) => {
+      if (node.tier === 0 || node.tier === 3 || tethered.has(index)) return;
+      strands.push({
+        index,
+        alpha: index === hovered ? 0.95 : 0.16 + 0.4 * projected[index]!.depth,
+      });
+    });
+    if (hubLogo) {
+      // Lines that only pass by fade out around the icon, so everything touching it is attached.
+      const clear = context.createRadialGradient(
+        hub.sx,
+        hub.sy,
+        hubHalf,
+        hub.sx,
+        hub.sy,
+        hubHalf * 3.4,
+      );
+      clear.addColorStop(0, "rgba(0, 0, 0, 0.92)");
+      clear.addColorStop(1, "rgba(0, 0, 0, 0)");
+      context.globalCompositeOperation = "destination-out";
+      context.fillStyle = clear;
+      context.beginPath();
+      context.arc(hub.sx, hub.sy, hubHalf * 3.4, 0, Math.PI * 2);
+      context.fill();
+      context.globalCompositeOperation = "source-over";
+    }
+    // Far strands first, so the ones facing you cross over them.
+    strands.sort((a, b) => projected[a.index]!.depth - projected[b.index]!.depth);
+    for (const { index, alpha } of strands) strand(index, alpha);
   }
 
   context.shadowColor = `rgba(${GREEN}, 0.9)`;
@@ -181,6 +259,14 @@ function drawGraph(
     context.arc(point.sx, point.sy, radius, 0, Math.PI * 2);
     context.fill();
   });
+  // Each strand ends in a small lit port on the icon's edge.
+  context.shadowBlur = size * 0.006;
+  for (const port of ports) {
+    context.fillStyle = `rgba(236, 254, 250, ${port.alpha})`;
+    context.beginPath();
+    context.arc(port.x, port.y, Math.max(1.2, size * 0.0028), 0, Math.PI * 2);
+    context.fill();
+  }
   context.shadowBlur = 0;
 
   // Name the topics, projects, agents and sources that face you; records are named on hover.
