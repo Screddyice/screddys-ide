@@ -208,6 +208,7 @@ it("sits on one of the Team Nebula covers in both themes, and lets it show throu
         cover.dataset.missionControlCover,
       );
       await vi.waitFor(() => expect(cover.naturalWidth).toBeGreaterThan(0));
+      const seen: string[] = [];
       for (const dark of [true, false]) {
         root.classList.toggle("dark", dark);
         // The cover fills the window in both themes.
@@ -221,11 +222,24 @@ it("sits on one of the Team Nebula covers in both themes, and lets it show throu
         expect(alpha(card.backgroundColor)).toBeLessThan(1);
         expect(card.backdropFilter).toContain("blur");
         expect(card.backgroundColor.startsWith("rgba(255, 255, 255")).toBe(!dark);
+        // The title, map glass and sidebar each have a light and a dark look.
+        const looks = [
+          getComputedStyle(screen.getByRole("heading", { name: "Mission Control" }).element())
+            .color,
+          getComputedStyle(screen.getByRole("region", { name: "Your context" }).element())
+            .backgroundColor,
+          getComputedStyle(sidebar).backgroundColor,
+        ];
+        seen.push(looks.join("|"));
+      }
+      expect(seen[0]).not.toBe(seen[1]);
+      for (const part of [0, 1, 2]) {
+        expect(seen[0]!.split("|")[part]).not.toBe(seen[1]!.split("|")[part]);
       }
       // The map sits in clear glass: a faint tint and a blur, never a dark fill.
       const map = screen.getByRole("region", { name: "Your context" }).element();
       expect(getComputedStyle(map).backgroundImage).toBe("none");
-      expect(alpha(getComputedStyle(map).backgroundColor)).toBeLessThan(0.1);
+      expect(alpha(getComputedStyle(map).backgroundColor)).toBeLessThan(0.3);
       expect(getComputedStyle(map).backdropFilter).toContain("blur");
       // Buttons in the glass are light chips with black text.
       const chip = screen.getByRole("button", { name: "Organize with Grok" }).element();

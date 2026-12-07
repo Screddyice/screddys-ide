@@ -262,10 +262,10 @@ export function MissionControlPage() {
         className="@container scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto overscroll-contain"
       >
         <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-5 pt-4 pb-10 @sm:px-7 @xl:pt-7">
-          <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-4 border-b border-border pr-chrome-hide-inset pb-5">
+          <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-4 rounded-2xl border border-border bg-card py-3 pr-chrome-hide-inset pl-4">
             <div className="flex min-w-0 items-center gap-3">
               <img src="/icon-192x192.png" alt="" className="size-11 shrink-0 object-contain" />
-              <h1 className="text-2xl leading-tight font-semibold tracking-tight text-white drop-shadow-md @xl:text-3xl">
+              <h1 className="text-2xl leading-tight font-semibold tracking-tight text-foreground @xl:text-3xl">
                 Mission Control
               </h1>
             </div>
