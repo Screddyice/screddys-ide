@@ -1235,7 +1235,39 @@ export const MissionControlConnectorSchema = Schema.Struct({
   /** "off" means it has not been set up on this Mac. */
   state: Schema.Literals(["ready", "partial", "unavailable", "off"]),
   note: Schema.String,
+  /** Which form sets it up. "none" follows another connector's setup. */
+  setup: Schema.Literals(["connection", "mailbox", "srcos", "path", "none"]),
 });
+const ConnectorValue = (max: number) => Schema.String.check(Schema.isMaxLength(max));
+/** One connector's setup. Empty values turn the connector off. */
+export const MissionControlConnectorSetupSchema = Schema.Union([
+  Schema.Struct({
+    connector: Schema.Literals(["slack", "linear", "tasks", "nebos"]),
+    connection: ConnectorValue(128),
+  }),
+  Schema.Struct({
+    connector: Schema.Literal("email"),
+    label: ConnectorValue(32),
+    email: ConnectorValue(254),
+    connection: ConnectorValue(128),
+  }),
+  Schema.Struct({
+    connector: Schema.Literal("srcos"),
+    tenant: ConnectorValue(64),
+    credentialFile: ConnectorValue(1024),
+  }),
+  Schema.Struct({
+    connector: Schema.Literals(["context", "health"]),
+    path: ConnectorValue(1024),
+  }),
+]);
+export type MissionControlConnectorSetup = typeof MissionControlConnectorSetupSchema.Type;
+export const MissionControlConnectorSetupResultSchema = Schema.Union([
+  Schema.Struct({ ok: Schema.Literal(true) }),
+  Schema.Struct({ ok: Schema.Literal(false), error: Schema.String }),
+]);
+export type MissionControlConnectorSetupResult =
+  typeof MissionControlConnectorSetupResultSchema.Type;
 export type MissionControlConnector = typeof MissionControlConnectorSchema.Type;
 export const MissionControlConnectorsSchema = Schema.Array(MissionControlConnectorSchema);
 export const MissionControlResponseSchema = Schema.Struct({
@@ -1429,6 +1461,10 @@ export interface DesktopBridge {
   getMissionControl: (request: MissionControlRequest) => Promise<MissionControlResponse>;
   /** Every connector that can feed Mission Control context, set up or not. */
   getMissionControlConnectors?: () => Promise<readonly MissionControlConnector[]>;
+  /** Saves one connector's setup on this Mac. */
+  setMissionControlConnector?: (
+    setup: MissionControlConnectorSetup,
+  ) => Promise<MissionControlConnectorSetupResult>;
   getMissionControlReply: (itemId: string) => Promise<MissionControlReplyPreview>;
   runMissionControlAction: (
     request: MissionControlActionRequest,

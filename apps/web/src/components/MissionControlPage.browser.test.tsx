@@ -174,7 +174,7 @@ it("shows the Jarvis voice view with its panels, and says how to start when ther
   expect(getMissionControl).toHaveBeenCalledWith({ view: "priorities", refresh: false });
 });
 
-it("lists every connector on the Context view with its state, and checks again on request", async () => {
+it("lists every connector on the Context view with its state, and sets them up there", async () => {
   const getMissionControlConnectors = vi
     .fn<NonNullable<DesktopBridge["getMissionControlConnectors"]>>()
     .mockResolvedValue([
@@ -185,6 +185,7 @@ it("lists every connector on the Context view with its state, and checks again o
         reads: "me@example.com",
         state: "ready",
         note: "",
+        setup: "mailbox",
       },
       {
         source: "slack",
@@ -193,6 +194,7 @@ it("lists every connector on the Context view with its state, and checks again o
         reads: "",
         state: "unavailable",
         note: "The sign-in for this account expired or was revoked. Reconnect it in Composio.",
+        setup: "connection",
       },
       {
         source: "linear",
@@ -201,8 +203,13 @@ it("lists every connector on the Context view with its state, and checks again o
         reads: "",
         state: "off",
         note: "Add your Composio Linear connection.",
+        setup: "connection",
       },
     ]);
+  const setMissionControlConnector = vi
+    .fn<NonNullable<DesktopBridge["setMissionControlConnector"]>>()
+    .mockResolvedValueOnce({ ok: false, error: "Enter the Composio connection name." })
+    .mockResolvedValue({ ok: true });
   using _bridge = stubGlobal("desktopBridge", {
     getMissionControl: async () => ({
       configured: true,
@@ -218,6 +225,7 @@ it("lists every connector on the Context view with its state, and checks again o
     getLocalEnvironmentEnabled: () => false,
     getLocalEnvironmentBootstraps: () => [],
     getMissionControlConnectors,
+    setMissionControlConnector,
   } satisfies Partial<DesktopBridge>);
   await using screen = await render(<MissionControlPage />);
   await screen.getByRole("combobox", { name: "Mission Control view" }).click();
@@ -234,4 +242,44 @@ it("lists every connector on the Context view with its state, and checks again o
 
   await list.getByRole("button", { name: "Check again" }).click();
   await vi.waitFor(() => expect(getMissionControlConnectors).toHaveBeenCalledTimes(2));
+
+  // Setting a connector up: a refused value shows why, a saved one rereads the list.
+  await list.getByRole("button", { name: "Set up Linear" }).click();
+  const form = list.getByRole("form", { name: "Set up Linear" });
+  await form.getByLabelText("Composio connection name").fill("bad name");
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect
+    .element(form.getByRole("alert"))
+    .toHaveTextContent("Enter the Composio connection name.");
+  await form.getByLabelText("Composio connection name").fill("linear_work");
+  await form.getByRole("button", { name: "Save" }).click();
+  await vi.waitFor(() => expect(getMissionControlConnectors).toHaveBeenCalledTimes(3));
+  expect(setMissionControlConnector).toHaveBeenLastCalledWith({
+    connector: "linear",
+    connection: "linear_work",
+  });
+
+  // A connector that is set up can be turned off; a mailbox can be added.
+  await list.getByRole("button", { name: "Change Slack" }).click();
+  await list.getByRole("button", { name: "Turn off" }).click();
+  await vi.waitFor(() =>
+    expect(setMissionControlConnector).toHaveBeenLastCalledWith({
+      connector: "slack",
+      connection: "",
+    }),
+  );
+  await list.getByRole("button", { name: "Add a mailbox" }).click();
+  const mailbox = list.getByRole("form", { name: "Set up another mailbox" });
+  await mailbox.getByLabelText("Mailbox name").fill("Home");
+  await mailbox.getByLabelText("Email address").fill("home@example.com");
+  await mailbox.getByLabelText("Composio connection name").fill("gmail_home");
+  await mailbox.getByRole("button", { name: "Save" }).click();
+  await vi.waitFor(() =>
+    expect(setMissionControlConnector).toHaveBeenLastCalledWith({
+      connector: "email",
+      label: "Home",
+      email: "home@example.com",
+      connection: "gmail_home",
+    }),
+  );
 });

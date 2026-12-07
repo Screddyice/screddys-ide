@@ -5,6 +5,7 @@ import { deleteHostAutomation, getHostAutomations } from "./methods/hostAutomati
 import {
   getMissionControl,
   getMissionControlConnectors,
+  setMissionControlConnector,
   getMissionControlReply,
   getMissionControlJevStatus,
   setMissionControlJevKey,
@@ -176,6 +177,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(receiveProviderAuthCallback);
   yield* ipc.handle(getMissionControl);
   yield* ipc.handle(getMissionControlConnectors);
+  yield* ipc.handle(setMissionControlConnector);
   yield* ipc.handle(getMissionControlReply);
   yield* ipc.handle(getMissionControlJevStatus);
   yield* ipc.handle(setMissionControlJevKey);
