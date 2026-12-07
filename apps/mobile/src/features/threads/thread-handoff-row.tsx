@@ -4,7 +4,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   HANDOFF_TRIMMED_SUMMARY_PREFIX,
   handoffCancelFollowUp,
-  pendingHandoffNote,
+  pendingHandoffProgress,
   resolveHandoffEndpoints,
   resolveModelSwitchChange,
   type HandoffEndpoints,
@@ -24,9 +24,10 @@ import type {
   ProviderInstanceId,
   ServerProvider,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
-import { useMemo } from "react";
-import { Pressable, View, type ColorValue } from "react-native";
+import { useEffect, useMemo, useState } from "react";
+import { ActivityIndicator, Pressable, View, type ColorValue } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
@@ -231,10 +232,28 @@ function HandoffPendingActions(props: {
       }
     })();
   };
+  const preparingSince =
+    queuedRun === undefined ? null : DateTime.toEpochMillis(queuedRun.requestedAt);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a one-second timer keeps the elapsed count moving while the transcript prepares
+  useEffect(() => {
+    if (preparingSince === null) return;
+    const timer = setInterval(() => setNowMs(Date.now()), 1_000);
+    return () => clearInterval(timer);
+  }, [preparingSince]);
+  const progress = pendingHandoffProgress(preparingSince, nowMs);
   return (
-    <View className="flex-row items-center justify-center gap-2">
-      <Text className="text-center text-xs text-foreground-muted">
-        {pendingHandoffNote(queuedRun !== undefined)}
+    <View className="flex-row flex-wrap items-center justify-center gap-2">
+      {progress.preparing ? <ActivityIndicator size="small" /> : null}
+      <Text
+        accessibilityLiveRegion="polite"
+        className={
+          progress.slow
+            ? "text-center text-xs text-warning-foreground"
+            : "text-center text-xs text-foreground-muted"
+        }
+      >
+        {progress.note}
       </Text>
       <Pressable
         accessibilityRole="button"
