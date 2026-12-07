@@ -196,7 +196,8 @@ it("sits on one of the Team Nebula covers in both themes, and lets it show throu
   sidebar.dataset.slot = "sidebar-inner";
   sidebar.className = "bg-sidebar";
   document.body.append(sidebar);
-  const alpha = (colour: string) => Number(/\/\s*([\d.]+)\)$/.exec(colour)?.[1] ?? 1);
+  const alpha = (colour: string) =>
+    colour === "rgba(0, 0, 0, 0)" ? 0 : Number(/[/,]\s*([\d.]+)\)$/.exec(colour)?.[1] ?? 1);
   try {
     expect(alpha(getComputedStyle(sidebar).backgroundColor)).toBe(1);
     {
@@ -209,13 +210,15 @@ it("sits on one of the Team Nebula covers in both themes, and lets it show throu
       await vi.waitFor(() => expect(cover.naturalWidth).toBeGreaterThan(0));
       for (const dark of [true, false]) {
         root.classList.toggle("dark", dark);
-        // The cover fills the window in both themes, behind a veil in the theme's colour.
+        // The cover fills the window in both themes.
         expect(getComputedStyle(cover).display).toBe("block");
         expect(cover.getBoundingClientRect().width).toBe(window.innerWidth);
         expect(alpha(getComputedStyle(sidebar).backgroundColor)).toBeLessThan(1);
       }
+      // Nothing is laid over the cover: the map has no fill of its own.
       const map = screen.getByRole("region", { name: "Your context" }).element();
-      expect(getComputedStyle(map).backgroundImage).toContain("0.62");
+      expect(getComputedStyle(map).backgroundImage).toBe("none");
+      expect(alpha(getComputedStyle(map).backgroundColor)).toBe(0);
     }
     // Leaving Mission Control gives the sidebar its solid colour back.
     await vi.waitFor(() => expect(alpha(getComputedStyle(sidebar).backgroundColor)).toBe(1));

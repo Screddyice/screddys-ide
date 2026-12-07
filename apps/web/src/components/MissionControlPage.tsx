@@ -238,17 +238,13 @@ export function MissionControlPage() {
       {...workspaceAreaProps("home", 1, "Mission Control")}
       className="isolate h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
-      {/* The cover fills the whole window, so it also shows through the sidebar and the map. A
-          veil in the theme's own colour keeps light and dark mode readable over a night scene. */}
+      {/* The cover fills the whole window, so it also shows through the sidebar and the map.
+          Nothing is laid over it: cards keep the theme's colours, text set straight on it is white. */}
       <img
         src={coverUrls[cover]}
         alt=""
         data-mission-control-cover={cover}
         className="pointer-events-none fixed inset-0 -z-10 size-full object-cover"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 -z-10 bg-background/70 dark:bg-background/45"
       />
       <WorkspacePageHeader electron className="justify-between">
         <MissionControlTokenBar />
@@ -269,7 +265,7 @@ export function MissionControlPage() {
           <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-4 border-b border-border pr-chrome-hide-inset pb-5">
             <div className="flex min-w-0 items-center gap-3">
               <img src="/icon-192x192.png" alt="" className="size-11 shrink-0 object-contain" />
-              <h1 className="text-2xl leading-tight font-semibold tracking-tight @xl:text-3xl">
+              <h1 className="text-2xl leading-tight font-semibold tracking-tight text-white drop-shadow-md @xl:text-3xl">
                 Mission Control
               </h1>
             </div>
