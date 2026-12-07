@@ -426,3 +426,25 @@ function layout(drafts: readonly Draft[]): ContextNode[] {
     };
   });
 }
+
+/** How long a node takes to grow or settle when the pointer reaches or leaves it. */
+const HOVER_EASE_MS = 180;
+
+/** Moves each node's hover level toward its target and reports whether any is still moving. */
+export function stepHoverLevels(
+  levels: Map<number, number>,
+  hovered: number | null,
+  elapsedMs: number,
+): boolean {
+  if (hovered !== null && !levels.has(hovered)) levels.set(hovered, 0);
+  const step = Math.min(1, elapsedMs / HOVER_EASE_MS);
+  let moving = false;
+  for (const [index, level] of levels) {
+    const target = index === hovered ? 1 : 0;
+    const next = level + Math.sign(target - level) * Math.min(step, Math.abs(target - level));
+    if (next === 0) levels.delete(index);
+    else levels.set(index, next);
+    if (next !== target) moving = true;
+  }
+  return moving;
+}

@@ -4,6 +4,7 @@ import {
   buildContextGraph,
   CONTEXT_LIMITS,
   type ContextGraphInput,
+  stepHoverLevels,
 } from "./MissionControlContextGraph.logic";
 
 const input: ContextGraphInput = {
@@ -122,5 +123,29 @@ describe("buildContextGraph", () => {
     });
     expect(empty.nodes.map((node) => node.id)).toEqual(["you"]);
     expect(empty.summary).toBe("Connecting your context…");
+  });
+});
+
+describe("stepHoverLevels", () => {
+  it("grows a hovered node over several frames, then shrinks it once the pointer leaves", () => {
+    const levels = new Map<number, number>();
+    expect(stepHoverLevels(levels, 3, 16)).toBe(true);
+    const first = levels.get(3)!;
+    expect(first).toBeGreaterThan(0);
+    expect(first).toBeLessThan(0.2);
+    for (let frame = 0; frame < 20; frame += 1) stepHoverLevels(levels, 3, 16);
+    expect(levels.get(3)).toBe(1);
+    expect(stepHoverLevels(levels, 3, 16)).toBe(false);
+
+    // The pointer moves to node 5: 3 eases out while 5 eases in.
+    expect(stepHoverLevels(levels, 5, 16)).toBe(true);
+    expect(levels.get(3)!).toBeLessThan(1);
+    expect(levels.get(5)!).toBeGreaterThan(0);
+    for (let frame = 0; frame < 20; frame += 1) stepHoverLevels(levels, 5, 16);
+    expect([...levels]).toEqual([[5, 1]]);
+  });
+
+  it("is still when nothing is hovered", () => {
+    expect(stepHoverLevels(new Map(), null, 16)).toBe(false);
   });
 });

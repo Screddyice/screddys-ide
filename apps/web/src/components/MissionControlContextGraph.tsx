@@ -10,6 +10,7 @@ import {
   type ContextGraph,
   type ContextGraphInput,
   type ContextNode,
+  stepHoverLevels,
 } from "./MissionControlContextGraph.logic";
 import {
   type ContextOrganizeProject,
@@ -39,6 +40,40 @@ const NODE_SIZE = [0.02, 0.011, 0.0075, 0.0045] as const;
 const BLURT_LOGO =
   typeof Image === "undefined" ? null : Object.assign(new Image(), { src: blurtLogoUrl });
 const LOGO_SCALE = 1.8;
+// The logo file has a clear margin around its tile; these place the glass over the tile itself.
+const LOGO_TILE_INSET = 8 / 192;
+const LOGO_TILE_CORNER = 0.2;
+/** The logo at full strength under glass: a gloss across the top, with no outline. */
+function drawGlassLogo(
+  context: CanvasRenderingContext2D,
+  logo: HTMLImageElement,
+  x: number,
+  y: number,
+  side: number,
+) {
+  context.save();
+  context.drawImage(logo, x, y, side, side);
+  context.shadowBlur = 0;
+  const inset = side * LOGO_TILE_INSET;
+  const tile = side - inset * 2;
+  const left = x + inset;
+  const top = y + inset;
+  context.beginPath();
+  context.roundRect(left, top, tile, tile, tile * LOGO_TILE_CORNER);
+  context.save();
+  context.clip();
+  // The gloss: light falling on the upper half, fading before the middle.
+  const gloss = context.createLinearGradient(0, top, 0, top + tile * 0.55);
+  gloss.addColorStop(0, "rgba(255, 255, 255, 0.42)");
+  gloss.addColorStop(0.5, "rgba(255, 255, 255, 0.12)");
+  gloss.addColorStop(1, "rgba(255, 255, 255, 0)");
+  context.fillStyle = gloss;
+  context.beginPath();
+  context.ellipse(left + tile / 2, top, tile * 0.85, tile * 0.52, 0, 0, Math.PI * 2);
+  context.fill();
+  context.restore();
+  context.restore();
+}
 
 type Projected = { readonly sx: number; readonly sy: number; readonly depth: number };
 type View = { yaw: number; pitch: number; zoom: number };
@@ -63,6 +98,10 @@ function project(
   return { sx: centre + x * scale, sy: centre + y * scale, depth: (z + 1) / 2 };
 }
 
+function easeOut(level: number): number {
+  return 1 - (1 - level) ** 3;
+}
+
 /** Draws one still frame and returns where each real node landed, for hit testing. */
 function drawGraph(
   context: CanvasRenderingContext2D,
@@ -70,6 +109,7 @@ function drawGraph(
   graph: ContextGraph,
   view: View,
   hovered: number | null,
+  hoverLevels: ReadonlyMap<number, number>,
 ): Projected[] {
   const centre = size / 2;
   const radius = size * 0.52 * view.zoom;
@@ -119,11 +159,19 @@ function drawGraph(
   graph.nodes.forEach((node, index) => {
     const point = projected[index]!;
     const dot =
-      size * NODE_SIZE[node.tier] * (0.75 + point.depth * 0.5) * (index === hovered ? 1.6 : 1);
+      size *
+      NODE_SIZE[node.tier] *
+      (0.75 + point.depth * 0.5) *
+      (1 + 0.6 * easeOut(hoverLevels.get(index) ?? 0));
     const logo =
       node.tier === 0 && BLURT_LOGO?.complete && BLURT_LOGO.naturalWidth > 0 ? BLURT_LOGO : null;
     const radius = logo ? dot * LOGO_SCALE : dot;
     context.shadowBlur = dot * 4;
+    if (logo) {
+      // The logo keeps its own shape, a square with rounded corners, and the node's glow.
+      drawGlassLogo(context, logo, point.sx - radius, point.sy - radius, radius * 2);
+      return;
+    }
     // The pale dot also stands in for the logo until it has loaded.
     context.fillStyle =
       node.tier === 0 || index === hovered
@@ -132,13 +180,6 @@ function drawGraph(
     context.beginPath();
     context.arc(point.sx, point.sy, radius, 0, Math.PI * 2);
     context.fill();
-    if (!logo) return;
-    // The logo is a square tile, so it is cut to the round node it replaces.
-    context.save();
-    context.shadowBlur = 0;
-    context.clip();
-    context.drawImage(logo, point.sx - radius, point.sy - radius, radius * 2, radius * 2);
-    context.restore();
   });
   context.shadowBlur = 0;
 
@@ -229,6 +270,7 @@ export function MissionControlContextGraph({
     tween: 0,
     graph,
     hovered: null as number | null,
+    hoverLevels: new Map<number, number>(),
     projected: [] as Projected[],
     drag: null as { x: number; y: number; yaw: number; pitch: number; moved: boolean } | null,
     redraw: () => {},
@@ -246,11 +288,25 @@ export function MissionControlContextGraph({
     const focusAt = current.nodes.findIndex((node) => node.id === shared.focusId);
     shared.focus = focusAt < 0 ? null : focusAt;
     shared.hovered = shared.focus;
+    shared.hoverLevels.clear();
     let size = 0;
     let frame = 0;
-    const paint = () => {
+    let paintedAt = 0;
+    const paint = (now: number) => {
       frame = 0;
-      shared.projected = drawGraph(context, size, current, shared.view, shared.hovered);
+      // A long gap means the map was idle, so the first frame of a hover takes one normal step.
+      const elapsed = Math.min(32, now - paintedAt);
+      paintedAt = now;
+      const moving = stepHoverLevels(shared.hoverLevels, shared.hovered, elapsed);
+      shared.projected = drawGraph(
+        context,
+        size,
+        current,
+        shared.view,
+        shared.hovered,
+        shared.hoverLevels,
+      );
+      if (moving) redraw();
     };
     const redraw = () => {
       if (frame === 0) frame = requestAnimationFrame(paint);
