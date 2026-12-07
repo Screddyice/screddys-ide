@@ -1472,6 +1472,22 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     0 12px 40px rgb(0 0 0 / 0.25);
 }
 
+/* Buttons inside the map's glass are light chips, so their text is black in both themes. */
+.mission-control-glass [data-slot="button"]:not(.bg-card *) {
+  background-color: rgb(255 255 255 / 0.72);
+  border-color: rgb(255 255 255 / 0.7);
+  color: rgb(17 17 17);
+}
+
+.mission-control-glass [data-slot="button"]:not(.bg-card *):hover {
+  background-color: rgb(255 255 255 / 0.88);
+}
+
+.mission-control-glass [data-slot="button"]:not(.bg-card *)[aria-pressed="true"] {
+  background-color: rgb(255 255 255 / 0.95);
+  box-shadow: 0 0 0 2px var(--primary);
+}
+
 /* Mission Control's cards over the cover: light glass in light theme, grey glass in dark. */
 :root[data-mission-control-cover-open] [data-slot="sidebar-inset"] .bg-card {
   background-color: rgb(255 255 255 / 0.62);

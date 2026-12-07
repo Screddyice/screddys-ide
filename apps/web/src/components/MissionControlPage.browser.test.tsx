@@ -227,6 +227,9 @@ it("sits on one of the Team Nebula covers in both themes, and lets it show throu
       expect(getComputedStyle(map).backgroundImage).toBe("none");
       expect(alpha(getComputedStyle(map).backgroundColor)).toBeLessThan(0.1);
       expect(getComputedStyle(map).backdropFilter).toContain("blur");
+      // Buttons in the glass are light chips with black text.
+      const chip = screen.getByRole("button", { name: "Organize with Grok" }).element();
+      expect(getComputedStyle(chip).color).toBe("rgb(17, 17, 17)");
     }
     // Leaving Mission Control gives the sidebar its solid colour back.
     await vi.waitFor(() => expect(alpha(getComputedStyle(sidebar).backgroundColor)).toBe(1));
