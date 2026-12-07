@@ -43,7 +43,7 @@ const LOGO_SCALE = 1.8;
 // The logo file has a clear margin around its tile; these place the glass over the tile itself.
 const LOGO_TILE_INSET = 8 / 192;
 const LOGO_TILE_CORNER = 0.2;
-/** The logo as a pane of glass: see-through, lit from the top left, with a thin bright edge. */
+/** The logo at full strength under glass: a gloss across the top and a bright rim that catches light. */
 function drawGlassLogo(
   context: CanvasRenderingContext2D,
   logo: HTMLImageElement,
@@ -52,22 +52,42 @@ function drawGlassLogo(
   side: number,
 ) {
   context.save();
-  context.globalAlpha = 0.78;
   context.drawImage(logo, x, y, side, side);
   context.shadowBlur = 0;
   const inset = side * LOGO_TILE_INSET;
   const tile = side - inset * 2;
+  const left = x + inset;
+  const top = y + inset;
   context.beginPath();
-  context.roundRect(x + inset, y + inset, tile, tile, tile * LOGO_TILE_CORNER);
-  const sheen = context.createLinearGradient(x, y, x + side * 0.7, y + side);
-  sheen.addColorStop(0, "rgba(255, 255, 255, 0.34)");
-  sheen.addColorStop(0.45, "rgba(255, 255, 255, 0.05)");
-  sheen.addColorStop(1, `rgba(${GREEN}, 0.16)`);
-  context.globalAlpha = 1;
-  context.fillStyle = sheen;
+  context.roundRect(left, top, tile, tile, tile * LOGO_TILE_CORNER);
+  context.save();
+  context.clip();
+  // The gloss: light falling on the upper half, fading before the middle.
+  const gloss = context.createLinearGradient(0, top, 0, top + tile * 0.55);
+  gloss.addColorStop(0, "rgba(255, 255, 255, 0.42)");
+  gloss.addColorStop(0.5, "rgba(255, 255, 255, 0.12)");
+  gloss.addColorStop(1, "rgba(255, 255, 255, 0)");
+  context.fillStyle = gloss;
+  context.beginPath();
+  context.ellipse(left + tile / 2, top, tile * 0.85, tile * 0.52, 0, 0, Math.PI * 2);
   context.fill();
-  context.lineWidth = Math.max(1, side / 48);
-  context.strokeStyle = "rgba(236, 254, 250, 0.38)";
+  // A faint lift along the bottom edge, where glass gathers light.
+  const lift = context.createLinearGradient(0, top + tile * 0.8, 0, top + tile);
+  lift.addColorStop(0, "rgba(255, 255, 255, 0)");
+  lift.addColorStop(1, "rgba(255, 255, 255, 0.16)");
+  context.fillStyle = lift;
+  context.fillRect(left, top + tile * 0.8, tile, tile * 0.2);
+  context.restore();
+  // The rim is brightest at the top left and bottom right, like a bevelled edge.
+  const rim = context.createLinearGradient(left, top, left + tile, top + tile);
+  rim.addColorStop(0, "rgba(255, 255, 255, 0.85)");
+  rim.addColorStop(0.35, "rgba(255, 255, 255, 0.18)");
+  rim.addColorStop(0.65, "rgba(255, 255, 255, 0.12)");
+  rim.addColorStop(1, "rgba(255, 255, 255, 0.55)");
+  context.lineWidth = Math.max(1, side / 40);
+  context.strokeStyle = rim;
+  context.beginPath();
+  context.roundRect(left, top, tile, tile, tile * LOGO_TILE_CORNER);
   context.stroke();
   context.restore();
 }
