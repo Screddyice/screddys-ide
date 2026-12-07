@@ -269,6 +269,10 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     ipcRenderer.invoke(IpcChannels.SET_MISSION_CONTROL_JEV_KEY_CHANNEL, key),
   getMissionControl: (request) =>
     ipcRenderer.invoke(IpcChannels.GET_MISSION_CONTROL_CHANNEL, request),
+  getMissionControlConnectors: () =>
+    ipcRenderer.invoke(IpcChannels.GET_MISSION_CONTROL_CONNECTORS_CHANNEL),
+  setMissionControlConnector: (setup) =>
+    ipcRenderer.invoke(IpcChannels.SET_MISSION_CONTROL_CONNECTOR_CHANNEL, setup),
   getMissionControlReply: (itemId) =>
     ipcRenderer.invoke(IpcChannels.GET_MISSION_CONTROL_REPLY_CHANNEL, itemId),
   runMissionControlAction: (request) =>
@@ -280,6 +284,20 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   turnBlurtVoice: (input) => ipcRenderer.invoke(IpcChannels.TURN_BLURT_VOICE_CHANNEL, input),
   stopBlurtVoice: (id: string) => ipcRenderer.invoke(IpcChannels.STOP_BLURT_VOICE_CHANNEL, id),
   closeBlurtVoice: (id: string) => ipcRenderer.invoke(IpcChannels.CLOSE_BLURT_VOICE_CHANNEL, id),
+  openBlurtModeHandoff: (id: string) =>
+    ipcRenderer.invoke(IpcChannels.OPEN_BLURT_MODE_HANDOFF_CHANNEL, id),
+  turnBlurtModeHandoff: (input) =>
+    ipcRenderer.invoke(IpcChannels.TURN_BLURT_MODE_HANDOFF_CHANNEL, input),
+  closeBlurtModeHandoff: (id: string) =>
+    ipcRenderer.invoke(IpcChannels.CLOSE_BLURT_MODE_HANDOFF_CHANNEL, id),
+  // Turning Blurt mode on starts its microphone, so it needs a click in the IDE.
+  switchBlurtMode: (on?: boolean, fromShortcut = false) =>
+    on === true && !navigator.userActivation.isActive && !fromShortcut
+      ? Promise.resolve({ error: "Turn on Blurt mode from the IDE." })
+      : ipcRenderer.invoke(IpcChannels.SWITCH_BLURT_MODE_CHANNEL, {
+          ...(on === undefined ? {} : { on }),
+          fromShortcut,
+        }),
   getBlurtDictationStatus: () => ipcRenderer.invoke(IpcChannels.GET_BLURT_DICTATION_STATUS_CHANNEL),
   readMedia: (url: string) => ipcRenderer.invoke(IpcChannels.READ_MEDIA_CHANNEL, url),
   checkSystemPermission: (pane: string) =>

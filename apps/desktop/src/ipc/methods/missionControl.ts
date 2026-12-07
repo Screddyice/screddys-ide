@@ -6,6 +6,10 @@ import {
   MissionControlHandoffBatchSchema,
   MissionControlHandoffSchema,
   MissionControlResponseSchema,
+  MissionControlConnectorsSchema,
+  MissionControlConnectorSetupSchema,
+  MissionControlConnectorSetupResultSchema,
+  type MissionControlConnector,
   MissionControlActionItemIdSchema,
   MissionControlActionRequestSchema,
   MissionControlActionResultSchema,
@@ -36,6 +40,9 @@ import {
 import {
   bindingsAt,
   connector,
+  connectorCatalog,
+  saveConnectorSetup,
+  sourceHints,
   readLinear,
   readMail,
   readNebos,
@@ -117,6 +124,8 @@ async function readPriorities(
   request: Extract<MissionControlRequest, { view: "priorities" }>,
   now: number,
   openRouter?: JevDecider,
+  // The connector list only needs each source's state, so it skips the scoring pass.
+  scored = true,
 ): Promise<MissionControlResponse> {
   const bindings = await bindingsAt(baseDir);
   if (!bindings) return empty;
@@ -249,7 +258,9 @@ async function readPriorities(
   );
   const jev =
     openRouter ?? (bindings.jevCommand ? launcherJev(home, bindings.jevCommand) : undefined);
-  const scores = await scoreMissionControlPriorities(items, today, now, jev);
+  const scores = scored
+    ? await scoreMissionControlPriorities(items, today, now, jev)
+    : new Map<string, number>();
   return {
     configured: true,
     fetchedAt: DateTime.formatIso(
@@ -294,6 +305,64 @@ export async function readMissionControl(
     sources: [sourceStatus("email", account.label, outcome)],
   };
 }
+
+/** Every connector with its live state; one that is not set up reads "off" and says what it needs. */
+export async function readMissionControlConnectors(
+  home: string,
+  baseDir: string,
+  now: number,
+): Promise<MissionControlConnector[]> {
+  const catalog = connectorCatalog(await bindingsAt(baseDir));
+  const { sources } = catalog.some(({ enabled }) => enabled)
+    ? await readPriorities(
+        home,
+        baseDir,
+        { view: "priorities", refresh: false },
+        now,
+        undefined,
+        false,
+      )
+    : empty;
+  return catalog.map(({ enabled, needs, ...row }) => {
+    if (!enabled) return { ...row, state: "off" as const, note: needs };
+    const status = sources.find(
+      (entry) => entry.source === row.source && entry.account === row.account,
+    );
+    return {
+      ...row,
+      state: status?.state ?? ("unavailable" as const),
+      note: status ? status.detail : sourceHints.unknown,
+    };
+  });
+}
+
+export const getMissionControlConnectors = makeIpcMethod({
+  channel: IpcChannels.GET_MISSION_CONTROL_CONNECTORS_CHANNEL,
+  payload: Schema.Void,
+  result: MissionControlConnectorsSchema,
+  handler: Effect.fn("desktop.ipc.missionControl.connectors")(function* () {
+    const environment = yield* DesktopEnvironment.DesktopEnvironment;
+    // The trusted main-frame guard also applies. Personal data is never available to remote clients.
+    if (!environment.isPackaged || environment.platform !== "darwin") return [];
+    const now = yield* Clock.currentTimeMillis;
+    return yield* Effect.promise(() =>
+      readMissionControlConnectors(environment.homeDirectory, environment.baseDir, now),
+    );
+  }),
+});
+
+export const setMissionControlConnector = makeIpcMethod({
+  channel: IpcChannels.SET_MISSION_CONTROL_CONNECTOR_CHANNEL,
+  payload: MissionControlConnectorSetupSchema,
+  result: MissionControlConnectorSetupResultSchema,
+  handler: Effect.fn("desktop.ipc.missionControl.setConnector")(function* (setup) {
+    const environment = yield* DesktopEnvironment.DesktopEnvironment;
+    if (!environment.isPackaged || environment.platform !== "darwin") {
+      return { ok: false as const, error: "Connectors are set up in the local Screddy app." };
+    }
+    return yield* Effect.promise(() => saveConnectorSetup(environment.baseDir, setup));
+  }),
+});
 
 export const getMissionControl = makeIpcMethod({
   channel: IpcChannels.GET_MISSION_CONTROL_CHANNEL,

@@ -6,10 +6,13 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 
 import {
+  contextBlurtModeStatus,
   buildContextGraph,
   type ContextGraph,
   type ContextGraphInput,
   type ContextNode,
+  iconEdgeOffset,
+  stepHoverLevels,
 } from "./MissionControlContextGraph.logic";
 import {
   type ContextOrganizeProject,
@@ -24,8 +27,7 @@ import {
   contextVoiceTurn,
   facingView,
 } from "./MissionControlContextTopics.logic";
-import { phaseLabel } from "./chat/useBlurtVoiceSession";
-import { useAssistantVoice } from "./voice/useAssistantVoice";
+import { useAssistantBlurtMode } from "./voice/useAssistantVoice";
 import { buildCoreGraph } from "./voice/jarvisCoreGeometry";
 
 // Screddy's green, as on the Jarvis core.
@@ -39,6 +41,40 @@ const NODE_SIZE = [0.02, 0.011, 0.0075, 0.0045] as const;
 const BLURT_LOGO =
   typeof Image === "undefined" ? null : Object.assign(new Image(), { src: blurtLogoUrl });
 const LOGO_SCALE = 1.8;
+// The logo file has a clear margin around its tile; these place the glass over the tile itself.
+const LOGO_TILE_INSET = 8 / 192;
+const LOGO_TILE_CORNER = 0.2;
+/** The logo at full strength under glass: a gloss across the top, with no outline. */
+function drawGlassLogo(
+  context: CanvasRenderingContext2D,
+  logo: HTMLImageElement,
+  x: number,
+  y: number,
+  side: number,
+) {
+  context.save();
+  context.drawImage(logo, x, y, side, side);
+  context.shadowBlur = 0;
+  const inset = side * LOGO_TILE_INSET;
+  const tile = side - inset * 2;
+  const left = x + inset;
+  const top = y + inset;
+  context.beginPath();
+  context.roundRect(left, top, tile, tile, tile * LOGO_TILE_CORNER);
+  context.save();
+  context.clip();
+  // The gloss: light falling on the upper half, fading before the middle.
+  const gloss = context.createLinearGradient(0, top, 0, top + tile * 0.55);
+  gloss.addColorStop(0, "rgba(255, 255, 255, 0.42)");
+  gloss.addColorStop(0.5, "rgba(255, 255, 255, 0.12)");
+  gloss.addColorStop(1, "rgba(255, 255, 255, 0)");
+  context.fillStyle = gloss;
+  context.beginPath();
+  context.ellipse(left + tile / 2, top, tile * 0.85, tile * 0.52, 0, 0, Math.PI * 2);
+  context.fill();
+  context.restore();
+  context.restore();
+}
 
 type Projected = { readonly sx: number; readonly sy: number; readonly depth: number };
 type View = { yaw: number; pitch: number; zoom: number };
@@ -63,6 +99,10 @@ function project(
   return { sx: centre + x * scale, sy: centre + y * scale, depth: (z + 1) / 2 };
 }
 
+function easeOut(level: number): number {
+  return 1 - (1 - level) ** 3;
+}
+
 /** Draws one still frame and returns where each real node landed, for hit testing. */
 function drawGraph(
   context: CanvasRenderingContext2D,
@@ -70,6 +110,7 @@ function drawGraph(
   graph: ContextGraph,
   view: View,
   hovered: number | null,
+  hoverLevels: ReadonlyMap<number, number>,
 ): Projected[] {
   const centre = size / 2;
   const radius = size * 0.52 * view.zoom;
@@ -96,27 +137,112 @@ function drawGraph(
 
   const projected = graph.nodes.map((node) => project(node, view, centre, radius));
   context.lineWidth = Math.max(1, size / 600);
+  const hubIndex = graph.nodes.findIndex((node) => node.tier === 0);
+  const hub = hubIndex < 0 ? null : projected[hubIndex]!;
+  const hubLogo = BLURT_LOGO?.complete && BLURT_LOGO.naturalWidth > 0;
+  // Half the logo tile's side: where a strand meets the icon's edge.
+  const hubHalf = hub
+    ? size *
+      NODE_SIZE[0] *
+      (0.75 + hub.depth * 0.5) *
+      (1 + 0.6 * easeOut(hoverLevels.get(hubIndex) ?? 0)) *
+      LOGO_SCALE *
+      (1 - 2 * LOGO_TILE_INSET)
+    : 0;
+  const ports: { x: number; y: number; alpha: number }[] = [];
+  const tethered = new Set<number>();
+  const strands: { index: number; alpha: number }[] = [];
+  // A strand leaves the icon's edge and bows around the sphere's axis, so the whole set swirls as
+  // the map turns instead of meeting in a point hidden behind the icon.
+  const strand = (index: number, alpha: number) => {
+    const node = graph.nodes[index]!;
+    const to = projected[index]!;
+    const bend = project(
+      { x: node.x * 0.5 - node.z * 0.32, y: node.y * 0.5, z: node.z * 0.5 + node.x * 0.32 },
+      view,
+      centre,
+      radius,
+    );
+    const [ox, oy] = iconEdgeOffset(bend.sx - hub!.sx, bend.sy - hub!.sy, hubLogo ? hubHalf : 0);
+    const [x, y] = [hub!.sx + ox, hub!.sy + oy];
+    const fade = context.createLinearGradient(x, y, to.sx, to.sy);
+    fade.addColorStop(0, `rgba(236, 254, 250, ${Math.min(1, alpha + 0.35)})`);
+    fade.addColorStop(0.3, `rgba(${GREEN}, ${alpha})`);
+    fade.addColorStop(1, `rgba(${GREEN}, ${alpha * 0.75})`);
+    context.strokeStyle = fade;
+    context.beginPath();
+    context.moveTo(x, y);
+    context.quadraticCurveTo(bend.sx, bend.sy, to.sx, to.sy);
+    context.stroke();
+    if (hubLogo) ports.push({ x, y, alpha: Math.min(1, alpha + 0.2) });
+  };
   for (const [a, b] of graph.edges) {
     const from = projected[a]!;
     const to = projected[b]!;
     const lit = hovered !== null && (a === hovered || b === hovered);
     const alpha = lit ? 1 : 0.26 + 0.6 * Math.min(from.depth, to.depth);
+    if (hub && (a === hubIndex || b === hubIndex)) {
+      const other = a === hubIndex ? b : a;
+      tethered.add(other);
+      strands.push({ index: other, alpha });
+      continue;
+    }
     context.strokeStyle = `rgba(${GREEN}, ${alpha})`;
     context.beginPath();
     context.moveTo(from.sx, from.sy);
     context.lineTo(to.sx, to.sy);
     context.stroke();
   }
+  // Named nodes with no direct edge to the centre still hang from the icon, on a fainter strand.
+  if (hub) {
+    graph.nodes.forEach((node, index) => {
+      if (node.tier === 0 || node.tier === 3 || tethered.has(index)) return;
+      strands.push({
+        index,
+        alpha: index === hovered ? 0.95 : 0.16 + 0.4 * projected[index]!.depth,
+      });
+    });
+    if (hubLogo) {
+      // Lines that only pass by fade out around the icon, so everything touching it is attached.
+      const clear = context.createRadialGradient(
+        hub.sx,
+        hub.sy,
+        hubHalf,
+        hub.sx,
+        hub.sy,
+        hubHalf * 3.4,
+      );
+      clear.addColorStop(0, "rgba(0, 0, 0, 0.92)");
+      clear.addColorStop(1, "rgba(0, 0, 0, 0)");
+      context.globalCompositeOperation = "destination-out";
+      context.fillStyle = clear;
+      context.beginPath();
+      context.arc(hub.sx, hub.sy, hubHalf * 3.4, 0, Math.PI * 2);
+      context.fill();
+      context.globalCompositeOperation = "source-over";
+    }
+    // Far strands first, so the ones facing you cross over them.
+    strands.sort((a, b) => projected[a.index]!.depth - projected[b.index]!.depth);
+    for (const { index, alpha } of strands) strand(index, alpha);
+  }
 
   context.shadowColor = `rgba(${GREEN}, 0.9)`;
   graph.nodes.forEach((node, index) => {
     const point = projected[index]!;
     const dot =
-      size * NODE_SIZE[node.tier] * (0.75 + point.depth * 0.5) * (index === hovered ? 1.6 : 1);
+      size *
+      NODE_SIZE[node.tier] *
+      (0.75 + point.depth * 0.5) *
+      (1 + 0.6 * easeOut(hoverLevels.get(index) ?? 0));
     const logo =
       node.tier === 0 && BLURT_LOGO?.complete && BLURT_LOGO.naturalWidth > 0 ? BLURT_LOGO : null;
     const radius = logo ? dot * LOGO_SCALE : dot;
     context.shadowBlur = dot * 4;
+    if (logo) {
+      // The logo keeps its own shape, a square with rounded corners, and the node's glow.
+      drawGlassLogo(context, logo, point.sx - radius, point.sy - radius, radius * 2);
+      return;
+    }
     // The pale dot also stands in for the logo until it has loaded.
     context.fillStyle =
       node.tier === 0 || index === hovered
@@ -125,14 +251,15 @@ function drawGraph(
     context.beginPath();
     context.arc(point.sx, point.sy, radius, 0, Math.PI * 2);
     context.fill();
-    if (!logo) return;
-    // The logo is a square tile, so it is cut to the round node it replaces.
-    context.save();
-    context.shadowBlur = 0;
-    context.clip();
-    context.drawImage(logo, point.sx - radius, point.sy - radius, radius * 2, radius * 2);
-    context.restore();
   });
+  // Each strand ends in a small lit port on the icon's edge.
+  context.shadowBlur = size * 0.006;
+  for (const port of ports) {
+    context.fillStyle = `rgba(236, 254, 250, ${port.alpha})`;
+    context.beginPath();
+    context.arc(port.x, port.y, Math.max(1.2, size * 0.0028), 0, Math.PI * 2);
+    context.fill();
+  }
   context.shadowBlur = 0;
 
   // Name the topics, projects, agents and sources that face you; records are named on hover.
@@ -217,8 +344,7 @@ export function MissionControlContextGraph({
   const focusIndex = focusId === null ? -1 : graph.nodes.findIndex((node) => node.id === focusId);
   const detail = focusIndex < 0 ? null : contextTopicDetail(graph, focusIndex);
   const frame = useStableCallback((said: string) => contextVoiceTurn(graph, focusIndex, said));
-  const { voice, availability } = useAssistantVoice({ assistant, assistantStatus, frame });
-  const canToggle = voice.available && (voice.phase !== null || availability.canStart);
+  const { mode } = useAssistantBlurtMode({ assistant, assistantStatus, frame });
   const state = useRef({
     view: { yaw: 0.6, pitch: HOME_PITCH, zoom: 1 } as View,
     focus: null as number | null,
@@ -226,6 +352,7 @@ export function MissionControlContextGraph({
     tween: 0,
     graph,
     hovered: null as number | null,
+    hoverLevels: new Map<number, number>(),
     projected: [] as Projected[],
     drag: null as { x: number; y: number; yaw: number; pitch: number; moved: boolean } | null,
     redraw: () => {},
@@ -243,11 +370,25 @@ export function MissionControlContextGraph({
     const focusAt = current.nodes.findIndex((node) => node.id === shared.focusId);
     shared.focus = focusAt < 0 ? null : focusAt;
     shared.hovered = shared.focus;
+    shared.hoverLevels.clear();
     let size = 0;
     let frame = 0;
-    const paint = () => {
+    let paintedAt = 0;
+    const paint = (now: number) => {
       frame = 0;
-      shared.projected = drawGraph(context, size, current, shared.view, shared.hovered);
+      // A long gap means the map was idle, so the first frame of a hover takes one normal step.
+      const elapsed = Math.min(32, now - paintedAt);
+      paintedAt = now;
+      const moving = stepHoverLevels(shared.hoverLevels, shared.hovered, elapsed);
+      shared.projected = drawGraph(
+        context,
+        size,
+        current,
+        shared.view,
+        shared.hovered,
+        shared.hoverLevels,
+      );
+      if (moving) redraw();
     };
     const redraw = () => {
       if (frame === 0) frame = requestAnimationFrame(paint);
@@ -328,7 +469,7 @@ export function MissionControlContextGraph({
       index === 0 ||
       (index === null && Math.hypot(point.x - centre, point.y - centre) < size * 0.08)
     ) {
-      if (canToggle) voice.toggle(false);
+      if (mode.available) void mode.apply(!mode.on);
       return;
     }
     focusTopic(index);
@@ -402,25 +543,11 @@ export function MissionControlContextGraph({
       />
       <div aria-hidden="true" className="-mt-6 h-9 @xl:h-10" />
       <p
-        role={voice.error ? "alert" : "status"}
+        role={mode.error ? "alert" : "status"}
         className="mission-control-on-scene mt-0.5 font-mono text-2xs tracking-wider text-white/90"
       >
-        {!voice.available
-          ? "Blurt mode needs Blurt on macOS"
-          : voice.phase
-            ? `Blurt mode · ${phaseLabel[voice.phase]} · click the centre to end`
-            : (voice.error ??
-              (availability.canStart ? "Click the centre for Blurt mode" : availability.note))}
+        {contextBlurtModeStatus(mode)}
       </p>
-      {voice.phase === "paused" && availability.canStart ? (
-        <button
-          type="button"
-          className="mt-0.5 font-mono text-2xs tracking-wider text-primary underline-offset-4 hover:underline"
-          onClick={voice.resume}
-        >
-          Resume listening
-        </button>
-      ) : null}
       <p
         aria-live="polite"
         className="mission-control-on-scene mt-1 max-w-full truncate text-center font-mono text-xs tracking-wider text-white"

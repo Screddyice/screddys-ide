@@ -4,6 +4,8 @@ import { getMissionControlAgentActivity } from "./methods/missionControlAgentAct
 import { deleteHostAutomation, getHostAutomations } from "./methods/hostAutomations.ts";
 import {
   getMissionControl,
+  getMissionControlConnectors,
+  setMissionControlConnector,
   getMissionControlReply,
   getMissionControlJevStatus,
   setMissionControlJevKey,
@@ -20,6 +22,12 @@ import {
   closeBlurtVoice,
   getBlurtDictationStatus,
 } from "./methods/blurtVoice.ts";
+import {
+  openBlurtModeHandoff,
+  turnBlurtModeHandoff,
+  closeBlurtModeHandoff,
+  switchBlurtMode,
+} from "./methods/blurtModeHandoff.ts";
 import * as DesktopIpc from "./DesktopIpc.ts";
 import { installTokenUsageMenu } from "./methods/tokenUsage.ts";
 import { installMissionControlSocket } from "./methods/missionControlSocket.ts";
@@ -174,6 +182,8 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(readMedia);
   yield* ipc.handle(receiveProviderAuthCallback);
   yield* ipc.handle(getMissionControl);
+  yield* ipc.handle(getMissionControlConnectors);
+  yield* ipc.handle(setMissionControlConnector);
   yield* ipc.handle(getMissionControlReply);
   yield* ipc.handle(getMissionControlJevStatus);
   yield* ipc.handle(setMissionControlJevKey);
@@ -187,6 +197,10 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(turnBlurtVoice);
   yield* ipc.handle(stopBlurtVoice);
   yield* ipc.handle(closeBlurtVoice);
+  yield* ipc.handle(openBlurtModeHandoff);
+  yield* ipc.handle(turnBlurtModeHandoff);
+  yield* ipc.handle(closeBlurtModeHandoff);
+  yield* ipc.handle(switchBlurtMode);
   yield* ipc.handle(getBlurtDictationStatus);
   yield* ipc.handle(cancelProviderAuthCallback);
   yield* ipc.handle(openSystemSettings);

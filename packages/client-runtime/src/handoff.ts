@@ -32,6 +32,43 @@ export function pendingHandoffNote(queuedForTarget: boolean): string {
     : "The next message carries this conversation over.";
 }
 
+/** Measured handoffs take under 6 seconds, so past this the row says it is running long. */
+const HANDOFF_SLOW_AFTER_MS = 15_000;
+
+export interface PendingHandoffProgress {
+  readonly note: string;
+  /** The transcript is being prepared now, so the row shows a moving bar. */
+  readonly preparing: boolean;
+  readonly slow: boolean;
+}
+
+/**
+ * What the pending handoff row says. `preparingSinceMs` is when the run that carries the
+ * transcript was queued, or null while nothing is being prepared yet.
+ */
+export function pendingHandoffProgress(
+  preparingSinceMs: number | null,
+  nowMs: number,
+): PendingHandoffProgress {
+  if (preparingSinceMs === null) {
+    return { note: pendingHandoffNote(false), preparing: false, slow: false };
+  }
+  const elapsedMs = Number.isNaN(preparingSinceMs) ? 0 : Math.max(0, nowMs - preparingSinceMs);
+  const seconds = Math.floor(elapsedMs / 1000);
+  if (elapsedMs < HANDOFF_SLOW_AFTER_MS) {
+    return {
+      note: `${pendingHandoffNote(true).replace(/\.$/, "")} · ${seconds}s`,
+      preparing: true,
+      slow: false,
+    };
+  }
+  return {
+    note: `Still preparing the transcript after ${seconds}s. This usually takes a few seconds. Skip sends your message without it.`,
+    preparing: true,
+    slow: true,
+  };
+}
+
 /**
  * An in-flight prepare cancels itself. Otherwise the queued run that would start the handoff
  * still needs to be cancelled, or the next turn switches models anyway.

@@ -6225,6 +6225,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             pendingRuntimeRequest: null,
             limitRecovery: sqlShell.limitRecovery,
             snoozedUntil: sqlShell.snoozedUntil,
+            providerInstanceId: sqlShell.providerInstanceId,
           });
         } else assert.isUndefined(candidate);
         assert.isUndefined(candidates.find((row) => row.id === otherThreadId));
@@ -6381,6 +6382,13 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         (yield* store.getLimitRecoveryCandidates(recoveryOptions)).find(
           (row) => row.id === threadId,
         ),
+      );
+      // A saved fallback model surfaces the unarmed thread so the sweep can move it.
+      assert.strictEqual(
+        (yield* store.getLimitRecoveryCandidates({ ...recoveryOptions, fallback: true })).find(
+          (row) => row.id === threadId,
+        )?.providerInstanceId,
+        original.providerInstanceId,
       );
       const reset = DateTime.makeUnsafe(limitItem.failure.resetAt);
       const recovery = {

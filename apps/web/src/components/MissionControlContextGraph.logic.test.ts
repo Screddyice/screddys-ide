@@ -2,8 +2,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildContextGraph,
+  contextBlurtModeStatus,
   CONTEXT_LIMITS,
   type ContextGraphInput,
+  iconEdgeOffset,
+  stepHoverLevels,
 } from "./MissionControlContextGraph.logic";
 
 const input: ContextGraphInput = {
@@ -122,5 +125,65 @@ describe("buildContextGraph", () => {
     });
     expect(empty.nodes.map((node) => node.id)).toEqual(["you"]);
     expect(empty.summary).toBe("Connecting your context…");
+  });
+});
+
+describe("stepHoverLevels", () => {
+  it("grows a hovered node over several frames, then shrinks it once the pointer leaves", () => {
+    const levels = new Map<number, number>();
+    expect(stepHoverLevels(levels, 3, 16)).toBe(true);
+    const first = levels.get(3)!;
+    expect(first).toBeGreaterThan(0);
+    expect(first).toBeLessThan(0.2);
+    for (let frame = 0; frame < 20; frame += 1) stepHoverLevels(levels, 3, 16);
+    expect(levels.get(3)).toBe(1);
+    expect(stepHoverLevels(levels, 3, 16)).toBe(false);
+
+    // The pointer moves to node 5: 3 eases out while 5 eases in.
+    expect(stepHoverLevels(levels, 5, 16)).toBe(true);
+    expect(levels.get(3)!).toBeLessThan(1);
+    expect(levels.get(5)!).toBeGreaterThan(0);
+    for (let frame = 0; frame < 20; frame += 1) stepHoverLevels(levels, 5, 16);
+    expect([...levels]).toEqual([[5, 1]]);
+  });
+
+  it("is still when nothing is hovered", () => {
+    expect(stepHoverLevels(new Map(), null, 16)).toBe(false);
+  });
+});
+
+describe("contextBlurtModeStatus", () => {
+  it("says what a click on the centre does", () => {
+    expect(contextBlurtModeStatus({ available: true, on: false, error: null })).toBe(
+      "Click the centre for Blurt mode",
+    );
+    expect(contextBlurtModeStatus({ available: true, on: true, error: null })).toBe(
+      "Blurt mode is on · click the centre to turn it off",
+    );
+  });
+
+  it("shows why Blurt mode did not switch", () => {
+    expect(
+      contextBlurtModeStatus({ available: true, on: false, error: "Blurt is not running." }),
+    ).toBe("Blurt is not running.");
+    expect(contextBlurtModeStatus({ available: false, on: false, error: null })).toBe(
+      "Blurt mode needs Blurt on macOS",
+    );
+  });
+});
+
+describe("iconEdgeOffset", () => {
+  it("starts a strand on the icon's edge, in the direction it is heading", () => {
+    expect(iconEdgeOffset(100, 0, 10)).toEqual([10, 0]);
+    expect(iconEdgeOffset(0, -40, 10)).toEqual([0, -10]);
+    // A diagonal strand leaves through the corner, not from a circle inside the tile.
+    expect(iconEdgeOffset(-50, 50, 10)).toEqual([-10, 10]);
+    expect(iconEdgeOffset(80, 40, 10)).toEqual([10, 5]);
+  });
+
+  it("never starts past the point the strand is heading for, or without an icon", () => {
+    expect(iconEdgeOffset(4, 2, 10)).toEqual([4, 2]);
+    expect(iconEdgeOffset(0, 0, 10)).toEqual([0, 0]);
+    expect(iconEdgeOffset(30, 0, 0)).toEqual([0, 0]);
   });
 });

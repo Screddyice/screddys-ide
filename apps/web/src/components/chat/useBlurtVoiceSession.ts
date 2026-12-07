@@ -11,15 +11,7 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 export type Phase = "connecting" | "listening" | "waiting" | "speaking" | "paused";
 // Blurt gives up on a silent take after 30 seconds, so this is about five minutes of quiet.
 const MAX_SILENT_TAKES = 10;
-export const phaseLabel = {
-  connecting: "Connecting to Blurt",
-  listening: "Blurt is listening",
-  waiting: "Waiting for the IDE",
-  speaking: "Blurt is speaking",
-  paused: "Blurt is paused",
-} satisfies Record<Phase, string>;
-
-function getReply(
+export function getReply(
   messageId: MessageId,
   runs: readonly OrchestrationV2Run[],
   messages: readonly OrchestrationV2ConversationMessage[],

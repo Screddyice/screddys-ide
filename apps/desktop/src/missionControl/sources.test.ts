@@ -4,7 +4,15 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { expect, it } from "vite-plus/test";
 
-import { connector, readMail, readSlack, sourceHints, sourceStatus } from "./sources.ts";
+import {
+  bindingsAt,
+  connector,
+  readMail,
+  readSlack,
+  saveConnectorSetup,
+  sourceHints,
+  sourceStatus,
+} from "./sources.ts";
 
 it("explains why a source failed with fixed text, never the provider's own message", async () => {
   const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "screddy-composio-test-"));
@@ -123,6 +131,106 @@ it("reads a Composio result file only from that execution's temporary directory"
     });
     await expect(api.action("CUSTOM_NEBOS_LIST_WORKSTREAMS", "outside")).rejects.toThrow(/outside/);
     await expect(api.action("CUSTOM_NEBOS_LIST_WORKSTREAMS", "link")).rejects.toThrow(/outside/);
+  } finally {
+    await NodeFSP.rm(directory, { recursive: true, force: true });
+  }
+});
+
+it("saves one connector's setup, keeps everything else in the file, and reads it back", async () => {
+  const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "screddy-setup-test-"));
+  const file = NodePath.join(directory, "mission-control.json");
+  try {
+    await NodeFSP.writeFile(
+      file,
+      JSON.stringify({
+        linear: "linear_work",
+        futureSetting: { kept: true },
+        mail: [{ label: "Work", email: "me@example.com", selector: "gmail_work" }],
+      }),
+    );
+    expect(
+      await saveConnectorSetup(directory, { connector: "slack", connection: "slack_me" }),
+    ).toEqual({ ok: true });
+    expect(
+      await saveConnectorSetup(directory, {
+        connector: "email",
+        label: "Home",
+        email: "home@example.com",
+        connection: "gmail_home",
+      }),
+    ).toEqual({ ok: true });
+    expect(
+      await saveConnectorSetup(directory, { connector: "context", path: "/fixture/context.md" }),
+    ).toEqual({ ok: true });
+    // An empty value turns a connector off.
+    expect(await saveConnectorSetup(directory, { connector: "linear", connection: "" })).toEqual({
+      ok: true,
+    });
+
+    const saved = JSON.parse(await NodeFSP.readFile(file, "utf8"));
+    expect(saved.futureSetting).toEqual({ kept: true });
+    expect(saved).not.toHaveProperty("linear");
+    expect(await bindingsAt(directory)).toMatchObject({
+      slack: "slack_me",
+      linear: "",
+      contextFile: "/fixture/context.md",
+      mail: [
+        { label: "Work", email: "me@example.com", selector: "gmail_work" },
+        { label: "Home", email: "home@example.com", selector: "gmail_home" },
+      ],
+    });
+    expect((await NodeFSP.stat(file)).mode & 0o777).toBe(0o600);
+    expect(await NodeFSP.readdir(directory)).toEqual(["mission-control.json"]);
+
+    // Removing a mailbox leaves the others.
+    await saveConnectorSetup(directory, {
+      connector: "email",
+      label: "Work",
+      email: "",
+      connection: "",
+    });
+    expect((await bindingsAt(directory))?.mail.map(({ label }) => label)).toEqual(["Home"]);
+  } finally {
+    await NodeFSP.rm(directory, { recursive: true, force: true });
+  }
+});
+
+it("refuses a value Mission Control would ignore, and leaves the file as it was", async () => {
+  const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "screddy-setup-test-"));
+  const file = NodePath.join(directory, "mission-control.json");
+  try {
+    const before = JSON.stringify({ slack: "slack_me" });
+    await NodeFSP.writeFile(file, before);
+    for (const setup of [
+      { connector: "slack", connection: "--flag" },
+      { connector: "nebos", connection: "has spaces" },
+      { connector: "email", label: "Work", email: "not-an-email", connection: "gmail_work" },
+      { connector: "health", path: "relative/server" },
+      { connector: "srcos", tenant: "not-a-tenant", credentialFile: "/fixture/srcos.json" },
+    ] as const) {
+      expect(await saveConnectorSetup(directory, setup)).toMatchObject({ ok: false });
+    }
+    expect(await NodeFSP.readFile(file, "utf8")).toBe(before);
+
+    // A file that is not valid JSON is never overwritten.
+    await NodeFSP.writeFile(file, "{ broken");
+    expect(await saveConnectorSetup(directory, { connector: "slack", connection: "ok" })).toEqual({
+      ok: false,
+      error: "mission-control.json could not be read. Fix or remove the file, then try again.",
+    });
+    expect(await NodeFSP.readFile(file, "utf8")).toBe("{ broken");
+  } finally {
+    await NodeFSP.rm(directory, { recursive: true, force: true });
+  }
+});
+
+it("creates mission-control.json on the first setup", async () => {
+  const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "screddy-setup-test-"));
+  try {
+    expect(
+      await saveConnectorSetup(directory, { connector: "tasks", connection: "tasks_me" }),
+    ).toEqual({ ok: true });
+    expect((await bindingsAt(directory))?.tasks).toBe("tasks_me");
   } finally {
     await NodeFSP.rm(directory, { recursive: true, force: true });
   }

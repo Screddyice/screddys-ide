@@ -53,6 +53,13 @@ export function requestBlurtVoiceShortcut(contents: Electron.WebContents, now: n
   return true;
 }
 
+/** Consumes the one-time permit a fresh Blurt shortcut gave this window. */
+export function consumeBlurtVoiceShortcut(senderId: number, now: number): boolean {
+  const permitted = shortcutSender?.id === senderId && shortcutSender.permittedUntil > now;
+  shortcutSender = undefined;
+  return permitted;
+}
+
 function privateOwned(stats: NodeFS.Stats) {
   return (
     !stats.isSymbolicLink() &&
@@ -64,7 +71,7 @@ function privateOwned(stats: NodeFS.Stats) {
 const blurtSupportPath = (home: string, file: string) =>
   NodePath.join(home, "Library", "Application Support", "blurt", file);
 
-function readBlurtEndpoint() {
+export function readBlurtEndpoint() {
   const file = blurtSupportPath(NodeOS.homedir(), "agent-bridge.json");
   const fd = NodeFS.openSync(
     file,
@@ -110,7 +117,12 @@ function readBlurtEndpoint() {
   return { path: json.socketPath, token: json.ideVoiceToken };
 }
 
-function exchange(socket: NodeNet.Socket, request: object, timeMs: number): Promise<Reply> {
+export function exchange<R = Reply>(
+  socket: NodeNet.Socket,
+  request: object,
+  timeMs: number,
+  decode: (line: string) => R | { error: string } = decodeReply as (line: string) => R,
+): Promise<R | { error: string }> {
   return new Promise((resolve) => {
     let buffer = Buffer.alloc(0);
     const disconnected = () => finish({ error: "The connection to Blurt closed." });
@@ -118,7 +130,7 @@ function exchange(socket: NodeNet.Socket, request: object, timeMs: number): Prom
       finish({ error: "Blurt did not respond in time." });
       socket.destroy();
     }, timeMs);
-    const finish = (result: Reply) => {
+    const finish = (result: R | { error: string }) => {
       clearTimeout(timeout);
       socket.off("data", receive);
       socket.off("close", disconnected);
@@ -132,7 +144,7 @@ function exchange(socket: NodeNet.Socket, request: object, timeMs: number): Prom
         socket.destroy();
       } else if (newline >= 0) {
         try {
-          finish(decodeReply(buffer.subarray(0, newline).toString("utf8")));
+          finish(decode(buffer.subarray(0, newline).toString("utf8")));
         } catch {
           finish({ error: "Blurt returned an invalid reply." });
           socket.destroy();
@@ -186,7 +198,7 @@ async function launchBlurt(signal: AbortSignal) {
   });
 }
 
-async function openConnection(signal: AbortSignal) {
+export async function openConnection(signal: AbortSignal) {
   // `open` on a running Blurt makes it show its window, so a running one is used as it is.
   const running = runningBlurtEndpoint();
   if (running && (await blurtListening(running.path))) return running;
@@ -309,11 +321,8 @@ export const openBlurtVoice = DesktopIpc.makeIpcMethod({
     return yield* Effect.promise(async () => {
       if (platform !== "darwin" || !event)
         return { error: "Blurt voice mode requires the Mac app." };
-      if (fromShortcut) {
-        const permitted =
-          shortcutSender?.id === event.sender.id && shortcutSender.permittedUntil > now;
-        shortcutSender = undefined;
-        if (!permitted) return { error: "Press the Activate Jarvis shortcut again." };
+      if (fromShortcut && !consumeBlurtVoiceShortcut(event.sender.id, now)) {
+        return { error: "Press the Activate Jarvis shortcut again." };
       }
       if (active) return { error: "End the other Blurt voice conversation first." };
       const sender = Electron.webContents.fromId(event.sender.id);

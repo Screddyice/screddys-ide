@@ -10,6 +10,7 @@ import {
   HANDOFF_TRIMMED_SUMMARY_PREFIX,
   handoffCancelFollowUp,
   pendingHandoffNote,
+  pendingHandoffProgress,
   resolveHandoffEndpoints,
   resolveModelSwitchChange,
   resolvePendingHandoff,
@@ -279,6 +280,32 @@ describe("pending handoff progress", () => {
     expect(pendingHandoffNote(true)).toBe("Preparing a transcript of this thread.");
     expect(pendingHandoffNote(false)).toContain("next message");
     expect(HANDOFF_TRIMMED_SUMMARY_PREFIX).toBe("Trimmed transcript.");
+  });
+
+  it("counts the seconds a transcript has been preparing", () => {
+    const since = Date.parse("2026-12-06T12:00:00.000Z");
+    const at = (ms: number) => pendingHandoffProgress(since, since + ms);
+    expect(at(4_200)).toEqual({
+      note: "Preparing a transcript of this thread · 4s",
+      preparing: true,
+      slow: false,
+    });
+    expect(at(14_999).slow).toBe(false);
+    const slow = at(23_000);
+    expect(slow.slow).toBe(true);
+    expect(slow.note).toContain("after 23s");
+    expect(slow.note).toContain("Skip");
+  });
+
+  it("shows no timer before anything is preparing, or when the clock runs behind", () => {
+    expect(pendingHandoffProgress(null, 0)).toEqual({
+      note: pendingHandoffNote(false),
+      preparing: false,
+      slow: false,
+    });
+    expect(pendingHandoffProgress(Date.parse("2026-12-06T12:00:00.000Z"), 0).note).toContain(
+      "· 0s",
+    );
   });
 
   it("lets an in-flight prepare cancel itself", () => {
