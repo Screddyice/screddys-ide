@@ -430,6 +430,17 @@ function layout(drafts: readonly Draft[]): ContextNode[] {
 /** How long a node takes to grow or settle when the pointer reaches or leaves it. */
 const HOVER_EASE_MS = 180;
 
+/**
+ * Where a strand heading `(dx, dy)` away from the centre icon leaves the icon's square edge, as an
+ * offset from the icon's centre. It never passes the point it is heading for.
+ */
+export function iconEdgeOffset(dx: number, dy: number, half: number): readonly [number, number] {
+  const longest = Math.max(Math.abs(dx), Math.abs(dy));
+  if (longest === 0) return [0, 0];
+  const scale = Math.min(half / longest, 1);
+  return [dx * scale, dy * scale];
+}
+
 /** Moves each node's hover level toward its target and reports whether any is still moving. */
 export function stepHoverLevels(
   levels: Map<number, number>,

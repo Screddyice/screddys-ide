@@ -4,6 +4,7 @@ import {
   buildContextGraph,
   CONTEXT_LIMITS,
   type ContextGraphInput,
+  iconEdgeOffset,
   stepHoverLevels,
 } from "./MissionControlContextGraph.logic";
 
@@ -147,5 +148,21 @@ describe("stepHoverLevels", () => {
 
   it("is still when nothing is hovered", () => {
     expect(stepHoverLevels(new Map(), null, 16)).toBe(false);
+  });
+});
+
+describe("iconEdgeOffset", () => {
+  it("starts a strand on the icon's edge, in the direction it is heading", () => {
+    expect(iconEdgeOffset(100, 0, 10)).toEqual([10, 0]);
+    expect(iconEdgeOffset(0, -40, 10)).toEqual([0, -10]);
+    // A diagonal strand leaves through the corner, not from a circle inside the tile.
+    expect(iconEdgeOffset(-50, 50, 10)).toEqual([-10, 10]);
+    expect(iconEdgeOffset(80, 40, 10)).toEqual([10, 5]);
+  });
+
+  it("never starts past the point the strand is heading for, or without an icon", () => {
+    expect(iconEdgeOffset(4, 2, 10)).toEqual([4, 2]);
+    expect(iconEdgeOffset(0, 0, 10)).toEqual([0, 0]);
+    expect(iconEdgeOffset(30, 0, 0)).toEqual([0, 0]);
   });
 });

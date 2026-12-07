@@ -10,6 +10,7 @@ import {
   type ContextGraph,
   type ContextGraphInput,
   type ContextNode,
+  iconEdgeOffset,
   stepHoverLevels,
 } from "./MissionControlContextGraph.logic";
 import {
@@ -169,10 +170,8 @@ function drawGraph(
       centre,
       radius,
     );
-    const [dx, dy] = [bend.sx - hub!.sx, bend.sy - hub!.sy];
-    const reach = Math.hypot(dx, dy) || 1;
-    const edge = hubLogo ? hubHalf / Math.max(Math.abs(dx), Math.abs(dy), reach * 1e-3) : 0;
-    const [x, y] = [hub!.sx + dx * Math.min(edge, 1), hub!.sy + dy * Math.min(edge, 1)];
+    const [ox, oy] = iconEdgeOffset(bend.sx - hub!.sx, bend.sy - hub!.sy, hubLogo ? hubHalf : 0);
+    const [x, y] = [hub!.sx + ox, hub!.sy + oy];
     const fade = context.createLinearGradient(x, y, to.sx, to.sy);
     fade.addColorStop(0, `rgba(236, 254, 250, ${Math.min(1, alpha + 0.35)})`);
     fade.addColorStop(0.3, `rgba(${GREEN}, ${alpha})`);
