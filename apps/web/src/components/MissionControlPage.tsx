@@ -362,7 +362,7 @@ export function MissionControlPage() {
                 className={cn(
                   "flex min-w-0 items-center gap-2.5 rounded-lg border px-3 py-2.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @lg:px-4 @lg:py-3",
                   view === id
-                    ? "border-primary/40 bg-primary/8"
+                    ? "border-primary/60 bg-card ring-1 ring-primary/50 ring-inset"
                     : "border-border bg-card hover:bg-accent/50",
                 )}
                 onClick={() => setView(id)}
@@ -522,7 +522,7 @@ export function MissionControlPage() {
             </section>
           </div>
 
-          <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+          <footer className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-1.5">
             <span className="flex items-center gap-2 text-xs text-muted-foreground">
               <ServerIcon aria-hidden="true" className="size-3.5" />
               {bootstrapped

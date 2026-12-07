@@ -197,7 +197,7 @@ it("sits on one of the Team Nebula covers in both themes, and lets it show throu
   sidebar.className = "bg-sidebar";
   document.body.append(sidebar);
   const alpha = (colour: string) =>
-    colour === "rgba(0, 0, 0, 0)" ? 0 : Number(/[/,]\s*([\d.]+)\)$/.exec(colour)?.[1] ?? 1);
+    colour.startsWith("rgb(") ? 1 : Number(/[/,]\s*([\d.]+)\)$/.exec(colour)?.[1] ?? 1);
   try {
     expect(alpha(getComputedStyle(sidebar).backgroundColor)).toBe(1);
     {
@@ -214,6 +214,13 @@ it("sits on one of the Team Nebula covers in both themes, and lets it show throu
         expect(getComputedStyle(cover).display).toBe("block");
         expect(cover.getBoundingClientRect().width).toBe(window.innerWidth);
         expect(alpha(getComputedStyle(sidebar).backgroundColor)).toBeLessThan(1);
+        // Cards are glass over the cover: light in light theme, grey in dark.
+        const card = getComputedStyle(
+          document.querySelector('[data-slot="sidebar-inset"] section.bg-card')!,
+        );
+        expect(alpha(card.backgroundColor)).toBeLessThan(1);
+        expect(card.backdropFilter).toContain("blur");
+        expect(card.backgroundColor.startsWith("rgba(255, 255, 255")).toBe(!dark);
       }
       // The map sits in clear glass: a faint tint and a blur, never a dark fill.
       const map = screen.getByRole("region", { name: "Your context" }).element();
