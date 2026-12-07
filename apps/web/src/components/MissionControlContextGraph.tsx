@@ -124,6 +124,11 @@ function drawGraph(
       node.tier === 0 && BLURT_LOGO?.complete && BLURT_LOGO.naturalWidth > 0 ? BLURT_LOGO : null;
     const radius = logo ? dot * LOGO_SCALE : dot;
     context.shadowBlur = dot * 4;
+    if (logo) {
+      // The logo keeps its own shape, a square with rounded corners, and the node's glow.
+      context.drawImage(logo, point.sx - radius, point.sy - radius, radius * 2, radius * 2);
+      return;
+    }
     // The pale dot also stands in for the logo until it has loaded.
     context.fillStyle =
       node.tier === 0 || index === hovered
@@ -132,13 +137,6 @@ function drawGraph(
     context.beginPath();
     context.arc(point.sx, point.sy, radius, 0, Math.PI * 2);
     context.fill();
-    if (!logo) return;
-    // The logo is a square tile, so it is cut to the round node it replaces.
-    context.save();
-    context.shadowBlur = 0;
-    context.clip();
-    context.drawImage(logo, point.sx - radius, point.sy - radius, radius * 2, radius * 2);
-    context.restore();
   });
   context.shadowBlur = 0;
 
