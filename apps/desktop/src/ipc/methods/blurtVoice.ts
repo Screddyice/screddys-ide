@@ -53,6 +53,13 @@ export function requestBlurtVoiceShortcut(contents: Electron.WebContents, now: n
   return true;
 }
 
+/** Consumes the one-time permit a fresh Blurt shortcut gave this window. */
+export function consumeBlurtVoiceShortcut(senderId: number, now: number): boolean {
+  const permitted = shortcutSender?.id === senderId && shortcutSender.permittedUntil > now;
+  shortcutSender = undefined;
+  return permitted;
+}
+
 function privateOwned(stats: NodeFS.Stats) {
   return (
     !stats.isSymbolicLink() &&
@@ -191,7 +198,7 @@ async function launchBlurt(signal: AbortSignal) {
   });
 }
 
-async function openConnection(signal: AbortSignal) {
+export async function openConnection(signal: AbortSignal) {
   // `open` on a running Blurt makes it show its window, so a running one is used as it is.
   const running = runningBlurtEndpoint();
   if (running && (await blurtListening(running.path))) return running;
@@ -314,11 +321,8 @@ export const openBlurtVoice = DesktopIpc.makeIpcMethod({
     return yield* Effect.promise(async () => {
       if (platform !== "darwin" || !event)
         return { error: "Blurt voice mode requires the Mac app." };
-      if (fromShortcut) {
-        const permitted =
-          shortcutSender?.id === event.sender.id && shortcutSender.permittedUntil > now;
-        shortcutSender = undefined;
-        if (!permitted) return { error: "Press the Activate Jarvis shortcut again." };
+      if (fromShortcut && !consumeBlurtVoiceShortcut(event.sender.id, now)) {
+        return { error: "Press the Activate Jarvis shortcut again." };
       }
       if (active) return { error: "End the other Blurt voice conversation first." };
       const sender = Electron.webContents.fromId(event.sender.id);

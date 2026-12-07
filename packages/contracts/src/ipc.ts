@@ -1535,6 +1535,11 @@ export interface DesktopBridge {
     { ok: true } | { request: string; turn: string } | { mode: boolean } | { error: string }
   >;
   closeBlurtModeHandoff?: (id: string) => Promise<void>;
+  /** Reads Blurt mode, or turns it on or off; turning it on needs a click in the IDE. */
+  switchBlurtMode?: (
+    on?: boolean,
+    fromShortcut?: boolean,
+  ) => Promise<{ on: boolean } | { error: string }>;
   getBlurtDictationStatus?: () => Promise<BlurtDictationStatus>;
   /** Reads http(s) media in the main process, outside renderer CORS and CSP; null on network failure. */
   readMedia: (url: string) => Promise<DesktopMediaRead | null>;

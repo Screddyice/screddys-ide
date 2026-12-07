@@ -24,6 +24,7 @@ import {
   openBlurtModeHandoff,
   turnBlurtModeHandoff,
   closeBlurtModeHandoff,
+  switchBlurtMode,
 } from "./methods/blurtModeHandoff.ts";
 import * as DesktopIpc from "./DesktopIpc.ts";
 import { installTokenUsageMenu } from "./methods/tokenUsage.ts";
@@ -195,6 +196,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(openBlurtModeHandoff);
   yield* ipc.handle(turnBlurtModeHandoff);
   yield* ipc.handle(closeBlurtModeHandoff);
+  yield* ipc.handle(switchBlurtMode);
   yield* ipc.handle(getBlurtDictationStatus);
   yield* ipc.handle(cancelProviderAuthCallback);
   yield* ipc.handle(openSystemSettings);

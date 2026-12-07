@@ -139,6 +139,7 @@ export const GET_BLURT_DICTATION_STATUS_CHANNEL = "desktop:get-blurt-dictation-s
 export const OPEN_BLURT_MODE_HANDOFF_CHANNEL = "desktop:open-blurt-mode-handoff";
 export const TURN_BLURT_MODE_HANDOFF_CHANNEL = "desktop:turn-blurt-mode-handoff";
 export const CLOSE_BLURT_MODE_HANDOFF_CHANNEL = "desktop:close-blurt-mode-handoff";
+export const SWITCH_BLURT_MODE_CHANNEL = "desktop:switch-blurt-mode";
 
 export const RECEIVE_PROVIDER_AUTH_CALLBACK_CHANNEL = "desktop:receive-provider-auth-callback";
 export const CANCEL_PROVIDER_AUTH_CALLBACK_CHANNEL = "desktop:cancel-provider-auth-callback";

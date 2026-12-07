@@ -1,94 +1,133 @@
-import { MessageId, RunId } from "@t3tools/contracts";
-import type {
-  DesktopBridge,
-  OrchestrationV2ConversationMessage,
-  OrchestrationV2Run,
-} from "@t3tools/contracts";
+import type { DesktopBridge } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
 import { BlurtVoiceButton } from "./BlurtVoiceButton";
 
-it("routes speech only through the current thread's matching run and closes on stop", async () => {
-  const openBlurtVoice = vi
-    .fn<NonNullable<DesktopBridge["openBlurtVoice"]>>()
-    .mockResolvedValue({ ok: true });
-  const closeBlurtVoice = vi
-    .fn<NonNullable<DesktopBridge["closeBlurtVoice"]>>()
-    .mockResolvedValue(undefined);
-  const turnBlurtVoice = vi
-    .fn<NonNullable<DesktopBridge["turnBlurtVoice"]>>()
-    .mockResolvedValueOnce({ text: "Test this thread." })
-    .mockResolvedValueOnce({ ok: true })
-    // Voice stays on through silence and pauses only after several quiet takes.
-    .mockResolvedValue({ text: "" });
+it("turns Blurt mode on and off in the Blurt app, and shows that it is on", async () => {
+  const switchBlurtMode = vi
+    .fn<NonNullable<DesktopBridge["switchBlurtMode"]>>()
+    .mockImplementation(async (on) => ({ on: on ?? false }));
   const originalBridge = window.desktopBridge;
   const platform = Object.getOwnPropertyDescriptor(navigator, "platform");
   window.desktopBridge = {
     ...originalBridge,
-    openBlurtVoice,
-    closeBlurtVoice,
-    turnBlurtVoice,
+    switchBlurtMode,
+    openBlurtModeHandoff: vi.fn().mockResolvedValue({ error: "Blurt is not running." }),
   } as DesktopBridge;
   Object.defineProperty(navigator, "platform", { configurable: true, value: "MacIntel" });
   try {
-    let sentMessageId: MessageId | undefined;
-    const onSend = vi.fn(async (id: MessageId, _text: string) => {
-      sentMessageId = id;
-    });
-    const otherRun = {
-      id: RunId.make("other-run"),
-      status: "completed",
-      userMessageId: MessageId.make("other-message"),
-    } as OrchestrationV2Run;
-    const runId = RunId.make("voice-run");
-    const assistant = (id: RunId, text: string) =>
-      ({
-        runId: id,
-        role: "assistant",
-        streaming: false,
-        text,
-      }) as OrchestrationV2ConversationMessage;
     await using screen = await render(
-      <BlurtVoiceButton
-        canStart
-        needsAttention={false}
-        runs={[otherRun]}
-        messages={[assistant(otherRun.id, "Unrelated answer.")]}
-        onSend={onSend}
-      />,
+      <BlurtVoiceButton canStart runs={[]} messages={[]} onSend={vi.fn()} />,
     );
-    await screen.getByRole("button", { name: "Start Blurt voice mode" }).click();
-    await expect.poll(() => onSend.mock.calls.length).toBe(1);
-    expect(turnBlurtVoice.mock.calls).toHaveLength(1);
-    expect(onSend).toHaveBeenCalledWith(sentMessageId, "Test this thread.");
-    const voiceRun = {
-      id: runId,
-      status: "completed",
-      userMessageId: sentMessageId,
-    } as OrchestrationV2Run;
-    await screen.rerender(
-      <BlurtVoiceButton
-        canStart
-        needsAttention={false}
-        runs={[otherRun, voiceRun]}
-        messages={[
-          assistant(otherRun.id, "Unrelated answer."),
-          assistant(runId, "This thread passed."),
-        ]}
-        onSend={onSend}
-      />,
-    );
-    await expect.element(screen.getByRole("button", { name: "Resume" })).toBeVisible();
-    const id = openBlurtVoice.mock.calls.at(0)?.[0];
-    // After the reply, it keeps listening through ten quiet takes before it pauses.
-    expect(turnBlurtVoice.mock.calls.map(([input]) => input.request)).toEqual([
-      { action: "listen" },
-      { action: "speak", text: "This thread passed." },
-      ...Array.from({ length: 10 }, () => ({ action: "listen" })),
+    await screen.getByRole("button", { name: "Turn on Blurt mode" }).click();
+    await expect.element(screen.getByText("Blurt mode is on")).toBeVisible();
+    await screen.getByRole("button", { name: "Turn off Blurt mode" }).click();
+    await expect.element(screen.getByRole("button", { name: "Turn on Blurt mode" })).toBeVisible();
+    // Reads (no argument) happen on mount and focus; only the two clicks switch it.
+    expect(switchBlurtMode.mock.calls.map(([on]) => on).filter((on) => on !== undefined)).toEqual([
+      true,
+      false,
     ]);
-    await screen.getByRole("button", { name: "End Blurt voice mode" }).click();
-    expect(closeBlurtVoice).toHaveBeenCalledWith(id);
+  } finally {
+    if (originalBridge) window.desktopBridge = originalBridge;
+    else Reflect.deleteProperty(window, "desktopBridge");
+    if (platform) Object.defineProperty(navigator, "platform", platform);
+    else Reflect.deleteProperty(navigator, "platform");
+  }
+});
+
+it("keeps every pane's button showing the one Blurt mode", async () => {
+  const originalBridge = window.desktopBridge;
+  const platform = Object.getOwnPropertyDescriptor(navigator, "platform");
+  window.desktopBridge = {
+    ...originalBridge,
+    switchBlurtMode: vi
+      .fn<NonNullable<DesktopBridge["switchBlurtMode"]>>()
+      .mockImplementation(async (on) => ({ on: on ?? false })),
+    openBlurtModeHandoff: vi.fn().mockResolvedValue({ error: "Blurt is not running." }),
+  } as DesktopBridge;
+  Object.defineProperty(navigator, "platform", { configurable: true, value: "MacIntel" });
+  try {
+    await using screen = await render(
+      <div>
+        <BlurtVoiceButton canStart runs={[]} messages={[]} onSend={vi.fn()} />
+        <BlurtVoiceButton canStart splitPane runs={[]} messages={[]} onSend={vi.fn()} />
+      </div>,
+    );
+    await screen.getByRole("button", { name: "Turn on Blurt mode" }).first().click();
+    await expect
+      .element(screen.getByRole("button", { name: "Turn off Blurt mode" }).nth(1))
+      .toBeVisible();
+  } finally {
+    if (originalBridge) window.desktopBridge = originalBridge;
+    else Reflect.deleteProperty(window, "desktopBridge");
+    if (platform) Object.defineProperty(navigator, "platform", platform);
+    else Reflect.deleteProperty(navigator, "platform");
+  }
+});
+
+it("says why when Blurt mode cannot turn on", async () => {
+  const originalBridge = window.desktopBridge;
+  const platform = Object.getOwnPropertyDescriptor(navigator, "platform");
+  window.desktopBridge = {
+    ...originalBridge,
+    switchBlurtMode: vi
+      .fn<NonNullable<DesktopBridge["switchBlurtMode"]>>()
+      .mockImplementation(async (on) =>
+        on === undefined ? { error: "unused" } : { error: "Open Blurt to use Blurt mode." },
+      ),
+    openBlurtModeHandoff: vi.fn().mockResolvedValue({ error: "Blurt is not running." }),
+  } as DesktopBridge;
+  Object.defineProperty(navigator, "platform", { configurable: true, value: "MacIntel" });
+  try {
+    await using screen = await render(
+      <BlurtVoiceButton canStart runs={[]} messages={[]} onSend={vi.fn()} />,
+    );
+    await screen.getByRole("button", { name: "Turn on Blurt mode" }).click();
+    await expect
+      .element(screen.getByRole("alert"))
+      .toHaveTextContent("Open Blurt to use Blurt mode.");
+  } finally {
+    if (originalBridge) window.desktopBridge = originalBridge;
+    else Reflect.deleteProperty(window, "desktopBridge");
+    if (platform) Object.defineProperty(navigator, "platform", platform);
+    else Reflect.deleteProperty(navigator, "platform");
+  }
+});
+
+it("updates every pane when Blurt mode is turned off in Blurt", async () => {
+  const originalBridge = window.desktopBridge;
+  const platform = Object.getOwnPropertyDescriptor(navigator, "platform");
+  let announce!: (result: { mode: boolean }) => void;
+  window.desktopBridge = {
+    ...originalBridge,
+    switchBlurtMode: vi
+      .fn<NonNullable<DesktopBridge["switchBlurtMode"]>>()
+      .mockResolvedValue({ on: true }),
+    openBlurtModeHandoff: vi.fn().mockResolvedValue({ ok: true }),
+    closeBlurtModeHandoff: vi.fn().mockResolvedValue(undefined),
+    turnBlurtModeHandoff: vi
+      .fn<NonNullable<DesktopBridge["turnBlurtModeHandoff"]>>()
+      .mockReturnValueOnce(new Promise((resolve) => (announce = resolve)))
+      .mockReturnValue(new Promise(() => {})),
+  } as DesktopBridge;
+  Object.defineProperty(navigator, "platform", { configurable: true, value: "MacIntel" });
+  try {
+    await using screen = await render(
+      <div>
+        <BlurtVoiceButton canStart runs={[]} messages={[]} onSend={vi.fn()} />
+        <BlurtVoiceButton canStart={false} splitPane runs={[]} messages={[]} onSend={vi.fn()} />
+      </div>,
+    );
+    await expect
+      .element(screen.getByRole("button", { name: "Turn off Blurt mode" }).nth(1))
+      .toBeVisible();
+    await vi.waitFor(() => expect(announce).toBeDefined());
+    announce({ mode: false });
+    await expect
+      .element(screen.getByRole("button", { name: "Turn on Blurt mode" }).nth(1))
+      .toBeVisible();
   } finally {
     if (originalBridge) window.desktopBridge = originalBridge;
     else Reflect.deleteProperty(window, "desktopBridge");
