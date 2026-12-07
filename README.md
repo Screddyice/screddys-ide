@@ -267,6 +267,12 @@ For contributors: the chooser button is `SplitPaneThreadSelector` and the search
 
 The first pane's thread chooser sits in that pane's own header. The eye button beside it hides the chooser and brings it back; hiding it leaves every pane's chat and draft as they were. On the desktop app that header is still the window title bar, so you can drag the window by it and it stays clear of the window controls when the sidebar is collapsed.
 
+## Keep a chat going when a model runs out
+
+Set **Fallback model** in **Settings → Threads** on the Mac that runs your providers. When a chat's model hits its usage limit mid-conversation, the same chat now moves to the fallback model, carries the conversation over, and continues, instead of waiting days for the limit to reset. The switch happens on the Mac, so the iPhone app and every other connected device see it in the same chat with no update of their own.
+
+It does not switch when you tapped **Resume at reset** or **Snooze until reset** on that chat, when the chat is already on the fallback model's provider, or when the fallback provider is signed out or out of usage too. With no fallback model set, nothing changes.
+
 ## Thread status in the sidebar
 
 Each thread shows the tokens it has used so far: next to its title in the sidebar (for example `1.2M`) and beside the title at the top of the chat (`1.2M tokens`); hover either for the exact count. The total adds input (including cached input) and output across every turn the thread's agents ran, plus subagent and compaction usage the provider reports, and it counts turns from rolled-back runs because those tokens were spent. It updates as each turn reports usage. Threads with no reported usage show nothing.
