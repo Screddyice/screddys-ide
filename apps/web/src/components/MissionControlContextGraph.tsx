@@ -75,13 +75,6 @@ function drawGraph(
   const radius = size * 0.52 * view.zoom;
   context.clearRect(0, 0, size, size);
 
-  const halo = context.createRadialGradient(centre, centre, 0, centre, centre, radius * 1.2);
-  halo.addColorStop(0, `rgba(${GREEN}, 0.2)`);
-  halo.addColorStop(0.55, `rgba(${GREEN}, 0.05)`);
-  halo.addColorStop(1, "rgba(0, 0, 0, 0)");
-  context.fillStyle = halo;
-  context.fillRect(0, 0, size, size);
-
   // A faint lattice behind the real context gives the sphere its shape.
   context.lineWidth = Math.max(0.5, size / 1100);
   const ambient = AMBIENT.nodes.map((node) => project(node, view, centre, radius));
@@ -376,7 +369,7 @@ export function MissionControlContextGraph({
   return (
     <section
       aria-label="Your context"
-      className="relative flex flex-col items-center overflow-hidden rounded-xl px-4 pt-2 pb-5"
+      className="mission-control-glass relative flex flex-col items-center overflow-hidden rounded-3xl px-4 pt-2 pb-5"
     >
       <canvas
         ref={canvas}
@@ -403,9 +396,7 @@ export function MissionControlContextGraph({
         onPointerMove={onPointerMove}
         onPointerLeave={onPointerLeave}
       />
-      <p className="-mt-6 font-mono text-3xl font-light tracking-widest text-white drop-shadow-md @xl:text-4xl">
-        CONTEXT
-      </p>
+      <div aria-hidden="true" className="-mt-6 h-9 @xl:h-10" />
       <p
         role={voice.error ? "alert" : "status"}
         className="mt-0.5 font-mono text-2xs tracking-wider text-zinc-25/50"

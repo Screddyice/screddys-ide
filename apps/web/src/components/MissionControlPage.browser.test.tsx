@@ -215,10 +215,11 @@ it("sits on one of the Team Nebula covers in both themes, and lets it show throu
         expect(cover.getBoundingClientRect().width).toBe(window.innerWidth);
         expect(alpha(getComputedStyle(sidebar).backgroundColor)).toBeLessThan(1);
       }
-      // Nothing is laid over the cover: the map has no fill of its own.
+      // The map sits in clear glass: a faint tint and a blur, never a dark fill.
       const map = screen.getByRole("region", { name: "Your context" }).element();
       expect(getComputedStyle(map).backgroundImage).toBe("none");
-      expect(alpha(getComputedStyle(map).backgroundColor)).toBe(0);
+      expect(alpha(getComputedStyle(map).backgroundColor)).toBeLessThan(0.1);
+      expect(getComputedStyle(map).backdropFilter).toContain("blur");
     }
     // Leaving Mission Control gives the sidebar its solid colour back.
     await vi.waitFor(() => expect(alpha(getComputedStyle(sidebar).backgroundColor)).toBe(1));

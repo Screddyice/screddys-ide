@@ -1455,9 +1455,21 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
 /* While Mission Control is open its cover fills the window; the sidebar turns to glass in the
    theme's own colour so the cover carries on behind it. */
+/* Clear glass over the Mission Control cover: a light tint, a soft blur and a bright rim, so the
+   scene stays visible through the sidebar and the map. */
 :root[data-mission-control-cover-open] [data-slot="sidebar-inner"] {
-  background-color: color-mix(in oklab, var(--sidebar) 62%, transparent);
-  backdrop-filter: blur(18px) saturate(1.15);
+  background-color: color-mix(in oklab, var(--sidebar) 28%, transparent);
+  backdrop-filter: blur(22px) saturate(1.6);
+  box-shadow: inset -1px 0 0 rgb(255 255 255 / 0.12);
+}
+
+.mission-control-glass {
+  background-color: rgb(255 255 255 / 0.05);
+  backdrop-filter: blur(6px) saturate(1.5);
+  border: 1px solid rgb(255 255 255 / 0.16);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.22),
+    0 12px 40px rgb(0 0 0 / 0.25);
 }
 
 /* Suppress all transitions during theme changes */
