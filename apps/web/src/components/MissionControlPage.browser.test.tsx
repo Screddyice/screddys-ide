@@ -173,3 +173,37 @@ it("shows the Jarvis voice view with its panels, and says how to start when ther
   await expect.element(screen.getByText("Ship the billing page")).toBeVisible();
   expect(getMissionControl).toHaveBeenCalledWith({ view: "priorities", refresh: false });
 });
+
+it("sits on one of the Team Nebula covers in the dark theme, and on none in the light theme", async () => {
+  using _bridge = stubGlobal("desktopBridge", {
+    getMissionControl: async () => ({
+      configured: false,
+      fetchedAt: null,
+      mailboxes: [],
+      items: [],
+      sources: [],
+      context: null,
+      nextCursor: null,
+    }),
+    getMissionControlAgentActivity: async () => ({ checkedAt: null, rows: [], sources: [] }),
+    getClientSettings: async () => null,
+    getLocalEnvironmentEnabled: () => false,
+    getLocalEnvironmentBootstraps: () => [],
+  } satisfies Partial<DesktopBridge>);
+  const wasDark = document.documentElement.classList.contains("dark");
+  try {
+    await using screen = await render(<MissionControlPage />);
+    await expect.element(screen.getByRole("heading", { name: "Mission Control" })).toBeVisible();
+    const cover = document.querySelector<HTMLImageElement>("img[data-mission-control-cover]")!;
+    expect(["starlight", "still-lake", "spiral-galaxy", "double-horizon"]).toContain(
+      cover.dataset.missionControlCover,
+    );
+    document.documentElement.classList.add("dark");
+    await vi.waitFor(() => expect(cover.naturalWidth).toBeGreaterThan(0));
+    expect(getComputedStyle(cover).display).toBe("block");
+    document.documentElement.classList.remove("dark");
+    expect(getComputedStyle(cover).display).toBe("none");
+  } finally {
+    document.documentElement.classList.toggle("dark", wasDark);
+  }
+});
