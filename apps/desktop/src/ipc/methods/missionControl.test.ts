@@ -11,7 +11,7 @@ import {
   sharedContext,
 } from "../../missionControl/sources.ts";
 import { readSrcos } from "../../missionControl/srcos.ts";
-import { readMissionControl } from "./missionControl.ts";
+import { readMissionControl, readMissionControlConnectors } from "./missionControl.ts";
 
 vi.mock("../../missionControl/sources.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../missionControl/sources.ts")>()),
@@ -201,4 +201,76 @@ it("uses local priorities without a configured JEV command", async () => {
   expect(response.items).toHaveLength(1);
   expect(response.priorityScoredCount).toBe(0);
   expect(decideMissionControl).not.toHaveBeenCalled();
+});
+
+it("lists every connector with its state, and says what one that is not set up needs", async () => {
+  const configured = (await bindingsAt("/fixture"))!;
+  vi.mocked(bindingsAt).mockResolvedValue({
+    ...configured,
+    linear: "",
+    srcosCredentialFile: undefined,
+  });
+  vi.mocked(decideMissionControl).mockClear();
+  vi.mocked(readMail).mockResolvedValue({ items: [], partial: false, note: "", nextCursor: null });
+  vi.mocked(readSlack).mockRejectedValue(new Error("fixture outage"));
+  vi.mocked(readTasks).mockResolvedValue({
+    items: [],
+    partial: true,
+    note: "Some lists were skipped.",
+  });
+  try {
+    const connectors = await readMissionControlConnectors(
+      "/fixture",
+      "/fixture/connectors",
+      Date.parse("2026-11-16T22:00:00Z"),
+    );
+    const byName = Object.fromEntries(connectors.map((entry) => [entry.name, entry]));
+    expect(connectors.map(({ name }) => name)).toEqual([
+      "Email · Personal",
+      "Slack",
+      "Linear",
+      "Google Tasks",
+      "NEBOS",
+      "SRC OS",
+      "Workspace context file",
+      "Lessons",
+      "Health",
+    ]);
+    expect(byName["Email · Personal"]).toMatchObject({ state: "ready", reads: "test@example.com" });
+    expect(byName["Slack"]).toMatchObject({
+      state: "unavailable",
+      note: "The existing connection did not return usable data.",
+    });
+    expect(byName["Google Tasks"]).toMatchObject({
+      state: "partial",
+      note: "Some lists were skipped.",
+    });
+    expect(byName["Linear"]).toMatchObject({
+      state: "off",
+      note: "Add your Composio Linear connection.",
+    });
+    expect(byName["SRC OS"]!.state).toBe("off");
+    // Listing connectors reads their state; it never spends a priority-scoring request.
+    expect(decideMissionControl).not.toHaveBeenCalled();
+    // No connection selector or credential path leaves the main process.
+    expect(JSON.stringify(connectors)).not.toContain("/fixture/");
+  } finally {
+    vi.mocked(bindingsAt).mockResolvedValue(configured);
+  }
+});
+
+it("lists every connector as not set up when Mission Control has no bindings", async () => {
+  const configured = (await bindingsAt("/fixture"))!;
+  vi.mocked(bindingsAt).mockResolvedValue(undefined);
+  try {
+    const connectors = await readMissionControlConnectors("/fixture", "/fixture/none", 0);
+    expect(connectors).toHaveLength(9);
+    expect(connectors.every(({ state }) => state === "off")).toBe(true);
+    expect(connectors[0]).toMatchObject({
+      name: "Email",
+      note: expect.stringContaining("mailbox"),
+    });
+  } finally {
+    vi.mocked(bindingsAt).mockResolvedValue(configured);
+  }
 });
