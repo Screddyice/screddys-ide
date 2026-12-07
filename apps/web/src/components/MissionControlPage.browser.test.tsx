@@ -152,15 +152,59 @@ it("shows the Jarvis voice view with its panels, and says how to start when ther
   const core = screen.getByRole("button", { name: "Start voice mode" });
   await expect.element(core).toBeVisible();
   await expect.element(core).toBeDisabled();
-  // The Jarvis view and the Context map's Blurt mode both say how to start.
-  const howToStart = "Text Screddy once to create the Texting assistant chat.";
   await expect
-    .element(screen.getByRole("region", { name: "Your context" }).getByText(howToStart))
+    .element(screen.getByText("Text Screddy once to create the Texting assistant chat."))
     .toBeVisible();
-  expect(screen.getByText(howToStart).elements()).toHaveLength(2);
   for (const panel of ["Usage", "Agents", "Priorities", "Transcript"]) {
     await expect.element(screen.getByRole("region", { name: panel, exact: true })).toBeVisible();
   }
   await expect.element(screen.getByText("Ship the billing page")).toBeVisible();
   expect(getMissionControl).toHaveBeenCalledWith({ view: "priorities", refresh: false });
+});
+
+it("turns Blurt mode on and off in the Blurt app when you click the centre of the Context map", async () => {
+  const switchBlurtMode = vi
+    .fn<NonNullable<DesktopBridge["switchBlurtMode"]>>()
+    .mockImplementation(async (on) => ({ on: on ?? false }));
+  const platform = Object.getOwnPropertyDescriptor(navigator, "platform");
+  Object.defineProperty(navigator, "platform", { configurable: true, value: "MacIntel" });
+  using _bridge = stubGlobal("desktopBridge", {
+    getMissionControl: async () => ({
+      configured: true,
+      fetchedAt: null,
+      mailboxes: [],
+      items: [],
+      sources: [],
+      context: null,
+      nextCursor: null,
+    }),
+    getMissionControlAgentActivity: async () => ({ checkedAt: null, rows: [], sources: [] }),
+    getClientSettings: async () => null,
+    getLocalEnvironmentEnabled: () => false,
+    getLocalEnvironmentBootstraps: () => [],
+    switchBlurtMode,
+    openBlurtModeHandoff: vi.fn().mockResolvedValue({ error: "Blurt is not running." }),
+  } satisfies Partial<DesktopBridge>);
+  try {
+    await using screen = await render(<MissionControlPage />);
+    await screen.getByRole("combobox", { name: "Mission Control view" }).click();
+    await page.getByRole("option", { name: "Jarvis" }).click();
+    const context = screen.getByRole("region", { name: "Your context" });
+    await expect.element(context.getByText("Click the centre for Blurt mode")).toBeVisible();
+
+    await context.getByRole("img").click();
+    await expect
+      .element(context.getByText("Blurt mode is on · click the centre to turn it off"))
+      .toBeVisible();
+    await context.getByRole("img").click();
+    await expect.element(context.getByText("Click the centre for Blurt mode")).toBeVisible();
+    // Reads (no argument) happen on mount and focus; only the two clicks switch it.
+    expect(switchBlurtMode.mock.calls.map(([on]) => on).filter((on) => on !== undefined)).toEqual([
+      true,
+      false,
+    ]);
+  } finally {
+    if (platform) Object.defineProperty(navigator, "platform", platform);
+    else Reflect.deleteProperty(navigator, "platform");
+  }
 });

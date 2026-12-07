@@ -6,6 +6,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 
 import {
+  contextBlurtModeStatus,
   buildContextGraph,
   type ContextGraph,
   type ContextGraphInput,
@@ -19,8 +20,7 @@ import {
   contextVoiceTurn,
   facingView,
 } from "./MissionControlContextTopics.logic";
-import { phaseLabel } from "./chat/useBlurtVoiceSession";
-import { useAssistantVoice } from "./voice/useAssistantVoice";
+import { useAssistantBlurtMode } from "./voice/useAssistantVoice";
 import { buildCoreGraph } from "./voice/jarvisCoreGeometry";
 
 // Screddy's green, as on the Jarvis core.
@@ -191,8 +191,7 @@ export function MissionControlContextGraph({
   const focusIndex = focusId === null ? -1 : graph.nodes.findIndex((node) => node.id === focusId);
   const detail = focusIndex < 0 ? null : contextTopicDetail(graph, focusIndex);
   const frame = useStableCallback((said: string) => contextVoiceTurn(graph, focusIndex, said));
-  const { voice, availability } = useAssistantVoice({ assistant, assistantStatus, frame });
-  const canToggle = voice.available && (voice.phase !== null || availability.canStart);
+  const { mode } = useAssistantBlurtMode({ assistant, assistantStatus, frame });
   const state = useRef({
     view: { yaw: 0.6, pitch: HOME_PITCH, zoom: 1 } as View,
     focus: null as number | null,
@@ -282,7 +281,7 @@ export function MissionControlContextGraph({
       index === 0 ||
       (index === null && Math.hypot(point.x - centre, point.y - centre) < size * 0.08)
     ) {
-      if (canToggle) voice.toggle(false);
+      if (mode.available) void mode.apply(!mode.on);
       return;
     }
     focusTopic(index);
@@ -370,25 +369,11 @@ export function MissionControlContextGraph({
         CONTEXT
       </p>
       <p
-        role={voice.error ? "alert" : "status"}
+        role={mode.error ? "alert" : "status"}
         className="mt-0.5 font-mono text-2xs tracking-wider text-zinc-25/50"
       >
-        {!voice.available
-          ? "Blurt mode needs Blurt on macOS"
-          : voice.phase
-            ? `Blurt mode · ${phaseLabel[voice.phase]} · click the centre to end`
-            : (voice.error ??
-              (availability.canStart ? "Click the centre for Blurt mode" : availability.note))}
+        {contextBlurtModeStatus(mode)}
       </p>
-      {voice.phase === "paused" && availability.canStart ? (
-        <button
-          type="button"
-          className="mt-0.5 font-mono text-2xs tracking-wider text-primary underline-offset-4 hover:underline"
-          onClick={voice.resume}
-        >
-          Resume listening
-        </button>
-      ) : null}
       <p
         aria-live="polite"
         className="mt-1 max-w-full truncate text-center font-mono text-xs tracking-wider text-zinc-25/70"

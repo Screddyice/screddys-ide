@@ -11,6 +11,8 @@ import { resolveThreadDetailRef, useQuietThreadProjection } from "../../state/en
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { DEFAULT_INTERACTION_MODE } from "../../types";
+import { useBlurtModeHandoff } from "../chat/useBlurtModeHandoff";
+import { useBlurtModeSwitch } from "../chat/useBlurtModeSwitch";
 import { useBlurtVoiceSession } from "../chat/useBlurtVoiceSession";
 import type { MissionControlThreadStatus } from "../MissionControl.logic";
 import { jarvisAvailability } from "./jarvisVoice.logic";
@@ -18,20 +20,18 @@ import { jarvisAvailability } from "./jarvisVoice.logic";
 const EMPTY_RUNS: readonly OrchestrationV2Run[] = [];
 const EMPTY_MESSAGES: readonly OrchestrationV2ConversationMessage[] = [];
 
-/**
- * A Blurt voice session with the Texting assistant chat. `frame` turns what you said into the
- * turn the chat receives, such as the Context map adding what it shows; the transcript keeps
- * your own words.
- */
-export function useAssistantVoice({
-  assistant,
-  assistantStatus,
-  frame,
-}: {
+type AssistantVoiceInput = {
   readonly assistant: EnvironmentThreadShell | undefined;
   readonly assistantStatus: MissionControlThreadStatus | null;
   readonly frame?: (said: string) => string;
-}) {
+};
+
+/**
+ * What a voice control needs to give the Texting assistant chat a turn. `frame` turns what you
+ * said into the turn the chat receives, such as the Context map adding what it shows; the
+ * transcript keeps your own words.
+ */
+function useAssistantTurns({ assistant, assistantStatus, frame }: AssistantVoiceInput) {
   const ref = assistant ? scopeThreadRef(assistant.environmentId, assistant.id) : null;
   const projection = useQuietThreadProjection(
     resolveThreadDetailRef(ref, { shellExists: ref !== null, waitForShell: false }),
@@ -40,7 +40,6 @@ export function useAssistantVoice({
     reportFailure: false,
   });
   const availability = jarvisAvailability(assistant ? assistantStatus : null);
-
   const send = useStableCallback(async (messageId: MessageId, said: string) => {
     if (!assistant || !availability.canStart) throw new Error("The assistant is busy.");
     const result = await startThreadTurn({
@@ -55,13 +54,41 @@ export function useAssistantVoice({
     });
     if (result._tag === "Failure") throw new Error("The IDE could not start the voice turn.");
   });
+  return {
+    availability,
+    send,
+    runs: projection?.runs ?? EMPTY_RUNS,
+    messages: projection?.messages ?? EMPTY_MESSAGES,
+  };
+}
 
+/** A Blurt voice session with the Texting assistant chat: one spoken turn at a time. */
+export function useAssistantVoice(input: AssistantVoiceInput) {
+  const { availability, send, runs, messages } = useAssistantTurns(input);
   const voice = useBlurtVoiceSession({
     canStart: availability.canStart,
     needsAttention: availability.needsAttention,
-    runs: projection?.runs ?? EMPTY_RUNS,
-    messages: projection?.messages ?? EMPTY_MESSAGES,
+    runs,
+    messages,
     onSend: send,
   });
   return { voice, availability };
+}
+
+/**
+ * Blurt mode, switched from Mission Control. While it is on and the IDE is in front, Blurt
+ * hands what you say to the Texting assistant chat and speaks the reply.
+ */
+export function useAssistantBlurtMode(input: AssistantVoiceInput) {
+  const { availability, send, runs, messages } = useAssistantTurns(input);
+  const mode = useBlurtModeSwitch();
+  useBlurtModeHandoff({
+    canStart: availability.canStart,
+    runs,
+    messages,
+    onSend: send,
+    onModeChange: mode.announce,
+    onTurnEnd: () => void mode.apply(undefined),
+  });
+  return { mode, availability };
 }

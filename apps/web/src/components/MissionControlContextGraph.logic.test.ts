@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildContextGraph,
+  contextBlurtModeStatus,
   CONTEXT_LIMITS,
   type ContextGraphInput,
 } from "./MissionControlContextGraph.logic";
@@ -122,5 +123,25 @@ describe("buildContextGraph", () => {
     });
     expect(empty.nodes.map((node) => node.id)).toEqual(["you"]);
     expect(empty.summary).toBe("Connecting your context…");
+  });
+});
+
+describe("contextBlurtModeStatus", () => {
+  it("says what a click on the centre does", () => {
+    expect(contextBlurtModeStatus({ available: true, on: false, error: null })).toBe(
+      "Click the centre for Blurt mode",
+    );
+    expect(contextBlurtModeStatus({ available: true, on: true, error: null })).toBe(
+      "Blurt mode is on · click the centre to turn it off",
+    );
+  });
+
+  it("shows why Blurt mode did not switch", () => {
+    expect(
+      contextBlurtModeStatus({ available: true, on: false, error: "Blurt is not running." }),
+    ).toBe("Blurt is not running.");
+    expect(contextBlurtModeStatus({ available: false, on: false, error: null })).toBe(
+      "Blurt mode needs Blurt on macOS",
+    );
   });
 });
