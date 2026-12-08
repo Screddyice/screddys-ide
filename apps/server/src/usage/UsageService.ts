@@ -121,6 +121,7 @@ const STALE_TEMP_DIRECTORY_MS = 60 * 60 * 1000;
 const SCREDDY_SESSION_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000;
 
 const TRANSCRIPT_READ_CONCURRENCY = 4;
+const SWARM_SHARED_READ_TTL = "1 second";
 
 const transcriptReaders = BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
   driver.usage?.kind === "transcripts" ? [{ driver, reader: driver.usage }] : [],
@@ -1263,7 +1264,7 @@ export const make = Effect.gen(function* () {
 
   const liveRateMemory: { current: TokenMonitorLiveRateMemory | null } = { current: null };
   let approval = { checkedAt: Number.NEGATIVE_INFINITY, waiting: false };
-  const readSwarm = Effect.gen(function* () {
+  const readSwarmFresh = Effect.gen(function* () {
     const nowMs = yield* Clock.currentTimeMillis;
     const snapshotPath = path.join(config.stateDir, "token-monitor", "snapshot.json");
     const snapshotExists = yield* fileSystem
@@ -1463,6 +1464,9 @@ export const make = Effect.gen(function* () {
       liveRate: tokenMonitor.liveRate,
     } satisfies SwarmSnapshot;
   }).pipe(swarmLock.withPermit, Effect.withSpan("UsageService.readSwarm"));
+  // Every connected client polls this every 2 s. Clients asking within the same second share
+  // one read of the agents' files instead of each scanning them again.
+  const readSwarm = yield* Effect.cachedWithTTL(readSwarmFresh, SWARM_SHARED_READ_TTL);
 
   return { readSummary, refreshRates, readSwarm, awaitPersisted } as const;
 });
