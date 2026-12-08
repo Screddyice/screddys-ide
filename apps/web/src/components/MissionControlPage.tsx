@@ -52,7 +52,6 @@ import { MissionControlPriorities } from "./MissionControlPriorities.tsx";
 import { MissionControlTokenBar } from "./MissionControlTokenBar.tsx";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { sortScopedProjectsForSidebar } from "./Sidebar.logic";
-import { MissionControlConnectors } from "./MissionControlConnectors";
 import {
   missionControlCoverForLaunch,
   type MissionControlCover,
@@ -97,7 +96,6 @@ const panelLabels = {
   priorities: "Top priorities",
   activity: "Agent activity",
   jarvis: "Jarvis",
-  context: "Connections",
 } as const;
 
 function isPanel(value: unknown): value is keyof typeof panelLabels {
@@ -332,8 +330,6 @@ export function MissionControlPage() {
             </nav>
             {panel === "priorities" ? (
               <MissionControlPriorities />
-            ) : panel === "context" ? (
-              <MissionControlConnectors />
             ) : panel === "jarvis" ? (
               <MissionControlJarvis
                 assistant={assistantThread}

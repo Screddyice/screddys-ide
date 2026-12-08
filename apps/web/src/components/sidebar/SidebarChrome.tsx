@@ -4,6 +4,7 @@ import {
   CalendarClockIcon,
   ChartNoAxesColumnIcon,
   NetworkIcon,
+  PlugIcon,
   LayoutDashboardIcon,
   SettingsIcon,
 } from "lucide-react";
@@ -268,6 +269,25 @@ export function SidebarWorkspaceLinks({
           <AgentSwarmRowLabel view={swarm.view} />
         </SidebarMenuButton>
       </SidebarMenuItem>
+      {showMissionControl ? (
+        <SidebarMenuItem>
+          <SidebarMenuButton
+            isActive={pathname === "/connections"}
+            render={
+              <Link
+                to="/connections"
+                activeOptions={{ exact: true, includeSearch: false }}
+                onClick={() => {
+                  if (isMobile) setOpenMobile(false);
+                }}
+              />
+            }
+          >
+            <PlugIcon aria-hidden="true" />
+            <span>Connections</span>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+      ) : null}
     </SidebarMenu>
   );
 }

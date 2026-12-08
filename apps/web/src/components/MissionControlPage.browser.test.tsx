@@ -4,6 +4,7 @@ import { page } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { render, stubGlobal } from "../../test/render";
+import { MissionControlConnectionsPage } from "./MissionControlConnectionsPage";
 import { MissionControlPage } from "./MissionControlPage";
 
 it("defaults to Top priorities and shows the selected view beneath the Mission Control heading", async () => {
@@ -34,10 +35,11 @@ it("defaults to Top priorities and shows the selected view beneath the Mission C
   await using screen = await render(<MissionControlPage />);
   const selector = screen.getByRole("group", { name: "Mission Control view" });
   const tab = (name: string) => selector.getByRole("button", { name, exact: true });
-  // Every view is a visible tab, Connections included, with the open one pressed.
-  for (const name of ["Top priorities", "Agent activity", "Jarvis", "Connections"]) {
+  // Every view is a visible tab with the open one pressed. Connections has its own page.
+  for (const name of ["Top priorities", "Agent activity", "Jarvis"]) {
     await expect.element(tab(name)).toBeVisible();
   }
+  await expect.element(tab("Connections")).not.toBeInTheDocument();
   await expect.element(tab("Top priorities")).toHaveAttribute("aria-pressed", "true");
   const workspace = screen.getByRole("region", { name: "Mission Control", exact: true }).element();
   const title = screen.getByRole("heading", { name: "Mission Control", exact: true });
@@ -221,7 +223,7 @@ it("turns Blurt mode on and off in the Blurt app when you click the centre of th
   }
 });
 
-it("lists every connector on the Context view with its state, and sets them up there", async () => {
+it("lists every connector on the Connections page with its state, and sets them up there", async () => {
   const getMissionControlConnectors = vi
     .fn<NonNullable<DesktopBridge["getMissionControlConnectors"]>>()
     .mockResolvedValue([
@@ -274,11 +276,8 @@ it("lists every connector on the Context view with its state, and sets them up t
     getMissionControlConnectors,
     setMissionControlConnector,
   } satisfies Partial<DesktopBridge>);
-  await using screen = await render(<MissionControlPage />);
-  await screen
-    .getByRole("group", { name: "Mission Control view" })
-    .getByRole("button", { name: "Connections", exact: true })
-    .click();
+  await using screen = await render(<MissionControlConnectionsPage />);
+  await expect.element(screen.getByRole("heading", { name: "Connections" })).toBeVisible();
 
   const list = screen.getByRole("region", { name: "Context connectors" });
   await expect.element(list.getByText("1 of 3 connectors are feeding context")).toBeVisible();
