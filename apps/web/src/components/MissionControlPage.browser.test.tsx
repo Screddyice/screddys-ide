@@ -398,9 +398,17 @@ it("sits on one of the Team Nebula covers in both themes, and lets it show throu
       expect(getComputedStyle(map).backgroundImage).toBe("none");
       expect(alpha(getComputedStyle(map).backgroundColor)).toBeLessThan(0.3);
       expect(getComputedStyle(map).backdropFilter).toContain("blur");
-      // Buttons in the glass are light chips with black text.
-      const chip = screen.getByRole("button", { name: "Organize with Grok" }).element();
-      expect(getComputedStyle(chip).color).toBe("rgb(17, 17, 17)");
+      // The map's action wears the theme's action colour, like New thread, in both themes.
+      const action = getComputedStyle(
+        screen.getByRole("button", { name: "Organize with Grok" }).element(),
+      );
+      const probe = document.createElement("span");
+      probe.style.cssText = "background-color: var(--primary); color: var(--primary-foreground)";
+      document.body.append(probe);
+      const accent = getComputedStyle(probe);
+      expect(action.backgroundColor).toBe(accent.backgroundColor);
+      expect(action.color).toBe(accent.color);
+      probe.remove();
     }
     // Leaving Mission Control gives the sidebar its solid colour back.
     await vi.waitFor(() => expect(alpha(getComputedStyle(sidebar).backgroundColor)).toBe(1));

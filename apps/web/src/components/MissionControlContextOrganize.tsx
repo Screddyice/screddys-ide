@@ -72,7 +72,7 @@ function OrganizeButton({
 
 function OrganizeFrame(props: { ready: boolean; note: string; onOrganize?: () => void }) {
   return (
-    <div className="mt-3 flex flex-col items-center gap-1">
+    <div className="mission-control-accent mt-3 flex flex-col items-center gap-1">
       <Button size="sm" variant="outline" disabled={!props.ready} onClick={props.onOrganize}>
         <ListChecksIcon />
         Organize with Grok
