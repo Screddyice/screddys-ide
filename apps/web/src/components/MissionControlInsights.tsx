@@ -11,10 +11,15 @@ import {
   OrbitIcon,
   SquareKanbanIcon,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type Dispatch, type SetStateAction, useEffect, useRef, useState } from "react";
 
 import { formatRelativeTimeLabel } from "../timestampFormat";
-import { missionControlInsights, type MissionControlInsight } from "./MissionControlInsights.logic";
+import {
+  CARD_SWIPE_START,
+  cardSwipe,
+  missionControlInsights,
+  type MissionControlInsight,
+} from "./MissionControlInsights.logic";
 import { Button } from "./ui/button";
 
 const icons = {
@@ -29,7 +34,8 @@ const icons = {
   health: HeartPulseIcon,
 } satisfies Record<MissionControlItem["source"], unknown>;
 
-const ADVANCE_MS = 5_000;
+// A gesture has ended once its scroll events stop for this long.
+const SWIPE_END_MS = 180;
 
 function useInsights() {
   const bridge = typeof window === "undefined" ? undefined : window.desktopBridge;
@@ -52,35 +58,50 @@ function useInsights() {
   return insights;
 }
 
-/**
- * The newest thing from each connection, one card at a time. It moves on every few seconds and
- * holds still while the pointer or keyboard focus is on it.
- */
+/** Two-finger horizontal trackpad swipes over the card step through it, one card per swipe. */
+function useCardSwipe(count: number, setIndex: Dispatch<SetStateAction<number>>) {
+  const ref = useRef<HTMLElement>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- React's wheel listener is passive, so only a native one can stop the page scrolling sideways
+  useEffect(() => {
+    const element = ref.current;
+    if (!element || count < 2) return;
+    let state = CARD_SWIPE_START;
+    let end: number | undefined;
+    const onWheel = (event: WheelEvent) => {
+      if (Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;
+      event.preventDefault();
+      const next = cardSwipe(state, event.deltaX, event.deltaY);
+      state = next.state;
+      const { step } = next;
+      if (step !== 0) setIndex((value) => value + step);
+      window.clearTimeout(end);
+      end = window.setTimeout(() => {
+        state = CARD_SWIPE_START;
+      }, SWIPE_END_MS);
+    };
+    element.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      element.removeEventListener("wheel", onWheel);
+      window.clearTimeout(end);
+    };
+  }, [count, setIndex]);
+  return ref;
+}
+
+/** The newest thing from each connection, one card at a time; swipe or press Next to move on. */
 export function MissionControlInsights() {
   const insights = useInsights();
   const [index, setIndex] = useState(0);
-  const [held, setHeld] = useState(false);
   const count = insights.length;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the timer that moves to the next card while nothing holds it
-  useEffect(() => {
-    if (count < 2 || held) return;
-    const timer = window.setInterval(() => setIndex((value) => value + 1), ADVANCE_MS);
-    return () => window.clearInterval(timer);
-  }, [count, held]);
+  const swipeRef = useCardSwipe(count, setIndex);
   if (count === 0) return null;
-  const insight = insights[index % count]!;
+  const position = ((index % count) + count) % count;
+  const insight = insights[position]!;
   const Icon = icons[insight.source];
   const url = insight.url;
   const time = formatRelativeTimeLabel(insight.at);
   return (
-    <section
-      aria-label="Latest from your connections"
-      className="relative pb-2"
-      onPointerEnter={() => setHeld(true)}
-      onPointerLeave={() => setHeld(false)}
-      onFocus={() => setHeld(true)}
-      onBlur={() => setHeld(false)}
-    >
+    <section ref={swipeRef} aria-label="Latest from your connections" className="relative pb-2">
       {count > 1 && (
         <div
           aria-hidden="true"
@@ -110,7 +131,7 @@ export function MissionControlInsights() {
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label={`Next, ${(index % count) + 1} of ${count}`}
+            aria-label={`Next, ${position + 1} of ${count}`}
             onClick={() => setIndex((value) => value + 1)}
           >
             <ChevronRightIcon />

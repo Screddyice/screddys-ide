@@ -1,7 +1,11 @@
 import type { MissionControlItem } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { missionControlInsights } from "./MissionControlInsights.logic.ts";
+import {
+  CARD_SWIPE_START,
+  cardSwipe,
+  missionControlInsights,
+} from "./MissionControlInsights.logic.ts";
 
 const NOW = Date.parse("2026-12-07T20:00:00Z");
 const item = (
@@ -40,5 +44,53 @@ describe("missionControlInsights", () => {
       ["new mail", "Email · TMN"],
       ["personal mail", "Email · Personal"],
     ]);
+  });
+});
+
+describe("cardSwipe", () => {
+  const run = (events: ReadonlyArray<readonly [number, number]>) => {
+    let state = CARD_SWIPE_START;
+    const steps: number[] = [];
+    for (const [x, y] of events) {
+      const next = cardSwipe(state, x, y);
+      state = next.state;
+      if (next.step !== 0) steps.push(next.step);
+    }
+    return steps;
+  };
+
+  it("moves one card per swipe, either way, however long the momentum runs", () => {
+    expect(
+      run([
+        [12, 0],
+        [20, 1],
+        [30, 0],
+        [60, 0],
+        [40, 0],
+      ]),
+    ).toEqual([1]);
+    expect(
+      run([
+        [-25, 0],
+        [-25, 2],
+        [-80, 0],
+      ]),
+    ).toEqual([-1]);
+  });
+
+  it("ignores short nudges and mostly vertical scrolling", () => {
+    expect(
+      run([
+        [10, 0],
+        [15, 0],
+      ]),
+    ).toEqual([]);
+    expect(
+      run([
+        [30, 80],
+        [30, 90],
+        [30, 70],
+      ]),
+    ).toEqual([]);
   });
 });

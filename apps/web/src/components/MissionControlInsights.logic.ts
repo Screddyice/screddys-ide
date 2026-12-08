@@ -57,3 +57,28 @@ export function missionControlInsights(
       };
     });
 }
+
+export interface CardSwipe {
+  readonly travel: number;
+  /** One swipe moves one card; the rest of its momentum is ignored until the gesture ends. */
+  readonly spent: boolean;
+}
+
+export const CARD_SWIPE_START: CardSwipe = { travel: 0, spent: false };
+const CARD_SWIPE_DISTANCE = 40;
+
+/**
+ * Adds one trackpad scroll event to the current gesture. Returns the card step it triggers:
+ * 1 for the next card (fingers move left), -1 for the previous, 0 for none. Mostly vertical
+ * scrolling is not a swipe, so the page still scrolls past the card.
+ */
+export function cardSwipe(
+  state: CardSwipe,
+  deltaX: number,
+  deltaY: number,
+): { readonly state: CardSwipe; readonly step: -1 | 0 | 1 } {
+  if (state.spent || Math.abs(deltaX) <= Math.abs(deltaY)) return { state, step: 0 };
+  const travel = state.travel + deltaX;
+  if (Math.abs(travel) < CARD_SWIPE_DISTANCE) return { state: { travel, spent: false }, step: 0 };
+  return { state: { travel: 0, spent: true }, step: travel > 0 ? 1 : -1 };
+}
