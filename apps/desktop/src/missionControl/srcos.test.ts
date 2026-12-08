@@ -231,6 +231,11 @@ describe("srcosCredentials", () => {
         expect(sent).toHaveLength(1);
         vi.stubGlobal(
           "fetch",
+          vi.fn(async () => new Response("{}", { status: 503 })),
+        );
+        await expect(srcosCredentials(file, () => 3_600_000)).rejects.toThrow("try again");
+        vi.stubGlobal(
+          "fetch",
           vi.fn(async () => new Response("{}", { status: 400 })),
         );
         await expect(srcosCredentials(file, () => 3_600_000)).rejects.toThrow(

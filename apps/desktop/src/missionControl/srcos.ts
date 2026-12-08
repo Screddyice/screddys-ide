@@ -13,6 +13,7 @@ import {
   parseSrcosSession,
   refreshSrcos,
   signInToSrcos,
+  srcosSignInRefused,
   writeSrcosSignIn,
   type SrcosSession,
 } from "./srcosSignIn.ts";
@@ -86,8 +87,10 @@ function signedInToken(file: string, origin: string, read: SrcosSession, now: ()
       await writeSrcosSignIn(file, origin, next);
       return next.accessToken;
     })()
-      .catch(() => {
-        throw new Error("SRC OS sign-in expired. Press Reconnect on SRC OS to sign in again.");
+      .catch((error: unknown) => {
+        throw error instanceof Error && error.message === srcosSignInRefused
+          ? new Error("SRC OS sign-in expired. Press Reconnect on SRC OS to sign in again.")
+          : new Error("SRC OS could not renew the sign-in just now; Screddy will try again.");
       })
       .finally(() => refreshes.delete(file));
   refreshes.set(file, pending);

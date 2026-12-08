@@ -39,9 +39,16 @@ async function postForm(url: string, fields: Record<string, string>) {
     body: new URLSearchParams(fields).toString(),
     signal: AbortSignal.timeout(12_000),
   });
-  if (!response.ok) throw new Error("SRC OS refused the sign-in");
+  if (!response.ok) {
+    throw response.status === 400 || response.status === 401
+      ? new Error(srcosSignInRefused)
+      : new Error("SRC OS could not answer the sign-in");
+  }
   return obj(await response.json());
 }
+
+/** SRC OS turned the grant down: the sign-in is spent or revoked, not just unreachable. */
+export const srcosSignInRefused = "SRC OS refused the sign-in";
 
 function session(
   token: Record<string, unknown>,
@@ -88,16 +95,21 @@ async function endpoints(origin: string) {
 /** Waits for the browser's redirect carrying this sign-in's state, ignoring any other request. */
 function listen(state: string) {
   const server = NodeHttp.createServer();
+  let fail: (error: unknown) => void = () => {};
+  // Stays attached for the listener's life, so a late server error ends the sign-in instead of the app.
+  server.on("error", (error) => fail(error));
   const ready = new Promise<number>((resolve, reject) => {
-    server.once("error", reject);
+    fail = reject;
     server.listen(0, "127.0.0.1", () => {
       const address = server.address();
       if (address && typeof address === "object") resolve(address.port);
       else reject(new Error("Could not open the sign-in listener"));
     });
   });
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const redirect = new Promise<URLSearchParams>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("The sign-in timed out")), signInTimeoutMs);
+    void ready.then(() => (fail = reject), reject);
+    timer = setTimeout(() => reject(new Error("The sign-in timed out")), signInTimeoutMs);
     server.on("request", (request, response) => {
       const url = new URL(request.url ?? "/", "http://127.0.0.1");
       if (
@@ -115,7 +127,16 @@ function listen(state: string) {
       resolve(url.searchParams);
     });
   });
-  return { ready, redirect, close: () => server.close() };
+  // A sign-in that fails before the redirect never awaits it; that is not an unhandled rejection.
+  redirect.catch(() => {});
+  return {
+    ready,
+    redirect,
+    close: () => {
+      clearTimeout(timer);
+      server.close();
+    },
+  };
 }
 
 /**
