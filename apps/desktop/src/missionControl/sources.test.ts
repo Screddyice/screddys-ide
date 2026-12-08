@@ -9,6 +9,7 @@ import {
   connector,
   readMail,
   readSlack,
+  reconnectConnector,
   saveConnectorSetup,
   sharedContextHome,
   sourceHints,
@@ -277,6 +278,67 @@ it("creates mission-control.json on the first setup", async () => {
       await saveConnectorSetup(directory, { connector: "tasks", connection: "tasks_me" }),
     ).toEqual({ ok: true });
     expect((await bindingsAt(directory))?.tasks).toBe("tasks_me");
+  } finally {
+    await NodeFSP.rm(directory, { recursive: true, force: true });
+  }
+});
+
+it("reconnects an account with a fresh sign-in and saves the new connection by itself", async () => {
+  const directory = await NodeFSP.mkdtemp(
+    NodePath.join(NodeOS.tmpdir(), "screddy-reconnect-test-"),
+  );
+  try {
+    const bin = NodePath.join(directory, ".composio");
+    await NodeFSP.mkdir(bin);
+    // `composio link <toolkit> --alias <alias>` signs in; `composio link <toolkit> --list` lists accounts.
+    // The fake finishes the sign-in for every toolkit except Linear.
+    await NodeFSP.writeFile(
+      NodePath.join(bin, "composio"),
+      `#!/bin/sh
+if [ "$3" = "--list" ]; then cat "$PWD/$2.accounts" 2>/dev/null || echo '{"items":[]}'; exit 0; fi
+echo "$2 $4" >> "$PWD/links"
+[ "$2" = "linear" ] || printf '{"items":[{"alias":"%s","status":"ACTIVE"}]}' "$4" > "$PWD/$2.accounts"
+`,
+      { mode: 0o700 },
+    );
+    const base = NodePath.join(directory, "base");
+    await saveConnectorSetup(base, { connector: "slack", connection: "slack_old" });
+    await saveConnectorSetup(base, { connector: "linear", connection: "linear_old" });
+    await saveConnectorSetup(base, {
+      connector: "email",
+      label: "Work",
+      email: "me@example.com",
+      connection: "gmail_old",
+    });
+    const now = 1_800_000_000_000;
+    const alias = (source: string) => `screddy-${source}-${now.toString(36)}`;
+
+    expect(
+      await reconnectConnector(directory, base, { source: "slack", account: "Slack" }, now),
+    ).toEqual({ ok: true, signedIn: true });
+    expect(
+      await reconnectConnector(directory, base, { source: "email", account: "Work" }, now),
+    ).toEqual({ ok: true, signedIn: true });
+    // A sign-in that never finishes leaves the saved connection alone.
+    expect(
+      await reconnectConnector(directory, base, { source: "linear", account: "Linear" }, now),
+    ).toEqual({ ok: false, error: "The sign-in was not finished. Press Reconnect to try again." });
+    expect(await bindingsAt(base)).toMatchObject({
+      slack: alias("slack"),
+      linear: "linear_old",
+      mail: [{ label: "Work", email: "me@example.com", selector: alias("email") }],
+    });
+    expect(await NodeFSP.readFile(NodePath.join(directory, "links"), "utf8")).toBe(
+      `slack ${alias("slack")}\ngmail ${alias("email")}\nlinear ${alias("linear")}\n`,
+    );
+
+    // Nothing is signed in for a connector that was never set up, or one with no account sign-in.
+    expect(
+      await reconnectConnector(directory, base, { source: "tasks", account: "Personal" }, now),
+    ).toEqual({ ok: false, error: "Set this connector up first, then reconnect it." });
+    expect(
+      await reconnectConnector(directory, base, { source: "context", account: "Workspace" }, now),
+    ).toEqual({ ok: true, signedIn: false });
   } finally {
     await NodeFSP.rm(directory, { recursive: true, force: true });
   }

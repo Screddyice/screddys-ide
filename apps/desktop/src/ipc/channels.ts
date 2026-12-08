@@ -151,6 +151,8 @@ export const SET_MISSION_CONTROL_JEV_KEY_CHANNEL = "desktop:set-mission-control-
 export const GET_MISSION_CONTROL_CHANNEL = "desktop:get-mission-control";
 export const GET_MISSION_CONTROL_CONNECTORS_CHANNEL = "desktop:get-mission-control-connectors";
 export const SET_MISSION_CONTROL_CONNECTOR_CHANNEL = "desktop:set-mission-control-connector";
+export const RECONNECT_MISSION_CONTROL_CONNECTOR_CHANNEL =
+  "desktop:reconnect-mission-control-connector";
 export const GET_MISSION_CONTROL_REPLY_CHANNEL = "desktop:get-mission-control-reply";
 export const RUN_MISSION_CONTROL_ACTION_CHANNEL = "desktop:run-mission-control-action";
 export const GET_MISSION_CONTROL_AGENT_ACTIVITY_CHANNEL =

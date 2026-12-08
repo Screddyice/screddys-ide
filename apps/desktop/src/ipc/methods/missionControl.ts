@@ -9,6 +9,8 @@ import {
   MissionControlConnectorsSchema,
   MissionControlConnectorSetupSchema,
   MissionControlConnectorSetupResultSchema,
+  MissionControlConnectorReconnectSchema,
+  MissionControlConnectorReconnectResultSchema,
   type MissionControlConnector,
   MissionControlActionItemIdSchema,
   MissionControlActionRequestSchema,
@@ -42,6 +44,7 @@ import {
   connector,
   connectorCatalog,
   saveConnectorSetup,
+  reconnectConnector,
   sourceHints,
   readLinear,
   readMail,
@@ -361,6 +364,22 @@ export const setMissionControlConnector = makeIpcMethod({
       return { ok: false as const, error: "Connectors are set up in the local Screddy app." };
     }
     return yield* Effect.promise(() => saveConnectorSetup(environment.baseDir, setup));
+  }),
+});
+
+export const reconnectMissionControlConnector = makeIpcMethod({
+  channel: IpcChannels.RECONNECT_MISSION_CONTROL_CONNECTOR_CHANNEL,
+  payload: MissionControlConnectorReconnectSchema,
+  result: MissionControlConnectorReconnectResultSchema,
+  handler: Effect.fn("desktop.ipc.missionControl.reconnectConnector")(function* (target) {
+    const environment = yield* DesktopEnvironment.DesktopEnvironment;
+    if (!environment.isPackaged || environment.platform !== "darwin") {
+      return { ok: false as const, error: "Connectors are set up in the local Screddy app." };
+    }
+    const now = yield* Clock.currentTimeMillis;
+    return yield* Effect.promise(() =>
+      reconnectConnector(environment.homeDirectory, environment.baseDir, target, now),
+    );
   }),
 });
 

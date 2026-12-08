@@ -1268,6 +1268,19 @@ export const MissionControlConnectorSetupResultSchema = Schema.Union([
 ]);
 export type MissionControlConnectorSetupResult =
   typeof MissionControlConnectorSetupResultSchema.Type;
+/** Which connector to reconnect: its row on the Connections page. */
+export const MissionControlConnectorReconnectSchema = Schema.Struct({
+  source: MissionControlSourceSchema,
+  account: ConnectorValue(64),
+});
+export type MissionControlConnectorReconnect = typeof MissionControlConnectorReconnectSchema.Type;
+/** `signedIn` is false for a connector with no account sign-in, which is only read again. */
+export const MissionControlConnectorReconnectResultSchema = Schema.Union([
+  Schema.Struct({ ok: Schema.Literal(true), signedIn: Schema.Boolean }),
+  Schema.Struct({ ok: Schema.Literal(false), error: Schema.String }),
+]);
+export type MissionControlConnectorReconnectResult =
+  typeof MissionControlConnectorReconnectResultSchema.Type;
 export type MissionControlConnector = typeof MissionControlConnectorSchema.Type;
 export const MissionControlConnectorsSchema = Schema.Array(MissionControlConnectorSchema);
 export const MissionControlResponseSchema = Schema.Struct({
@@ -1465,6 +1478,10 @@ export interface DesktopBridge {
   setMissionControlConnector?: (
     setup: MissionControlConnectorSetup,
   ) => Promise<MissionControlConnectorSetupResult>;
+  /** Signs one connector's account in again and saves the new connection on this Mac. */
+  reconnectMissionControlConnector?: (
+    target: MissionControlConnectorReconnect,
+  ) => Promise<MissionControlConnectorReconnectResult>;
   getMissionControlReply: (itemId: string) => Promise<MissionControlReplyPreview>;
   runMissionControlAction: (
     request: MissionControlActionRequest,
