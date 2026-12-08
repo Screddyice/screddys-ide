@@ -128,6 +128,8 @@ Agent Swarm shows the output rate, burn rate and session tokens for each running
 
 Settings › Sharing & access lists every device signed in to this Mac's Screddy. Each row now says what it may do in plain words, "Full access", "Chat only" or "3 of 16 permissions", and hovering lists the allowed actions. A grey dot means the device is not connected right now. This Mac shows as "Screddy Desktop".
 
+If the Cursor CLI has taken over Grok on your machine (it leaves `~/.cursor/grok-switch.json`), Screddy no longer tries to update Grok itself, since `grok update` refuses in that state; update it through Cursor (`cursor-agent update`). Grok's usage meter also keeps working when the Cursor CLI stores its own Grok session, without an email, in `~/.grok/auth.json`.
+
 ## Text Screddy over iMessage
 
 Settings › Messages is where you choose how you text Screddy (iMessage, WhatsApp, Slack or Telegram; the Telegram settings moved there). For iMessage it shows whether BlueBubbles and this bridge are answering, without showing the password, token or phone numbers. WhatsApp and Slack are not available yet.

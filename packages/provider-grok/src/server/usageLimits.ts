@@ -20,7 +20,8 @@ const GrokCredentials = Schema.Record(
   Schema.Struct({
     key: Schema.optional(Schema.String),
     auth_mode: Schema.optional(Schema.String),
-    email: Schema.optional(Schema.String),
+    // Other tools sharing auth.json, such as the Cursor CLI, write a null email.
+    email: Schema.optional(Schema.NullOr(Schema.String)),
   }),
 );
 const decodeCredentials = Schema.decodeEffect(Schema.fromJsonString(GrokCredentials));
