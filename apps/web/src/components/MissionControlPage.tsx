@@ -61,7 +61,6 @@ import doubleHorizonCover from "./missionControlCovers/double-horizon.webp";
 import spiralGalaxyCover from "./missionControlCovers/spiral-galaxy.webp";
 import starlightCover from "./missionControlCovers/starlight.webp";
 import stillLakeCover from "./missionControlCovers/still-lake.webp";
-import { MissionControlJarvis } from "./voice/MissionControlJarvis";
 import { findTextingAssistant, isTextingAssistantThread } from "./voice/jarvisVoice.logic";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { Button } from "./ui/button";
@@ -96,7 +95,6 @@ const coverUrls = {
 const panelLabels = {
   priorities: "Top priorities",
   activity: "Agent activity",
-  jarvis: "Jarvis",
 } as const;
 
 function isPanel(value: unknown): value is keyof typeof panelLabels {
@@ -333,16 +331,6 @@ export function MissionControlPage() {
             </nav>
             {panel === "priorities" ? (
               <MissionControlPriorities />
-            ) : panel === "jarvis" ? (
-              <MissionControlJarvis
-                assistant={assistantThread}
-                assistantStatus={assistantRow?.status ?? null}
-                running={[
-                  ...running.map(({ thread }) => thread.title),
-                  ...outsideRunning.map((agent) => agent.title),
-                ]}
-                attention={attention.map(({ thread }) => thread.title)}
-              />
             ) : (
               <MissionControlAgentActivity
                 threads={threads.filter((thread) => !isTextingAssistantThread(thread))}

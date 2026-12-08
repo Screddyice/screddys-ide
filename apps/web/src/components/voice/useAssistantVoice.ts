@@ -13,7 +13,6 @@ import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { DEFAULT_INTERACTION_MODE } from "../../types";
 import { useBlurtModeHandoff } from "../chat/useBlurtModeHandoff";
 import { useBlurtModeSwitch } from "../chat/useBlurtModeSwitch";
-import { useBlurtVoiceSession } from "../chat/useBlurtVoiceSession";
 import type { MissionControlThreadStatus } from "../MissionControl.logic";
 import { jarvisAvailability } from "./jarvisVoice.logic";
 
@@ -60,19 +59,6 @@ function useAssistantTurns({ assistant, assistantStatus, frame }: AssistantVoice
     runs: projection?.runs ?? EMPTY_RUNS,
     messages: projection?.messages ?? EMPTY_MESSAGES,
   };
-}
-
-/** A Blurt voice session with the Texting assistant chat: one spoken turn at a time. */
-export function useAssistantVoice(input: AssistantVoiceInput) {
-  const { availability, send, runs, messages } = useAssistantTurns(input);
-  const voice = useBlurtVoiceSession({
-    canStart: availability.canStart,
-    needsAttention: availability.needsAttention,
-    runs,
-    messages,
-    onSend: send,
-  });
-  return { voice, availability };
 }
 
 /**
