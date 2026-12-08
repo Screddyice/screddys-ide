@@ -105,7 +105,9 @@ function ItemRow({
         <div className={className}>{content}</div>
       )}
       {resolved ? (
-        <span className="text-xs text-muted-foreground">Replied</span>
+        <span className="text-xs text-muted-foreground">
+          {item.source === "linear" || item.source === "tasks" ? "Completed" : "Replied"}
+        </span>
       ) : (
         <>
           <MissionControlItemAction item={item} onDone={onDone} />
@@ -220,8 +222,7 @@ export function MissionControlPriorities() {
       // Lessons and health readings are context for the map, not work to do: no row here.
       item.source !== "lessons" &&
       item.source !== "health" &&
-      (account || scope.includes(item.source)) &&
-      ((account && !replies) || resolved.get(item.id) !== item.activity),
+      (account || scope.includes(item.source)),
   );
   const visible = displayed.slice(0, account ? mailPageSize : priorityLimit);
   // Google Tasks the ranked rows left out, listed under them on the full view.
@@ -341,9 +342,9 @@ export function MissionControlPriorities() {
                 handoff={handoffs[index]}
                 resolved={resolved.get(item.id) === item.activity}
                 onDone={(result) => {
+                  // The row stays put, marked done: refetching here re-ranks the list under the cursor.
                   setResolved((previous) => new Map(previous).set(item.id, item.activity));
                   toastManager.add({ type: "success", title: result.message });
-                  active.refresh();
                 }}
                 onChanged={onChanged}
               />
@@ -423,7 +424,6 @@ export function MissionControlPriorities() {
                   onDone={(result) => {
                     setResolved((previous) => new Map(previous).set(item.id, item.activity));
                     toastManager.add({ type: "success", title: result.message });
-                    active.refresh();
                   }}
                   onChanged={onChanged}
                 />

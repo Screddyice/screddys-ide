@@ -146,7 +146,8 @@ it("sends the reviewed reply and completes the exact Linear row on its own butto
       .element(dialog.getByRole("textbox", { name: "Your reply" }))
       .toHaveValue("I’ll review today.");
     await send.click();
-    await expect.element(screen.getByText("Review request")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Replied")).toBeVisible();
+    await expect.element(screen.getByText("Review request")).toBeVisible();
     expect(getMissionControlReply).toHaveBeenCalledExactlyOnceWith(reply.id);
     expect(runMissionControlAction).toHaveBeenNthCalledWith(2, {
       kind: "reply",
@@ -156,18 +157,21 @@ it("sends the reviewed reply and completes the exact Linear row on its own butto
     });
 
     await screen.getByRole("button", { name: "Mark complete" }).first().click();
-    await expect.element(screen.getByText("Fix checkout test")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Completed")).toBeVisible();
+    await expect.element(screen.getByText("Fix checkout test")).toBeVisible();
     expect(runMissionControlAction).toHaveBeenNthCalledWith(3, {
       kind: "complete-linear",
       itemId: issue.id,
     });
 
     await screen.getByRole("button", { name: "Mark complete" }).click();
-    await expect.element(screen.getByText("Renew passport")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Completed").nth(1)).toBeVisible();
     expect(runMissionControlAction).toHaveBeenNthCalledWith(4, {
       kind: "complete-task",
       itemId: task.id,
     });
+    // Nothing re-ranks the list under the cursor: the rows stay where they were.
+    expect(getMissionControl).toHaveBeenCalledOnce();
   } finally {
     if (previousBridge) window.desktopBridge = previousBridge;
     else Reflect.deleteProperty(window, "desktopBridge");
@@ -227,7 +231,7 @@ it("replies to a Slack item in its thread after showing where the reply will go"
     await expect.element(dialog.getByText("@owner (Example)")).toBeVisible();
     await dialog.getByRole("textbox", { name: "Your reply" }).fill("Signed off.");
     await dialog.getByRole("button", { name: "Post reply" }).click();
-    await expect.element(screen.getByText("@you can you sign off?")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Replied")).toBeVisible();
     expect(getMissionControlReply).toHaveBeenCalledExactlyOnceWith(mention.id);
     expect(runMissionControlAction).toHaveBeenCalledExactlyOnceWith({
       kind: "reply",
