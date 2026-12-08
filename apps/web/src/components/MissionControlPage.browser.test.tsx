@@ -32,9 +32,13 @@ it("defaults to Top priorities and shows the selected view beneath the Mission C
     getLocalEnvironmentBootstraps: () => [],
   } satisfies Partial<DesktopBridge>);
   await using screen = await render(<MissionControlPage />);
-  const selector = screen.getByRole("combobox", { name: "Mission Control view" });
-  expect(selector.elements()).toHaveLength(1);
-  await expect.element(selector).toHaveTextContent("Top priorities");
+  const selector = screen.getByRole("group", { name: "Mission Control view" });
+  const tab = (name: string) => selector.getByRole("button", { name, exact: true });
+  // Every view is a visible tab, Connections included, with the open one pressed.
+  for (const name of ["Top priorities", "Agent activity", "Jarvis", "Connections"]) {
+    await expect.element(tab(name)).toBeVisible();
+  }
+  await expect.element(tab("Top priorities")).toHaveAttribute("aria-pressed", "true");
   const workspace = screen.getByRole("region", { name: "Mission Control", exact: true }).element();
   const title = screen.getByRole("heading", { name: "Mission Control", exact: true });
   const priorities = screen.getByRole("heading", { name: "Top priorities", exact: true });
@@ -53,21 +57,16 @@ it("defaults to Top priorities and shows the selected view beneath the Mission C
   const scrollArea = workspace.lastElementChild as HTMLElement;
   scrollArea.scrollTop = scrollArea.scrollHeight;
   expect(scrollArea.scrollTop).toBeGreaterThan(0);
-  await selector.click();
-  await expect
-    .element(page.getByRole("option", { name: "Top priorities" }))
-    .toHaveAttribute("aria-selected", "true");
-  await page.getByRole("option", { name: "Agent activity" }).click();
+  await tab("Agent activity").click();
   expect(scrollArea.scrollTop).toBe(0);
-  await expect.element(selector).toHaveTextContent("Agent activity");
+  await expect.element(tab("Agent activity")).toHaveAttribute("aria-pressed", "true");
   await expect.element(screen.getByRole("heading", { name: "Agent activity" })).toBeVisible();
   await expect
     .element(screen.getByRole("heading", { name: "Top priorities" }))
     .not.toBeInTheDocument();
 
-  await selector.click();
-  await page.getByRole("option", { name: "Top priorities" }).click();
-  await expect.element(selector).toHaveTextContent("Top priorities");
+  await tab("Top priorities").click();
+  await expect.element(tab("Top priorities")).toHaveAttribute("aria-pressed", "true");
   await expect.element(screen.getByRole("heading", { name: "Top priorities" })).toBeVisible();
 });
 
@@ -146,8 +145,10 @@ it("shows the Jarvis voice view with its panels, and says how to start when ther
     closeBlurtVoice: vi.fn().mockResolvedValue(undefined),
   } satisfies Partial<DesktopBridge>);
   await using screen = await render(<MissionControlPage />);
-  await screen.getByRole("combobox", { name: "Mission Control view" }).click();
-  await page.getByRole("option", { name: "Jarvis" }).click();
+  await screen
+    .getByRole("group", { name: "Mission Control view" })
+    .getByRole("button", { name: "Jarvis", exact: true })
+    .click();
 
   const core = screen.getByRole("button", { name: "Start voice mode" });
   await expect.element(core).toBeVisible();
@@ -196,8 +197,10 @@ it("turns Blurt mode on and off in the Blurt app when you click the centre of th
   } satisfies Partial<DesktopBridge>);
   try {
     await using screen = await render(<MissionControlPage />);
-    await screen.getByRole("combobox", { name: "Mission Control view" }).click();
-    await page.getByRole("option", { name: "Jarvis" }).click();
+    await screen
+      .getByRole("group", { name: "Mission Control view" })
+      .getByRole("button", { name: "Jarvis", exact: true })
+      .click();
     const context = screen.getByRole("region", { name: "Your context" });
     await expect.element(context.getByText("Click the centre for Blurt mode")).toBeVisible();
 
@@ -272,8 +275,10 @@ it("lists every connector on the Context view with its state, and sets them up t
     setMissionControlConnector,
   } satisfies Partial<DesktopBridge>);
   await using screen = await render(<MissionControlPage />);
-  await screen.getByRole("combobox", { name: "Mission Control view" }).click();
-  await page.getByRole("option", { name: "Context", exact: true }).click();
+  await screen
+    .getByRole("group", { name: "Mission Control view" })
+    .getByRole("button", { name: "Connections", exact: true })
+    .click();
 
   const list = screen.getByRole("region", { name: "Context connectors" });
   await expect.element(list.getByText("1 of 3 connectors are feeding context")).toBeVisible();
@@ -377,7 +382,9 @@ it("sits on one of the Team Nebula covers in both themes, and lets it show throu
         expect(card.backdropFilter).toContain("blur");
         expect(card.backgroundColor.startsWith("rgba(255, 255, 255")).toBe(!dark);
         // Secondary text on glass is stronger than on a solid page, to hold 4.5:1 over any cover.
-        const muted = document.querySelector('[data-slot="sidebar-inset"] .text-muted-foreground')!;
+        const muted = document.querySelector(
+          '[data-slot="sidebar-inset"] .text-muted-foreground:not([data-slot="toggle"])',
+        )!;
         expect(getComputedStyle(muted).color).toBe(dark ? "rgb(212, 212, 212)" : "rgb(63, 63, 70)");
         // The title, map glass and sidebar each have a light and a dark look.
         const looks = [
