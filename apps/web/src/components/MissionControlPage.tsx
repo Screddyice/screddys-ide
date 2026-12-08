@@ -48,6 +48,7 @@ import { useUsage } from "../state/usage";
 import { useUsageRange } from "./desktop/useUsageRange";
 import { MissionControlAgentActivity } from "./MissionControlAgentActivity.tsx";
 import { MissionControlContextGraph } from "./MissionControlContextGraph.tsx";
+import { MissionControlInsights } from "./MissionControlInsights.tsx";
 import { MissionControlPriorities } from "./MissionControlPriorities.tsx";
 import { MissionControlTokenBar } from "./MissionControlTokenBar.tsx";
 import { ProjectFavicon } from "./ProjectFavicon";
@@ -284,6 +285,8 @@ export function MissionControlPage() {
               </Button>
             </div>
           </header>
+
+          <MissionControlInsights />
 
           <MissionControlContextGraph
             focuses={focuses}
