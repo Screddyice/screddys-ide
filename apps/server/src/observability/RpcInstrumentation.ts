@@ -91,6 +91,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverCheckOtlpEndpoint]: "server",
   [WS_METHODS.serverListTextGeneratorModels]: "server",
   [WS_METHODS.serverPrepareTriage]: "server",
+  [WS_METHODS.serverWriteMissionControlInsights]: "server",
   [WS_METHODS.serverGetUsageSummary]: "server",
   [WS_METHODS.serverGetTokenHubStats]: "server",
   [WS_METHODS.serverGetSwarmSnapshot]: "server",
