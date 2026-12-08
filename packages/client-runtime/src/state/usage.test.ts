@@ -85,7 +85,12 @@ function harness(ids = ["a"], modelFilters: Record<string, UsageModelFilter> = {
       presentationAtom: (environmentId: EnvironmentId) => get(environmentId).presentation,
     },
   } satisfies Parameters<typeof refreshUsage>[0];
-  return { registry, environments, requested, refresh: () => refreshUsage(options) };
+  return {
+    registry,
+    environments,
+    requested,
+    refresh: (automatic = false) => refreshUsage({ ...options, automatic }),
+  };
 }
 
 describe("manual usage refresh", () => {
@@ -157,6 +162,25 @@ describe("manual usage refresh", () => {
     healthy!.scan.resolve(summary);
     await refreshing;
     expect(finished).toBe(true);
+  });
+
+  it("skips a timer's refresh while the same usage is being read or was just read", async () => {
+    const {
+      environments: [environment],
+      requested,
+      refresh,
+    } = harness(["timers"]);
+    const entry = environment!;
+    const manual = refresh();
+    await refresh(true);
+    expect(requested).toHaveLength(1);
+    entry.rates.resolve(AsyncResult.success(pricing));
+    entry.scan.resolve(summary);
+    await manual;
+    await refresh(true);
+    expect(requested).toHaveLength(1);
+    await refresh();
+    expect(requested).toHaveLength(2);
   });
 
   it("replaces a scan that started before pricing was refreshed", async () => {

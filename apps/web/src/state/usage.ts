@@ -84,7 +84,7 @@ export interface UsageView {
   readonly isPending: boolean;
   readonly shown: { readonly window: UsageSummaryInput; readonly merged: MergedUsage } | null;
   readonly isPartial: boolean;
-  readonly refresh: (input?: UsageSummaryInput) => Promise<void>;
+  readonly refresh: (input?: UsageSummaryInput, automatic?: boolean) => Promise<void>;
 }
 
 export function mergeAnsweredUsage(
@@ -181,8 +181,9 @@ export function useUsage(
   }
   const { selectedEnvironments, merged } = current;
 
-  const refresh = (nextInput?: UsageSummaryInput) =>
+  const refresh = (nextInput?: UsageSummaryInput, automatic = false) =>
     refreshUsage({
+      automatic,
       registry: appAtomRegistry,
       server: serverEnvironment,
       presentations: environmentPresentations,

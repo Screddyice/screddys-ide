@@ -50,14 +50,14 @@ function TokenUsagePublisher({
   useTokenThroughput(environments, summary?.today.totalTokens ?? null);
   const busy = useRef(false);
   const navigate = useNavigate();
-  const requestRefresh = useEffectEvent(() => {
+  const requestRefresh = useEffectEvent((automatic: boolean) => {
     // Midnight or a time zone change moves "today", even while nothing can be read.
     const next = rollOver();
     if (busy.current || !environments.some((host) => host.canReadDiagnostics && host.isConnected)) {
       return;
     }
     busy.current = true;
-    void refresh(next.month)
+    void refresh(next.month, automatic)
       .finally(() => {
         busy.current = false;
       })
@@ -68,10 +68,10 @@ function TokenUsagePublisher({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Owns native menu subscriptions and a refresh timer while the renderer is mounted.
   useEffect(() => {
     const unsubscribe = subscribe((action) => {
-      if (action === "refresh") requestRefresh();
+      if (action === "refresh") requestRefresh(false);
       if (action === "open") openUsage();
     });
-    const timer = window.setInterval(() => requestRefresh(), REFRESH_MS);
+    const timer = window.setInterval(() => requestRefresh(true), REFRESH_MS);
     return () => {
       window.clearInterval(timer);
       unsubscribe();

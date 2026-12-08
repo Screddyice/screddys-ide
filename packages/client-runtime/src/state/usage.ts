@@ -17,6 +17,13 @@ export function usageSummaryInput(
   return modelFilter === undefined ? input : { ...input, modelFilter };
 }
 
+const AUTOMATIC_USAGE_REFRESH_FLOOR_MS = 30_000;
+// The menu bar and Mission Control each re-read usage on their own timer; one read serves both.
+const usageRefreshState = new WeakMap<
+  AtomRegistry.AtomRegistry,
+  Map<string, { running: number; finishedAt: number }>
+>();
+
 const limitsRefreshAfter = new Map<EnvironmentId, number>();
 const limitsRefreshes = new Map<EnvironmentId, Promise<unknown>>();
 
@@ -49,6 +56,7 @@ export async function refreshUsage({
   presentations,
   environmentIds,
   input,
+  automatic = false,
 }: {
   registry: AtomRegistry.AtomRegistry;
   server: Pick<
@@ -58,13 +66,33 @@ export async function refreshUsage({
   presentations: Pick<ReturnType<typeof createEnvironmentPresentationAtoms>, "presentationAtom">;
   environmentIds: readonly EnvironmentId[];
   input: UsageSummaryInput;
+  /** A timer's refresh, skipped while another read of the same usage runs or just finished. */
+  automatic?: boolean;
 }): Promise<void> {
+  let states = usageRefreshState.get(registry);
+  if (states === undefined) {
+    states = new Map();
+    usageRefreshState.set(registry, states);
+  }
+  const refreshStates = states;
   await Promise.all(
     environmentIds.map(async (environmentId) => {
-      const query = server.usageSummary({
-        environmentId,
-        input: usageSummaryInput(input, registry.get(server.usageModelFilterAtom(environmentId))),
-      });
+      const requestInput = usageSummaryInput(
+        input,
+        registry.get(server.usageModelFilterAtom(environmentId)),
+      );
+      const key = `${environmentId}\u0000${JSON.stringify(requestInput)}`;
+      const state = refreshStates.get(key) ?? { running: 0, finishedAt: Number.NEGATIVE_INFINITY };
+      refreshStates.set(key, state);
+      // @effect-diagnostics-next-line globalDate:off
+      const now = Date.now();
+      if (
+        automatic &&
+        (state.running > 0 || now - state.finishedAt < AUTOMATIC_USAGE_REFRESH_FLOOR_MS)
+      ) {
+        return;
+      }
+      const query = server.usageSummary({ environmentId, input: requestInput });
       const presentation = presentations.presentationAtom(environmentId);
       const controller = new AbortController();
       const abortWhenDisconnected = () => {
@@ -72,6 +100,7 @@ export async function refreshUsage({
       };
       const unsubscribe = registry.subscribe(presentation, abortWhenDisconnected);
       abortWhenDisconnected();
+      state.running += 1;
       try {
         const ratesResult = await runAtomCommand(
           registry,
@@ -90,6 +119,9 @@ export async function refreshUsage({
         });
       } finally {
         unsubscribe();
+        state.running -= 1;
+        // @effect-diagnostics-next-line globalDate:off
+        state.finishedAt = Date.now();
       }
     }),
   );
