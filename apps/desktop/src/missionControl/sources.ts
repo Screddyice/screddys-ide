@@ -293,11 +293,21 @@ export async function saveConnectorSetup(
         bindings.srcosTenant === setup.tenant &&
         (bindings.srcosCredentialFile ?? "") === setup.credentialFile;
       break;
-    case "context":
+    case "context": {
+      let path = "";
+      if (setup.path.trim()) {
+        const found = await contextFileAt(setup.path);
+        if ("error" in found) return fail(found.error);
+        path = found.path;
+      }
+      put("contextFile", path);
+      accepted = (bindings) => (bindings.contextFile ?? "") === path;
+      break;
+    }
     case "health": {
-      const key = setup.connector === "context" ? "contextFile" : "healthCommand";
-      put(key, setup.path);
-      accepted = (bindings) => (bindings[key] ?? "") === setup.path;
+      const path = setup.path.trim() ? sharedContextHome(setup.path) : "";
+      put("healthCommand", path);
+      accepted = (bindings) => (bindings.healthCommand ?? "") === path;
       break;
     }
     default: {
@@ -804,8 +814,46 @@ export async function readTasks(api: Connector, account: string): Promise<Items>
   };
 }
 
-export async function sharedContext(path: string) {
-  const contents = await NodeFSP.readFile(path, "utf8");
+const CONTEXT_FILE_NAMES = ["CONTEXT.md", "AGENTS.md", "CLAUDE.md"] as const;
+
+/** Undoes how a path arrives when pasted: quotes, shell escapes, a file:// URL, or a leading ~. */
+export function sharedContextHome(typed: string): string {
+  let path = typed
+    .trim()
+    .replace(/^(['"])(.*)\1$/s, "$2")
+    .trim();
+  if (path.startsWith("file://")) {
+    try {
+      path = decodeURIComponent(new URL(path).pathname);
+    } catch {
+      return path;
+    }
+  }
+  path = path.replace(/\\(.)/g, "$1");
+  if (path === "~" || path.startsWith("~/")) path = NodePath.join(NodeOS.homedir(), path.slice(1));
+  return path;
+}
+
+/** The context file a typed path names: the file itself, or the context file in that folder. */
+async function contextFileAt(typed: string): Promise<{ path: string } | { error: string }> {
+  const path = sharedContextHome(typed);
+  if (!NodePath.isAbsolute(path)) return { error: "Enter a full path that starts with / or ~." };
+  const stat = await NodeFSP.stat(path).catch(() => null);
+  if (!stat) return { error: "No file at that path. Check the spelling and try again." };
+  if (stat.isFile()) return { path };
+  for (const name of CONTEXT_FILE_NAMES) {
+    const candidate = NodePath.join(path, name);
+    if ((await NodeFSP.stat(candidate).catch(() => null))?.isFile()) return { path: candidate };
+  }
+  return {
+    error: "That folder has no CONTEXT.md, AGENTS.md or CLAUDE.md. Pick the context file itself.",
+  };
+}
+
+export async function sharedContext(saved: string) {
+  const found = await contextFileAt(saved);
+  if ("error" in found) throw new Error(found.error);
+  const contents = await NodeFSP.readFile(found.path, "utf8");
   return teamLaneOrder(contents);
 }
 
