@@ -1519,6 +1519,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 :root.dark .mission-control-glass [data-slot="button"]:not(.bg-card *)[aria-pressed="true"] {
   background-color: var(--primary);
   border-color: transparent;
+  color: rgb(17 17 17);
 }
 
 /* The map's one action and the chosen chip take the theme's action colour, like New thread. */
