@@ -1389,6 +1389,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "telegram-bridge",
     title: "Telegram",
     to: "/settings/messages",
+    targetId: "telegram",
     searchTerms: ["phone bot token pairing allowlist threads approve interrupt notifications"],
     environmentOnly: true,
   },

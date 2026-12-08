@@ -1,8 +1,4 @@
-import type {
-  ImessageBridgeStatus,
-  TelegramAllowInput,
-  TelegramBridgeStatus,
-} from "@t3tools/contracts";
+import type { TelegramAllowInput, TelegramBridgeStatus } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 
@@ -51,14 +47,4 @@ export function allowTelegramUser(payload: TelegramAllowInput): Promise<Telegram
 
 export function removeTelegramUser(userId: number): Promise<TelegramBridgeStatus> {
   return call((client) => client.telegram.remove({ headers: {}, payload: { userId } }));
-}
-
-/** Null when the local server could not be asked, as opposed to a bridge that is not set up. */
-export function loadImessageBridge(): Promise<ImessageBridgeStatus | null> {
-  return runPrimaryHttp(
-    PrimaryEnvironmentHttpClient.pipe(
-      Effect.flatMap((client) => client.telegram.imessageStatus({ headers: {} })),
-      Effect.orElseSucceed(() => null),
-    ),
-  ).catch(() => null);
 }

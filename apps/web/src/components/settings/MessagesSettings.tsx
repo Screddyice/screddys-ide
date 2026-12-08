@@ -1,11 +1,15 @@
 import type { ImessageBridgeStatus } from "@t3tools/contracts";
+import { useLocation } from "@tanstack/react-router";
+import * as Effect from "effect/Effect";
 import { useEffect, useState } from "react";
+
+import { PrimaryEnvironmentHttpClient } from "~/environments/primary/httpClient";
+import { runPrimaryHttp } from "~/lib/runtime";
 
 import { Button } from "../ui/button";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { searchableSetting } from "./settingsSearch";
-import { loadImessageBridge } from "./telegramBridge";
 import { TelegramSettingsSection } from "./TelegramSettings";
 
 const CHANNELS = [
@@ -15,6 +19,22 @@ const CHANNELS = [
   { id: "telegram", label: "Telegram" },
 ] as const;
 type Channel = (typeof CHANNELS)[number]["id"];
+
+/** Search results and old Telegram links land on `#telegram…`; open that app's section. */
+export function channelFromHash(hash: string): Channel | null {
+  const target = hash.replace(/^#/, "");
+  return CHANNELS.find((option) => target.startsWith(option.id))?.id ?? null;
+}
+
+/** Null when the local server could not be asked, as opposed to a bridge that is not set up. */
+function loadImessageBridge(): Promise<ImessageBridgeStatus | null> {
+  return runPrimaryHttp(
+    PrimaryEnvironmentHttpClient.pipe(
+      Effect.flatMap((client) => client.telegram.imessageStatus({ headers: {} })),
+      Effect.orElseSucceed(() => null),
+    ),
+  ).catch(() => null);
+}
 
 const BLUEBUBBLES_DOWNLOAD = "https://bluebubbles.app/downloads/";
 
@@ -108,7 +128,11 @@ function ComingSection({ channel, how }: { channel: string; how: string }) {
 
 /** Settings › Messages: pick how you text Screddy from your phone. */
 export function MessagesSettingsPanel() {
-  const [channel, setChannel] = useState<Channel>("imessage");
+  const hash = useLocation({ select: (location) => location.hash });
+  const fromHash = channelFromHash(hash);
+  const [choice, setChoice] = useState({ hash, channel: fromHash ?? ("imessage" as Channel) });
+  // A new hash (a search result clicked while here) wins over the last pick.
+  const channel = choice.hash === hash ? choice.channel : (fromHash ?? choice.channel);
   return (
     <SettingsPageContainer>
       <SettingsSection id="messages" title="Messages">
@@ -123,7 +147,7 @@ export function MessagesSettingsPanel() {
               value={[channel]}
               onValueChange={(next) => {
                 const picked = CHANNELS.find((option) => option.id === next[0]);
-                if (picked) setChannel(picked.id);
+                if (picked) setChoice({ hash, channel: picked.id });
               }}
             >
               {CHANNELS.map((option) => (
