@@ -115,6 +115,27 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
       }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerSessionStore(), TestClock.layer()))),
   );
 
+  it.effect("closes a session's sockets when it gains scopes so they reconnect with them", () =>
+    Effect.gen(function* () {
+      const sessions = yield* SessionStore.SessionStore;
+      const client = yield* sessions.issue({
+        ...relaySessionInput,
+        scopes: ["orchestration:read"],
+      });
+      const watcher = yield* sessions
+        .awaitInvalidation(client.sessionId, relaySessionInput.proofKeyThumbprint)
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      expect(
+        yield* sessions.grantScopes(client.sessionId, ["orchestration:read", "terminal:read"]),
+      ).toBe(true);
+      yield* Fiber.join(watcher);
+      expect((yield* sessions.verify(client.token)).scopes).toEqual([
+        "orchestration:read",
+        "terminal:read",
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerSessionStore(), TestClock.layer()))),
+  );
+
   it.effect("expires a connected session at its credential deadline", () =>
     Effect.gen(function* () {
       const sessions = yield* SessionStore.SessionStore;

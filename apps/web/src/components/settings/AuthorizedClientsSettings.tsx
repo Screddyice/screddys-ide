@@ -499,6 +499,7 @@ type ConnectedClientListRowProps = {
   clientSession: ServerClientSessionRecord;
   revokingClientSessionId: string | null;
   onRevokeSession: (sessionId: ServerClientSessionRecord["sessionId"]) => void;
+  onGrantFullAccess: (sessionId: ServerClientSessionRecord["sessionId"]) => Promise<void>;
   canRevoke: boolean;
 };
 
@@ -506,9 +507,15 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
   clientSession,
   revokingClientSessionId,
   onRevokeSession,
+  onGrantFullAccess,
   canRevoke,
 }: ConnectedClientListRowProps) {
   const nowMs = useNowSecond();
+  const [isGranting, setIsGranting] = useState(false);
+  const canGrant =
+    canRevoke &&
+    !clientSession.current &&
+    describeClientAccess(clientSession.scopes) !== "Full access";
   const isLive = clientSession.current || clientSession.connected;
   const lastConnectedAt = clientSession.lastConnectedAt;
   const statusTooltip = isLive
@@ -559,6 +566,19 @@ const ConnectedClientListRow = memo(function ConnectedClientListRow({
           </p>
         </div>
         <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
+          {canGrant ? (
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={isGranting}
+              onClick={() => {
+                setIsGranting(true);
+                void onGrantFullAccess(clientSession.sessionId).finally(() => setIsGranting(false));
+              }}
+            >
+              {isGranting ? "Granting…" : "Give full access"}
+            </Button>
+          ) : null}
           {!clientSession.current ? (
             <Button
               size="xs"
@@ -816,6 +836,7 @@ type PairingClientsListProps = {
   revokingClientSessionId: string | null;
   onRevokePairingLink: (id: string) => void;
   onRevokeClientSession: (sessionId: ServerClientSessionRecord["sessionId"]) => void;
+  onGrantClientFullAccess: (sessionId: ServerClientSessionRecord["sessionId"]) => Promise<void>;
   canRevoke: boolean;
 };
 
@@ -833,6 +854,7 @@ export const PairingClientsList = memo(function PairingClientsList({
   revokingClientSessionId,
   onRevokePairingLink,
   onRevokeClientSession,
+  onGrantClientFullAccess,
   canRevoke,
 }: PairingClientsListProps) {
   return (
@@ -859,6 +881,7 @@ export const PairingClientsList = memo(function PairingClientsList({
           clientSession={clientSession}
           revokingClientSessionId={revokingClientSessionId}
           onRevokeSession={onRevokeClientSession}
+          onGrantFullAccess={onGrantClientFullAccess}
           canRevoke={canRevoke}
         />
       ))}

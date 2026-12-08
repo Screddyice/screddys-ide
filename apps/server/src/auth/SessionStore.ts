@@ -326,6 +326,18 @@ export class ActiveSessionsListError extends Schema.TaggedError<ActiveSessionsLi
   }
 }
 
+export class SessionScopeGrantError extends Schema.TaggedError<SessionScopeGrantError>()(
+  "SessionScopeGrantError",
+  {
+    sessionId: AuthSessionId,
+    ...sessionCredentialInternalErrorContext,
+  },
+) {
+  override get message(): string {
+    return "Failed to change session permissions.";
+  }
+}
+
 export class SessionRevocationError extends Schema.TaggedError<SessionRevocationError>()(
   "SessionRevocationError",
   {
@@ -358,6 +370,7 @@ export const SessionCredentialInternalError = Schema.Union([
   WebSocketTokenVerificationError,
   ActiveSessionsListError,
   SessionRevocationError,
+  SessionScopeGrantError,
   OtherSessionsRevocationError,
 ]);
 export type SessionCredentialInternalError = typeof SessionCredentialInternalError.Type;
@@ -419,6 +432,11 @@ export class SessionStore extends Context.Service<
     readonly revokeAllExcept: (
       sessionId: AuthSessionId,
     ) => Effect.Effect<number, SessionCredentialInternalError>;
+    /** Adds scopes to an active session; false when it is unknown or revoked. */
+    readonly grantScopes: (
+      sessionId: AuthSessionId,
+      scopes: ReadonlyArray<AuthEnvironmentScope>,
+    ) => Effect.Effect<boolean, SessionCredentialInternalError>;
     readonly markConnected: (sessionId: AuthSessionId) => Effect.Effect<void, never>;
     readonly markDisconnected: (sessionId: AuthSessionId) => Effect.Effect<void, never>;
   }
@@ -1005,6 +1023,25 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const grantScopes: SessionStore["Service"]["grantScopes"] = Effect.fn("SessionStore.grantScopes")(
+    function* (sessionId, scopes) {
+      const row = yield* authSessions
+        .getById({ sessionId })
+        .pipe(Effect.mapError((cause) => new SessionScopeGrantError({ sessionId, cause })));
+      if (Option.isNone(row) || row.value.revokedAt !== null) return false;
+      const granted = yield* authSessions
+        .setScopes({ sessionId, scopes: [...new Set([...row.value.scopes, ...scopes])] })
+        .pipe(Effect.mapError((cause) => new SessionScopeGrantError({ sessionId, cause })));
+      if (granted) {
+        const session = yield* loadActiveSession(sessionId).pipe(
+          Effect.mapError((cause) => new SessionScopeGrantError({ sessionId, cause })),
+        );
+        if (Option.isSome(session)) yield* emitUpsert(session.value);
+      }
+      return granted;
+    },
+  );
+
   const revokeAllExcept: SessionStore["Service"]["revokeAllExcept"] = Effect.fn(
     "SessionStore.revokeAllExcept",
   )(function* (sessionId) {
@@ -1065,12 +1102,26 @@ const make = Effect.gen(function* () {
           while (true) {
             const change = yield* PubSub.take(subscription);
             if (change.type === "clientRemoved" && chain.includes(change.sessionId)) return;
+            if (
+              change.type === "clientUpserted" &&
+              chain.includes(change.clientSession.sessionId)
+            ) {
+              return;
+            }
           }
         });
         let current = original.value;
         while (true) {
           const rows = yield* Effect.forEach(chain, readRow);
           if (rows.some((row) => Option.isNone(row) || row.value.revokedAt !== null)) return;
+          // A grant closes the socket so the client reconnects with the new scopes.
+          if (
+            rows[0]?.pipe(
+              Option.exists((row) => row.scopes.length !== original.value.scopes.length),
+            )
+          ) {
+            return;
+          }
           const now = yield* DateTime.now;
           const remaining = current.expiresAt.epochMilliseconds - now.epochMilliseconds;
           if (remaining > 0) {
@@ -1112,6 +1163,7 @@ const make = Effect.gen(function* () {
     },
     revoke,
     revokeAllExcept,
+    grantScopes,
     markConnected,
     markDisconnected,
   });

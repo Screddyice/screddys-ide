@@ -80,6 +80,12 @@ export const RevokeAuthSessionInput = Schema.Struct({
 });
 export type RevokeAuthSessionInput = typeof RevokeAuthSessionInput.Type;
 
+export const SetAuthSessionScopesInput = Schema.Struct({
+  sessionId: AuthSessionId,
+  scopes: AuthEnvironmentScopes,
+});
+export type SetAuthSessionScopesInput = typeof SetAuthSessionScopesInput.Type;
+
 export const RevokeOtherAuthSessionsInput = Schema.Struct({
   currentSessionId: AuthSessionId,
   revokedAt: Schema.DateTimeUtcFromString,
@@ -119,6 +125,10 @@ export class AuthSessionRepository extends Context.Service<
     readonly setLastConnectedAt: (
       input: SetAuthSessionLastConnectedAtInput,
     ) => Effect.Effect<void, AuthSessionRepositoryError>;
+    /** False when the session is unknown or revoked. */
+    readonly setScopes: (
+      input: SetAuthSessionScopesInput,
+    ) => Effect.Effect<boolean, AuthSessionRepositoryError>;
   }
 >()("t3/persistence/AuthSessions/AuthSessionRepository") {}
 
@@ -334,6 +344,19 @@ export const make = Effect.gen(function* () {
       `,
   });
 
+  const setScopesRows = SqlSchema.findAll({
+    Request: SetAuthSessionScopesInput,
+    Result: Schema.Struct({ sessionId: AuthSessionId }),
+    execute: ({ sessionId, scopes }) =>
+      sql`
+        UPDATE auth_sessions
+        SET scopes = ${JSON.stringify(scopes)}
+        WHERE session_id = ${sessionId}
+          AND revoked_at IS NULL
+        RETURNING session_id AS "sessionId"
+      `,
+  });
+
   const revokeOtherSessionRows = SqlSchema.findAll({
     Request: RevokeOtherAuthSessionsInput,
     Result: Schema.Struct({ sessionId: AuthSessionId }),
@@ -480,6 +503,18 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  const setScopes: AuthSessionRepository["Service"]["setScopes"] = (input) =>
+    setScopesRows(input).pipe(
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "AuthSessionRepository.setScopes:query",
+          "AuthSessionRepository.setScopes:decodeRows",
+          { sessionId: input.sessionId },
+        ),
+      ),
+      Effect.map((rows) => rows.length > 0),
+    );
+
   return {
     create,
     createReplacingActive,
@@ -489,6 +524,7 @@ export const make = Effect.gen(function* () {
     revoke,
     revokeAllExcept,
     setLastConnectedAt,
+    setScopes,
   } satisfies AuthSessionRepository["Service"];
 });
 

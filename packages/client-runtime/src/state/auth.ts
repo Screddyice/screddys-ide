@@ -121,6 +121,18 @@ export function createAuthEnvironmentAtoms<R, E>(
           request: ({ client, headers }) => client.revokeClient({ headers, payload: input }),
         }),
     }),
+    grantClientFullAccess: createEnvironmentCommand(runtime, {
+      label: "environment-data:server:auth-grant-client-full-access",
+      execute: (input: AuthRevokeClientSessionInput) =>
+        executeConnectedEnvironmentHttpRequest({
+          group: "auth",
+          method: "POST",
+          url: (urls) => urls.grantClientFullAccess(),
+          timeoutMs: ACCESS_REQUEST_TIMEOUT_MS,
+          request: ({ client, headers }) =>
+            client.grantClientFullAccess({ headers, payload: input }),
+        }),
+    }),
     revokeOtherClients: createEnvironmentCommand(runtime, {
       label: "environment-data:server:auth-revoke-other-clients",
       execute: (_input: null) =>

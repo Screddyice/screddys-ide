@@ -417,6 +417,35 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       ),
     );
 
+    it.effect("gives another device the caller's permissions, never more and never itself", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const owner = yield* sessions.issue({
+          subject: "owner",
+          scopes: ["orchestration:read", "access:write"],
+        });
+        const phone = yield* sessions.issue({
+          subject: "phone",
+          scopes: ["orchestration:read", "orchestration:operate"],
+        });
+        const caller = yield* sessions.verify(owner.token);
+
+        expect(yield* serverAuth.grantClientSessionScopes(caller, phone.sessionId)).toBe(true);
+        expect((yield* sessions.verify(phone.token)).scopes).toEqual([
+          "orchestration:read",
+          "orchestration:operate",
+          "access:write",
+        ]);
+        const own = yield* serverAuth
+          .grantClientSessionScopes(caller, owner.sessionId)
+          .pipe(Effect.flip);
+        expect(own._tag).toBe("ServerAuthForbiddenOperationError");
+        yield* sessions.revoke(phone.sessionId);
+        expect(yield* serverAuth.grantClientSessionScopes(caller, phone.sessionId)).toBe(false);
+      }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
     it.effect("rotates desktop bearer sessions without accumulating authorized clients", () =>
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
