@@ -1532,6 +1532,16 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   background-color: color-mix(in srgb, var(--primary) 88%, white);
 }
 
+/* Dark theme's action colour is a light green, so what sits on it is black, icon included. */
+:root.dark .mission-control-glass .mission-control-accent [data-slot="button"]:not(.bg-card *) {
+  color: rgb(17 17 17);
+}
+
+.mission-control-glass .mission-control-accent [data-slot="button"] svg {
+  color: inherit;
+  opacity: 1;
+}
+
 /* Glass lets the scene through, so secondary text is stronger here than on a solid page, and
    text set straight on the scene carries a dark halo. The values keep 4.5:1 over the lightest and
    darkest parts of all four covers. */
