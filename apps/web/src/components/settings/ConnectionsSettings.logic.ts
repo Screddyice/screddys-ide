@@ -1,4 +1,5 @@
 import * as DateTime from "effect/DateTime";
+import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 
 import { resolveDesktopPairingUrl, resolveHostedPairingUrl } from "./pairingUrls";
 import { getPairingTokenFromUrl, setPairingTokenOnUrl } from "@t3tools/shared/remote";
@@ -455,4 +456,18 @@ export function resolveAccessEnvironmentId(input: {
     (input.environments.find((environment) => environment.connected) ?? input.environments[0])
       ?.environmentId ?? null
   );
+}
+
+/** Plain words for what a signed-in device may do, instead of a scope count. */
+export function describeClientAccess(scopes: ReadonlyArray<string>): string {
+  const granted = AUTH_SCOPE_OPTIONS.filter(({ scope }) => scopes.includes(scope)).length;
+  if (granted === AUTH_SCOPE_OPTIONS.length) return "Full access";
+  if (
+    granted === 2 &&
+    scopes.includes("orchestration:read") &&
+    scopes.includes("orchestration:operate")
+  ) {
+    return "Chat only";
+  }
+  return `${granted} of ${AUTH_SCOPE_OPTIONS.length} permissions`;
 }

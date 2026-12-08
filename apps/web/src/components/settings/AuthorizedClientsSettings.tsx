@@ -28,6 +28,7 @@ import {
   canRevokeOtherClients,
   isQrShareableEndpoint,
   selectQrEndpointOption,
+  describeClientAccess,
   togglePairingScopeSelection,
 } from "./ConnectionsSettings.logic";
 import { useNowSecond } from "../../hooks/useNowSecond";
@@ -80,7 +81,8 @@ function AccessScopeSummary({
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
   readonly label: string;
 }) {
-  const scopeCountLabel = `${scopes.length} ${scopes.length === 1 ? "scope" : "scopes"}`;
+  const scopeCountLabel = describeClientAccess(scopes);
+  const allowed = PAIRING_SCOPE_OPTIONS.filter(({ scope }) => scopes.includes(scope));
 
   return (
     <Popover>
@@ -104,12 +106,12 @@ function AccessScopeSummary({
         tooltipStyle
         className="w-max max-w-80 whitespace-normal"
       >
-        <p className="mb-1 font-medium">Granted scopes</p>
+        <p className="mb-1 font-medium">Allowed to</p>
         <div className="flex flex-col gap-0.5">
-          {scopes.map((scope) => (
-            <code key={scope} className="font-mono text-foreground/85">
-              {scope}
-            </code>
+          {allowed.map(({ scope, title }) => (
+            <span key={scope} className="text-foreground/85">
+              {title}
+            </span>
           ))}
         </div>
       </PopoverPopup>

@@ -1,3 +1,4 @@
+import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import { type DesktopWslState, EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
@@ -6,6 +7,7 @@ import {
   resolveTailscaleServeBaseUrl,
   selectQrEndpointOption,
   togglePairingScopeSelection,
+  describeClientAccess,
 } from "./ConnectionsSettings.logic";
 
 describe("togglePairingScopeSelection", () => {
@@ -199,5 +201,15 @@ describe("resolveAccessEnvironmentId", () => {
     expect(resolveAccessEnvironmentId({ primaryEnvironmentId, environments, selected })).toBe(
       expected,
     );
+  });
+});
+
+describe("describeClientAccess", () => {
+  it("names full, chat-only and partial access in plain words", () => {
+    expect(describeClientAccess(AUTH_SCOPE_OPTIONS.map(({ scope }) => scope))).toBe("Full access");
+    expect(describeClientAccess(["orchestration:read", "orchestration:operate"])).toBe("Chat only");
+    expect(
+      describeClientAccess(["orchestration:read", "orchestration:operate", "settings:write"]),
+    ).toBe(`3 of ${AUTH_SCOPE_OPTIONS.length} permissions`);
   });
 });
