@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildCoreGraph, coreMotion } from "./jarvisCoreGeometry";
+import { buildCoreGraph } from "./jarvisCoreGeometry";
 
 describe("buildCoreGraph", () => {
   const graph = buildCoreGraph(200, 3);
@@ -28,15 +28,5 @@ describe("buildCoreGraph", () => {
 
   it("draws the same core every time", () => {
     expect(buildCoreGraph(50, 3)).toEqual(buildCoreGraph(50, 3));
-  });
-});
-
-describe("coreMotion", () => {
-  it("pulses while listening, spins while thinking, ripples while speaking, dims when off", () => {
-    expect(coreMotion("listening").pulse).toBeGreaterThan(coreMotion(null).pulse);
-    expect(coreMotion("waiting").spin).toBeGreaterThan(coreMotion("listening").spin);
-    expect(coreMotion("speaking").ripple).toBe(true);
-    expect(coreMotion("listening").ripple).toBe(false);
-    expect(coreMotion(null).glow).toBeLessThan(coreMotion("listening").glow);
   });
 });

@@ -1,5 +1,3 @@
-import type { Phase } from "../chat/useBlurtVoiceSession";
-
 export interface CoreNode {
   readonly x: number;
   readonly y: number;
@@ -64,34 +62,4 @@ export function buildCoreGraph(count: number, neighbours: number, seed = 7): Cor
     }
   });
   return { nodes, edges };
-}
-
-export interface CoreMotion {
-  /** Radians per second around the vertical axis. */
-  readonly spin: number;
-  /** How strongly the whole core breathes, 0..1. */
-  readonly pulse: number;
-  /** Breaths per second. */
-  readonly pulseRate: number;
-  /** Ripples rolling outward, as when Blurt speaks. */
-  readonly ripple: boolean;
-  /** Overall brightness, 0..1. */
-  readonly glow: number;
-}
-
-/** How the core moves for each voice phase; null is voice off. */
-export function coreMotion(phase: Phase | null): CoreMotion {
-  switch (phase) {
-    case "listening":
-      return { spin: 0.18, pulse: 0.09, pulseRate: 1.1, ripple: false, glow: 1 };
-    case "waiting":
-    case "connecting":
-      return { spin: 0.55, pulse: 0.03, pulseRate: 2.2, ripple: false, glow: 0.9 };
-    case "speaking":
-      return { spin: 0.22, pulse: 0.05, pulseRate: 3, ripple: true, glow: 1 };
-    case "paused":
-      return { spin: 0.06, pulse: 0.02, pulseRate: 0.4, ripple: false, glow: 0.55 };
-    default:
-      return { spin: 0.08, pulse: 0.02, pulseRate: 0.5, ripple: false, glow: 0.7 };
-  }
 }
