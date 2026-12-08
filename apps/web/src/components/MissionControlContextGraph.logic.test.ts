@@ -190,14 +190,12 @@ describe("iconEdgeOffset", () => {
 });
 
 describe("strandFade", () => {
-  it("leaves the icon in the icon's colour and reaches the node in the map's", () => {
+  it("is brightest at the icon and fades toward the node", () => {
     const stops = strandFade(0.4);
-    expect(stops.map(([offset]) => offset)).toEqual([0, 0.18, 0.62, 1]);
-    expect(stops.map(([, , tone]) => tone)).toEqual(["icon", "icon", "map", "map"]);
+    expect(stops.map(([offset]) => offset)).toEqual([0, 0.55, 1]);
     const levels = stops.map(([, level]) => level);
-    // Brightest at the icon, never brighter further out.
-    expect(levels[0]).toBeGreaterThan(levels[3]!);
-    expect(levels.toSorted((a, b) => b - a)).toEqual(levels);
+    expect(levels[0]).toBeGreaterThan(levels[1]!);
+    expect(levels[1]).toBeGreaterThan(levels[2]!);
   });
 
   it("never asks for more than full opacity, even for a lit strand", () => {

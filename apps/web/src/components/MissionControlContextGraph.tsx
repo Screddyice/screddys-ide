@@ -33,9 +33,8 @@ import { buildCoreGraph } from "./voice/jarvisCoreGeometry";
 
 // Screddy's green, as on the Jarvis core.
 const GREEN = "74, 222, 128";
-// Strands leave the centre icon in Blurt's red accent (#be3326, lifted for a dark backdrop) and
-// turn into the map's green on the way to their node.
-const BLURT_RED = "226, 70, 54";
+// Strands from the centre icon are gold, so they read apart from the green web between nodes.
+const GOLD = "236, 186, 98";
 const AMBIENT = buildCoreGraph(150, 3, 23);
 const HIT_RADIUS = 14;
 const CLICK_SLOP = 4;
@@ -170,8 +169,8 @@ function drawGraph(
     const [ox, oy] = iconEdgeOffset(bend.sx - hub!.sx, bend.sy - hub!.sy, hubLogo ? hubHalf : 0);
     const [x, y] = [hub!.sx + ox, hub!.sy + oy];
     const fade = context.createLinearGradient(x, y, to.sx, to.sy);
-    for (const [offset, level, tone] of strandFade(alpha)) {
-      fade.addColorStop(offset, `rgba(${tone === "icon" ? BLURT_RED : GREEN}, ${level})`);
+    for (const [offset, level] of strandFade(alpha)) {
+      fade.addColorStop(offset, `rgba(${GOLD}, ${level})`);
     }
     context.strokeStyle = fade;
     context.beginPath();
@@ -258,10 +257,10 @@ function drawGraph(
     context.fill();
   });
   // Each strand ends in a small lit port on the icon's edge.
-  context.shadowColor = `rgba(${BLURT_RED}, 0.9)`;
+  context.shadowColor = `rgba(${GOLD}, 0.9)`;
   context.shadowBlur = size * 0.006;
   for (const port of ports) {
-    context.fillStyle = `rgba(${BLURT_RED}, ${port.alpha})`;
+    context.fillStyle = `rgba(${GOLD}, ${port.alpha})`;
     context.beginPath();
     context.arc(port.x, port.y, Math.max(1.2, size * 0.0028), 0, Math.PI * 2);
     context.fill();

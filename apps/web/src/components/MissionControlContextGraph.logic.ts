@@ -442,19 +442,14 @@ export function iconEdgeOffset(dx: number, dy: number, half: number): readonly [
 }
 
 /**
- * A strand's colour and strength along its length, as `[offset, opacity, tone]` stops from the icon
- * to the node: the icon's colour where it leaves the icon, turning into the map's colour well
- * before the node, so the web out there stays one colour.
+ * How strong a strand is along its length, as `[offset, opacity]` stops from the icon to the node:
+ * brightest where it leaves the icon, fading toward the node so the web there stays readable.
  */
-export function strandFade(
-  alpha: number,
-): ReadonlyArray<readonly [number, number, "icon" | "map"]> {
-  const base = Math.min(1, alpha);
+export function strandFade(alpha: number): ReadonlyArray<readonly [number, number]> {
   return [
-    [0, Math.min(1, alpha + 0.45), "icon"],
-    [0.18, Math.min(1, alpha + 0.3), "icon"],
-    [0.62, base, "map"],
-    [1, base * 0.85, "map"],
+    [0, Math.min(1, alpha + 0.45)],
+    [0.55, Math.min(1, alpha)],
+    [1, Math.min(1, alpha) * 0.4],
   ];
 }
 
