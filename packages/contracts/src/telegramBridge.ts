@@ -52,3 +52,17 @@ export const TelegramRemoveInput = Schema.Struct({
   userId: TelegramUserId,
 });
 export type TelegramRemoveInput = typeof TelegramRemoveInput.Type;
+
+/** The iMessage bridge (BlueBubbles) as Settings › Messages shows it. Never carries the password. */
+export const ImessageBridgeStatus = Schema.Struct({
+  configured: Schema.Boolean,
+  configError: Schema.NullOr(Schema.String),
+  blueBubblesUrl: Schema.NullOr(Schema.String),
+  blueBubblesAnswering: Schema.Boolean,
+  bridgeAnswering: Schema.Boolean,
+  allowedSenders: Schema.Int,
+  operator: Schema.Boolean,
+  autopilot: Schema.Boolean,
+  proactive: Schema.Boolean,
+});
+export type ImessageBridgeStatus = typeof ImessageBridgeStatus.Type;

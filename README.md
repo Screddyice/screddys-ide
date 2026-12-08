@@ -124,6 +124,8 @@ Agent Swarm shows the output rate, burn rate and session tokens for each running
 
 ## Text Screddy over iMessage
 
+Settings › Messages is where you choose how you text Screddy (iMessage, WhatsApp, Slack or Telegram; the Telegram settings moved there). For iMessage it shows whether BlueBubbles and this bridge are answering, without showing the password, token or phone numbers. WhatsApp and Slack are not available yet.
+
 The iMessage bridge lets you start and steer threads by texting. It runs on the Mac that runs Screddy, next to a [BlueBubbles](https://bluebubbles.app) server, and drives Screddy through its own `t3 thread` command. Both have to be running, so texts get answers only while the Mac is awake.
 
 1. Install BlueBubbles Server and sign its Messages into an Apple ID made for Screddy, so you text Screddy like any contact. Note the server password in BlueBubbles' settings.

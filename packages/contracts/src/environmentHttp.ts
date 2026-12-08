@@ -92,6 +92,7 @@ import {
 import {
   TelegramAllowInput,
   TelegramBridgeStatus,
+  ImessageBridgeStatus,
   TelegramPairingInput,
   TelegramRemoveInput,
   TelegramTokenInput,
@@ -1054,6 +1055,13 @@ class EnvironmentLocalModelsHttpApi extends HttpApiGroup.make("localModels")
   ) {}
 
 class EnvironmentTelegramHttpApi extends HttpApiGroup.make("telegram")
+  .add(
+    HttpApiEndpoint.get("imessageStatus", "/api/messages/imessage", {
+      headers: OptionalBearerHeaders,
+      success: ImessageBridgeStatus,
+      error: EnvironmentScopedOperationErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
   .add(
     HttpApiEndpoint.get("status", "/api/telegram", {
       headers: OptionalBearerHeaders,
