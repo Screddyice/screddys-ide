@@ -12,6 +12,7 @@ import {
   type ContextGraphInput,
   type ContextNode,
   iconEdgeOffset,
+  strandFade,
   stepHoverLevels,
 } from "./MissionControlContextGraph.logic";
 import {
@@ -32,6 +33,8 @@ import { buildCoreGraph } from "./voice/jarvisCoreGeometry";
 
 // Screddy's green, as on the Jarvis core.
 const GREEN = "74, 222, 128";
+// Strands from the centre icon are gold, so they read apart from the green web between nodes.
+const GOLD = "236, 186, 98";
 const AMBIENT = buildCoreGraph(150, 3, 23);
 const HIT_RADIUS = 14;
 const CLICK_SLOP = 4;
@@ -166,9 +169,9 @@ function drawGraph(
     const [ox, oy] = iconEdgeOffset(bend.sx - hub!.sx, bend.sy - hub!.sy, hubLogo ? hubHalf : 0);
     const [x, y] = [hub!.sx + ox, hub!.sy + oy];
     const fade = context.createLinearGradient(x, y, to.sx, to.sy);
-    fade.addColorStop(0, `rgba(236, 254, 250, ${Math.min(1, alpha + 0.35)})`);
-    fade.addColorStop(0.3, `rgba(${GREEN}, ${alpha})`);
-    fade.addColorStop(1, `rgba(${GREEN}, ${alpha * 0.75})`);
+    for (const [offset, level] of strandFade(alpha)) {
+      fade.addColorStop(offset, `rgba(${GOLD}, ${level})`);
+    }
     context.strokeStyle = fade;
     context.beginPath();
     context.moveTo(x, y);
@@ -223,6 +226,7 @@ function drawGraph(
     }
     // Far strands first, so the ones facing you cross over them.
     strands.sort((a, b) => projected[a.index]!.depth - projected[b.index]!.depth);
+    context.lineWidth = Math.max(1.25, size / 420);
     for (const { index, alpha } of strands) strand(index, alpha);
   }
 
@@ -253,9 +257,10 @@ function drawGraph(
     context.fill();
   });
   // Each strand ends in a small lit port on the icon's edge.
+  context.shadowColor = `rgba(${GOLD}, 0.9)`;
   context.shadowBlur = size * 0.006;
   for (const port of ports) {
-    context.fillStyle = `rgba(236, 254, 250, ${port.alpha})`;
+    context.fillStyle = `rgba(${GOLD}, ${port.alpha})`;
     context.beginPath();
     context.arc(port.x, port.y, Math.max(1.2, size * 0.0028), 0, Math.PI * 2);
     context.fill();

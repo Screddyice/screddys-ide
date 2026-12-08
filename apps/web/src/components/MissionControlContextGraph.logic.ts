@@ -441,6 +441,18 @@ export function iconEdgeOffset(dx: number, dy: number, half: number): readonly [
   return [dx * scale, dy * scale];
 }
 
+/**
+ * How strong a strand is along its length, as `[offset, opacity]` stops from the icon to the node:
+ * brightest where it leaves the icon, fading toward the node so the web there stays readable.
+ */
+export function strandFade(alpha: number): ReadonlyArray<readonly [number, number]> {
+  return [
+    [0, Math.min(1, alpha + 0.45)],
+    [0.55, Math.min(1, alpha)],
+    [1, Math.min(1, alpha) * 0.4],
+  ];
+}
+
 /** Moves each node's hover level toward its target and reports whether any is still moving. */
 export function stepHoverLevels(
   levels: Map<number, number>,
