@@ -77,7 +77,7 @@ function OrganizeFrame(props: { ready: boolean; note: string; onOrganize?: () =>
         <ListChecksIcon />
         Organize with Grok
       </Button>
-      <p className="text-center text-2xs text-muted-foreground">{props.note}</p>
+      <p className="mission-control-on-scene text-center text-2xs text-white/90">{props.note}</p>
     </div>
   );
 }

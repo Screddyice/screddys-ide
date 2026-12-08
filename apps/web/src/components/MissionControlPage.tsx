@@ -53,6 +53,14 @@ import { MissionControlTokenBar } from "./MissionControlTokenBar.tsx";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { sortScopedProjectsForSidebar } from "./Sidebar.logic";
 import { MissionControlConnectors } from "./MissionControlConnectors";
+import {
+  missionControlCoverForLaunch,
+  type MissionControlCover,
+} from "./MissionControlCover.logic";
+import doubleHorizonCover from "./missionControlCovers/double-horizon.webp";
+import spiralGalaxyCover from "./missionControlCovers/spiral-galaxy.webp";
+import starlightCover from "./missionControlCovers/starlight.webp";
+import stillLakeCover from "./missionControlCovers/still-lake.webp";
 import { MissionControlJarvis } from "./voice/MissionControlJarvis";
 import { findTextingAssistant, isTextingAssistantThread } from "./voice/jarvisVoice.logic";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
@@ -77,6 +85,13 @@ const threadStatuses = {
 } satisfies Record<MissionControlThreadStatus, { label: string; tone: string }>;
 
 const OUTSIDE_AGENTS_REFRESH_MS = 60_000;
+
+const coverUrls = {
+  starlight: starlightCover,
+  "still-lake": stillLakeCover,
+  "spiral-galaxy": spiralGalaxyCover,
+  "double-horizon": doubleHorizonCover,
+} satisfies Record<MissionControlCover, string>;
 
 const panelLabels = {
   priorities: "Top priorities",
@@ -108,6 +123,14 @@ function projectKey(project: EnvironmentProject) {
 }
 
 export function MissionControlPage() {
+  const cover = missionControlCoverForLaunch();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Marks the document while Mission Control is open so the sidebar, which lives outside this page, turns to glass over the cover
+  useEffect(() => {
+    document.documentElement.dataset.missionControlCoverOpen = "";
+    return () => {
+      delete document.documentElement.dataset.missionControlCoverOpen;
+    };
+  }, []);
   const [panel, setPanel] = useState<keyof typeof panelLabels>("priorities");
   const [view, setView] = useState<(typeof views)[number]["id"]>("recent");
   const [showAllProjects, setShowAllProjects] = useState(false);
@@ -215,8 +238,16 @@ export function MissionControlPage() {
   return (
     <SidebarInset
       {...workspaceAreaProps("home", 1, "Mission Control")}
-      className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
+      className="isolate h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
+      {/* The cover fills the whole window, so it also shows through the sidebar and the map.
+          Nothing is laid over it: cards keep the theme's colours, text set straight on it is white. */}
+      <img
+        src={coverUrls[cover]}
+        alt=""
+        data-mission-control-cover={cover}
+        className="pointer-events-none fixed inset-0 -z-10 size-full object-cover"
+      />
       <WorkspacePageHeader electron className="justify-between">
         <MissionControlTokenBar />
         <SplitThreadButton
@@ -233,10 +264,10 @@ export function MissionControlPage() {
         className="@container scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto overscroll-contain"
       >
         <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-5 pt-4 pb-10 @sm:px-7 @xl:pt-7">
-          <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-4 border-b border-border pr-chrome-hide-inset pb-5">
+          <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-4 rounded-2xl border border-border bg-card py-3 pr-chrome-hide-inset pl-4">
             <div className="flex min-w-0 items-center gap-3">
               <img src="/icon-192x192.png" alt="" className="size-11 shrink-0 object-contain" />
-              <h1 className="text-2xl leading-tight font-semibold tracking-tight @xl:text-3xl">
+              <h1 className="text-2xl leading-tight font-semibold tracking-tight text-foreground @xl:text-3xl">
                 Mission Control
               </h1>
             </div>
@@ -335,7 +366,7 @@ export function MissionControlPage() {
                 className={cn(
                   "flex min-w-0 items-center gap-2.5 rounded-lg border px-3 py-2.5 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @lg:px-4 @lg:py-3",
                   view === id
-                    ? "border-primary/40 bg-primary/8"
+                    ? "border-primary/60 bg-card ring-1 ring-primary/50 ring-inset"
                     : "border-border bg-card hover:bg-accent/50",
                 )}
                 onClick={() => setView(id)}
@@ -495,7 +526,7 @@ export function MissionControlPage() {
             </section>
           </div>
 
-          <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+          <footer className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-3 py-1.5">
             <span className="flex items-center gap-2 text-xs text-muted-foreground">
               <ServerIcon aria-hidden="true" className="size-3.5" />
               {bootstrapped

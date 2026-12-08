@@ -327,3 +327,85 @@ it("lists every connector on the Context view with its state, and sets them up t
     }),
   );
 });
+
+it("sits on one of the Team Nebula covers in both themes, and lets it show through the sidebar", async () => {
+  using _bridge = stubGlobal("desktopBridge", {
+    getMissionControl: async () => ({
+      configured: false,
+      fetchedAt: null,
+      mailboxes: [],
+      items: [],
+      sources: [],
+      context: null,
+      nextCursor: null,
+    }),
+    getMissionControlAgentActivity: async () => ({ checkedAt: null, rows: [], sources: [] }),
+    getClientSettings: async () => null,
+    getLocalEnvironmentEnabled: () => false,
+    getLocalEnvironmentBootstraps: () => [],
+  } satisfies Partial<DesktopBridge>);
+  const root = document.documentElement;
+  const wasDark = root.classList.contains("dark");
+  const sidebar = document.createElement("div");
+  sidebar.dataset.slot = "sidebar-inner";
+  sidebar.className = "bg-sidebar";
+  document.body.append(sidebar);
+  const alpha = (colour: string) =>
+    colour.startsWith("rgb(") ? 1 : Number(/[/,]\s*([\d.]+)\)$/.exec(colour)?.[1] ?? 1);
+  try {
+    expect(alpha(getComputedStyle(sidebar).backgroundColor)).toBe(1);
+    {
+      await using screen = await render(<MissionControlPage />);
+      await expect.element(screen.getByRole("heading", { name: "Mission Control" })).toBeVisible();
+      const cover = document.querySelector<HTMLImageElement>("img[data-mission-control-cover]")!;
+      expect(["starlight", "still-lake", "spiral-galaxy", "double-horizon"]).toContain(
+        cover.dataset.missionControlCover,
+      );
+      await vi.waitFor(() => expect(cover.naturalWidth).toBeGreaterThan(0));
+      const seen: string[] = [];
+      for (const dark of [true, false]) {
+        root.classList.toggle("dark", dark);
+        // The cover fills the window in both themes.
+        expect(getComputedStyle(cover).display).toBe("block");
+        expect(cover.getBoundingClientRect().width).toBe(window.innerWidth);
+        expect(alpha(getComputedStyle(sidebar).backgroundColor)).toBeLessThan(1);
+        // Cards are glass over the cover: light in light theme, grey in dark.
+        const card = getComputedStyle(
+          document.querySelector('[data-slot="sidebar-inset"] section.bg-card')!,
+        );
+        expect(alpha(card.backgroundColor)).toBeLessThan(1);
+        expect(card.backdropFilter).toContain("blur");
+        expect(card.backgroundColor.startsWith("rgba(255, 255, 255")).toBe(!dark);
+        // Secondary text on glass is stronger than on a solid page, to hold 4.5:1 over any cover.
+        const muted = document.querySelector('[data-slot="sidebar-inset"] .text-muted-foreground')!;
+        expect(getComputedStyle(muted).color).toBe(dark ? "rgb(212, 212, 212)" : "rgb(63, 63, 70)");
+        // The title, map glass and sidebar each have a light and a dark look.
+        const looks = [
+          getComputedStyle(screen.getByRole("heading", { name: "Mission Control" }).element())
+            .color,
+          getComputedStyle(screen.getByRole("region", { name: "Your context" }).element())
+            .backgroundColor,
+          getComputedStyle(sidebar).backgroundColor,
+        ];
+        seen.push(looks.join("|"));
+      }
+      expect(seen[0]).not.toBe(seen[1]);
+      for (const part of [0, 1, 2]) {
+        expect(seen[0]!.split("|")[part]).not.toBe(seen[1]!.split("|")[part]);
+      }
+      // The map sits in clear glass: a faint tint and a blur, never a dark fill.
+      const map = screen.getByRole("region", { name: "Your context" }).element();
+      expect(getComputedStyle(map).backgroundImage).toBe("none");
+      expect(alpha(getComputedStyle(map).backgroundColor)).toBeLessThan(0.3);
+      expect(getComputedStyle(map).backdropFilter).toContain("blur");
+      // Buttons in the glass are light chips with black text.
+      const chip = screen.getByRole("button", { name: "Organize with Grok" }).element();
+      expect(getComputedStyle(chip).color).toBe("rgb(17, 17, 17)");
+    }
+    // Leaving Mission Control gives the sidebar its solid colour back.
+    await vi.waitFor(() => expect(alpha(getComputedStyle(sidebar).backgroundColor)).toBe(1));
+  } finally {
+    root.classList.toggle("dark", wasDark);
+    sidebar.remove();
+  }
+});
