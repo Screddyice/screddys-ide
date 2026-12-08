@@ -302,6 +302,7 @@ export function MissionControlPage() {
               provider: provider?.displayName ?? instance,
               environmentId: thread.environmentId,
               threadId: thread.id,
+              date: thread.updatedAt.slice(0, 10),
             }))}
             agents={outsideRunning.map(({ id, title, source }) => ({ id, title, source }))}
             environments={environments.map(({ environmentId, label }) => ({

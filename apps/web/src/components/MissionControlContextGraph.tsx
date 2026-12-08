@@ -12,6 +12,7 @@ import {
   type ContextGraphInput,
   type ContextNode,
   iconEdgeOffset,
+  memoryDate,
   stepHoverLevels,
 } from "./MissionControlContextGraph.logic";
 import {
@@ -37,6 +38,21 @@ const HIT_RADIUS = 14;
 const CLICK_SLOP = 4;
 const ZOOM_RANGE = [0.8, 3] as const;
 const NODE_SIZE = [0.02, 0.011, 0.0075, 0.0045] as const;
+// Each connection's mark on a dated memory chip.
+const SOURCE_TINT: Readonly<Record<string, string>> = {
+  email: "96, 165, 250",
+  slack: "192, 132, 252",
+  linear: "129, 140, 248",
+  nebos: "45, 212, 191",
+  srcos: "236, 186, 98",
+  tasks: "74, 222, 128",
+  context: "148, 163, 184",
+  lessons: "251, 191, 36",
+  health: "248, 113, 113",
+  thread: "236, 254, 250",
+};
+// Memories further back than this face are dots, so the chips you can read stay legible.
+const CHIP_DEPTH = 0.4;
 // Blurt's logo marks the centre, where Blurt mode starts. One decoded copy serves every repaint.
 const BLURT_LOGO =
   typeof Image === "undefined" ? null : Object.assign(new Image(), { src: blurtLogoUrl });
@@ -243,6 +259,11 @@ function drawGraph(
       drawGlassLogo(context, logo, point.sx - radius, point.sy - radius, radius * 2);
       return;
     }
+    const day = node.tier === 3 && point.depth >= CHIP_DEPTH ? memoryDate(node.date) : "";
+    if (day) {
+      drawMemoryChip(context, point, day, node.source, size, index === hovered);
+      return;
+    }
     // The pale dot also stands in for the logo until it has loaded.
     context.fillStyle =
       node.tier === 0 || index === hovered
@@ -279,6 +300,39 @@ function drawGraph(
   });
   context.shadowBlur = 0;
   return projected;
+}
+
+/** A record as a small dated chip: its connection's colour, then the day, as in "● Dec 7". */
+function drawMemoryChip(
+  context: CanvasRenderingContext2D,
+  point: Projected,
+  day: string,
+  source: string | undefined,
+  size: number,
+  hovered: boolean,
+) {
+  const fontSize = Math.max(8, size * 0.0155) * (hovered ? 1.15 : 1);
+  context.font = `500 ${fontSize}px ui-sans-serif, system-ui, sans-serif`;
+  const dot = fontSize * 0.32;
+  const pad = fontSize * 0.45;
+  const width = pad * 2 + dot * 2 + fontSize * 0.35 + context.measureText(day).width;
+  const height = fontSize * 1.5;
+  const left = point.sx - width / 2;
+  const top = point.sy - height / 2;
+  const alpha = 0.55 + point.depth * 0.45;
+  context.shadowBlur = 0;
+  context.fillStyle = hovered ? "rgba(255, 255, 255, 0.98)" : `rgba(250, 250, 252, ${alpha * 0.9})`;
+  context.beginPath();
+  context.roundRect(left, top, width, height, height / 2);
+  context.fill();
+  context.fillStyle = `rgba(${SOURCE_TINT[source ?? ""] ?? GREEN}, ${alpha})`;
+  context.beginPath();
+  context.arc(left + pad + dot, point.sy, dot, 0, Math.PI * 2);
+  context.fill();
+  context.fillStyle = `rgba(24, 24, 27, ${alpha})`;
+  context.textAlign = "left";
+  context.textBaseline = "middle";
+  context.fillText(day, left + pad + dot * 2 + fontSize * 0.35, point.sy);
 }
 
 function nearest(points: readonly Projected[], x: number, y: number) {
@@ -332,7 +386,7 @@ export function MissionControlContextGraph({
       title,
       source,
       url,
-      ...((source === "lessons" || source === "health") && { date: activity.slice(0, 10) }),
+      ...(/^\d{4}-\d{2}-\d{2}/.test(activity) && { date: activity.slice(0, 10) }),
     })),
   };
   const graph = buildContextGraph(input);

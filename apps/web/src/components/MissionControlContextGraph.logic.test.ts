@@ -6,6 +6,7 @@ import {
   CONTEXT_LIMITS,
   type ContextGraphInput,
   iconEdgeOffset,
+  memoryDate,
   stepHoverLevels,
 } from "./MissionControlContextGraph.logic";
 
@@ -23,6 +24,7 @@ const input: ContextGraphInput = {
       provider: "Claude",
       environmentId: "mac",
       threadId: "t1",
+      date: "2026-12-07",
     },
     {
       key: "t2",
@@ -42,7 +44,13 @@ const input: ContextGraphInput = {
     },
   ],
   items: [
-    { id: "i1", title: "Reply to Abe", source: "slack", url: "https://slack.test/i1" },
+    {
+      id: "i1",
+      title: "Reply to Abe",
+      source: "slack",
+      url: "https://slack.test/i1",
+      date: "2026-11-29",
+    },
     { id: "i2", title: "Invoice due", source: "email", url: null },
     { id: "i3", title: "Ship ENG-12", source: "slack", url: null },
   ],
@@ -91,6 +99,19 @@ describe("buildContextGraph", () => {
     expect(graph.nodes.filter((node) => node.id === "source:slack")).toHaveLength(1);
     expect(linked("item:i3", "source:slack")).toBe(true);
     expect(linked("run:a1", "agent:Grok")).toBe(true);
+  });
+
+  it("keeps each record's day and source, so it draws as a dated memory", () => {
+    const node = (id: string) => graph.nodes[byId.get(id)!]!;
+    expect(node("item:i1")).toMatchObject({ date: "2026-11-29", source: "slack" });
+    expect(node("thread:t1")).toMatchObject({ date: "2026-12-07", source: "thread" });
+    expect(node("item:i2").date).toBeUndefined();
+    expect(node("source:slack").source).toBeUndefined();
+    expect([memoryDate("2026-12-07"), memoryDate("2026-07-31"), memoryDate("12/07")]).toEqual([
+      "Dec 7",
+      "Jul 31",
+      "",
+    ]);
   });
 
   it("summarises what it shows and keeps nodes inside the sphere", () => {

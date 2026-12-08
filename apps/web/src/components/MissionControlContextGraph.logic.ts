@@ -19,8 +19,10 @@ export interface ContextGraphInput {
     readonly provider: string;
     readonly environmentId: string;
     readonly threadId: string;
+    /** The day it last changed, YYYY-MM-DD. */
+    readonly date?: string;
   }>;
-  /** `date` is set for lessons, which are dated context and not work to do. */
+  /** `date` is the day the record last changed; lessons and health readings lead with it. */
   readonly items: ReadonlyArray<
     SourcedRecord & { readonly url: string | null; readonly date?: string }
   >;
@@ -52,6 +54,10 @@ export interface ContextNode {
   readonly y: number;
   readonly z: number;
   readonly link?: ContextLink;
+  /** A record's day, YYYY-MM-DD: the map shows it as a dated memory. */
+  readonly date?: string;
+  /** Where a record came from: a connection such as "slack", or "thread". */
+  readonly source?: string;
 }
 
 export interface ContextGraph {
@@ -144,6 +150,17 @@ interface Draft {
   /** The node it hangs from, for layout order. */
   parent: number | null;
   link?: ContextLink;
+  date?: string;
+  source?: string;
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** "Dec 7" for 2026-12-07; empty for anything that is not a day. */
+export function memoryDate(day: string | undefined): string {
+  const [, month, date] = /^\d{4}-(\d{2})-(\d{2})$/.exec(day ?? "") ?? [];
+  const name = MONTHS[Number(month) - 1];
+  return name && Number(date) >= 1 && Number(date) <= 31 ? `${name} ${Number(date)}` : "";
 }
 
 /**
@@ -184,6 +201,7 @@ export function buildContextGraph(input: ContextGraphInput): ContextGraph {
     tier: ContextTier,
     parent: number | null,
     target?: ContextLink,
+    memory?: { readonly date?: string | undefined; readonly source: string },
   ) => {
     const existing = index.get(id);
     if (existing !== undefined) {
@@ -191,7 +209,16 @@ export function buildContextGraph(input: ContextGraphInput): ContextGraph {
       return existing;
     }
     const position = drafts.length;
-    drafts.push({ id, label, kind, tier, parent, ...(target ? { link: target } : {}) });
+    drafts.push({
+      id,
+      label,
+      kind,
+      tier,
+      parent,
+      ...(target ? { link: target } : {}),
+      ...(memory?.date ? { date: memory.date } : {}),
+      ...(memory ? { source: memory.source } : {}),
+    });
     index.set(id, position);
     if (parent !== null) link(position, parent);
     return position;
@@ -290,11 +317,15 @@ export function buildContextGraph(input: ContextGraphInput): ContextGraph {
       const projectTitle = projects.find((candidate) => candidate.key === thread.projectKey)?.title;
       // With focuses set, a thread sits by its first focus; its project stays a connection.
       const home = focusesFor(thread.title, projectTitle)[0] ?? project ?? runner;
-      const node = add(`thread:${thread.key}`, thread.title, "Thread", 3, home, {
-        kind: "thread",
-        environmentId: thread.environmentId,
-        threadId: thread.threadId,
-      });
+      const node = add(
+        `thread:${thread.key}`,
+        thread.title,
+        "Thread",
+        3,
+        home,
+        { kind: "thread", environmentId: thread.environmentId, threadId: thread.threadId },
+        { date: thread.date, source: "thread" },
+      );
       link(node, runner);
       if (project !== undefined) link(node, project);
       linkTopics(node, thread.title, projectTitle);
@@ -321,6 +352,7 @@ export function buildContextGraph(input: ContextGraphInput): ContextGraph {
         3,
         home,
         target,
+        { date: item.date, source: item.source },
       );
       link(node, source);
       linkTopics(node, item.title, item.source, item.source);
