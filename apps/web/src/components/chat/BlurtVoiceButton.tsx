@@ -4,14 +4,12 @@ import type {
   OrchestrationV2Run,
 } from "@t3tools/contracts";
 import { AudioLinesIcon, SquareIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 
-import { useStableCallback } from "../../hooks/useStableCallback";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useBlurtModeHandoff } from "./useBlurtModeHandoff";
-
-const MODE_EVENT = "blurt-mode-changed";
+import { useBlurtModeSwitch } from "./useBlurtModeSwitch";
 
 /**
  * The composer's voice button turns on Blurt mode in the Blurt Mac app. While this IDE is in
@@ -32,27 +30,7 @@ export function BlurtVoiceButton({
   readonly onSend: (messageId: MessageId, text: string) => Promise<void | { spoken: string }>;
 }) {
   const button = useRef<HTMLButtonElement>(null);
-  const bridge = typeof window === "undefined" ? undefined : window.desktopBridge;
-  const switchBlurtMode = bridge?.switchBlurtMode;
-  const [on, setOn] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const apply = useStableCallback(async (next: boolean | undefined, fromShortcut?: boolean) => {
-    if (!switchBlurtMode) return;
-    const result = (await Promise.resolve()
-      .then(() => switchBlurtMode(next, fromShortcut ?? false))
-      .catch(() => null)) ?? { error: "Could not reach Blurt." };
-    if ("on" in result) {
-      setOn(result.on);
-      setError(null);
-      // Every pane's button shows the one Blurt mode.
-      if (next !== undefined)
-        window.dispatchEvent(new CustomEvent(MODE_EVENT, { detail: result.on }));
-    } else if (next !== undefined) {
-      setError(result.error);
-    }
-  });
-
+  const { available, on, error, apply, announce } = useBlurtModeSwitch();
   // Follows Blurt mode switched in Blurt itself (its X, a shortcut, Home), in every pane. A pane
   // answering a turn is not waiting, so it reads the state again once the turn ends.
   useBlurtModeHandoff({
@@ -60,24 +38,9 @@ export function BlurtVoiceButton({
     runs,
     messages,
     onSend,
-    onModeChange: (next) => window.dispatchEvent(new CustomEvent(MODE_EVENT, { detail: next })),
+    onModeChange: announce,
     onTurnEnd: () => void apply(undefined),
   });
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Blurt mode lives in the Blurt app and can change there; read it on mount and when the window comes back
-  useEffect(() => {
-    void apply(undefined);
-    const refresh = () => void apply(undefined);
-    const changed = (event: Event) => {
-      if (event instanceof CustomEvent && typeof event.detail === "boolean") setOn(event.detail);
-    };
-    window.addEventListener("focus", refresh);
-    window.addEventListener(MODE_EVENT, changed);
-    return () => {
-      window.removeEventListener("focus", refresh);
-      window.removeEventListener(MODE_EVENT, changed);
-    };
-  }, [apply]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- connects the native shortcut to the selected pane's control
   useEffect(() => {
@@ -88,8 +51,6 @@ export function BlurtVoiceButton({
     return () => target.removeEventListener("blurt-toggle-voice", onShortcut);
   }, [apply, on]);
 
-  const available =
-    !!switchBlurtMode && typeof window !== "undefined" && /mac/i.test(window.navigator.platform);
   if (!available) return null;
   const label = on ? "Turn off Blurt mode" : "Turn on Blurt mode";
   return (

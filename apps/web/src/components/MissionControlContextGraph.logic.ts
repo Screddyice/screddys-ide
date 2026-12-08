@@ -459,3 +459,16 @@ export function stepHoverLevels(
   }
   return moving;
 }
+
+/** The line under the map that says what a click on the centre does to Blurt mode. */
+export function contextBlurtModeStatus(mode: {
+  readonly available: boolean;
+  readonly on: boolean;
+  readonly error: string | null;
+}): string {
+  if (!mode.available) return "Blurt mode needs Blurt on macOS";
+  if (mode.error) return mode.error;
+  return mode.on
+    ? "Blurt mode is on · click the centre to turn it off"
+    : "Click the centre for Blurt mode";
+}
