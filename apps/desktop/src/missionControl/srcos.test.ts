@@ -2,7 +2,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { routeItems } from "./handoff.ts";
 import { dotenvValue, gatherLessons, lessonItems, srcosCredentials, srcosItems } from "./srcos.ts";
@@ -193,6 +193,53 @@ describe("srcosCredentials", () => {
         await expect(srcosCredentials(file)).rejects.toThrow("credential or origin missing");
       },
     );
+  });
+
+  it("renews a signed-in token once for concurrent reads and saves the new refresh token", async () => {
+    const oauth = {
+      clientId: "srcos_mcp_test",
+      tokenEndpoint: `${origin}/oauth/token`,
+      resource: `${origin}/api/mcp`,
+      accessToken: "old-access",
+      refreshToken: "old-refresh",
+      expiresAt: 10_000,
+    };
+    await withFiles({ "s.json": { contents: JSON.stringify({ origin, oauth }) } }, async (dir) => {
+      const file = NodePath.join(dir, "s.json");
+      const sent: string[] = [];
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (_url: string, init?: RequestInit) => {
+          sent.push(new URLSearchParams(String(init?.body)).get("refresh_token") ?? "");
+          return Response.json({
+            access_token: "new-access",
+            refresh_token: "new-refresh",
+            expires_in: 3600,
+          });
+        }),
+      );
+      try {
+        const now = () => 9_990;
+        const reads = await Promise.all([srcosCredentials(file, now), srcosCredentials(file, now)]);
+        expect(reads.map(({ token }) => token)).toEqual(["new-access", "new-access"]);
+        // SRC OS revokes the sign-in if a used refresh token is sent again.
+        expect(sent).toEqual(["old-refresh"]);
+        const saved = JSON.parse(await NodeFSP.readFile(file, "utf8"));
+        expect(saved.oauth).toMatchObject({ refreshToken: "new-refresh", expiresAt: 3_609_990 });
+        expect((await NodeFSP.stat(file)).mode & 0o077).toBe(0);
+        expect((await srcosCredentials(file, now)).token).toBe("new-access");
+        expect(sent).toHaveLength(1);
+        vi.stubGlobal(
+          "fetch",
+          vi.fn(async () => new Response("{}", { status: 400 })),
+        );
+        await expect(srcosCredentials(file, () => 3_600_000)).rejects.toThrow(
+          "Press Reconnect on SRC OS",
+        );
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
   });
 
   it("refuses a dotenv file that others can read", async () => {
