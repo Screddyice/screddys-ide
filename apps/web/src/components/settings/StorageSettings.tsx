@@ -208,7 +208,9 @@ function CleanupResults({
                 : entry.path?.split(/[\\/]/).findLast(Boolean)) ?? "Worktrees")
             : entry.kind === "logs"
               ? "Rotated logs"
-              : "Browser artifacts";
+              : entry.kind === "cache"
+                ? "Download cache"
+                : "Browser artifacts";
         return (
           <SettingsRow
             key={`${entry.path ?? entry.kind}:${entry.threadId ?? index}`}
@@ -305,25 +307,6 @@ function CleanupSection() {
       failed: query._tag === "Failure",
     };
   });
-  const hasRules = supported.some((environment) => {
-    const settings = environment.serverConfig?.settings;
-    if (!settings) return false;
-    const enabled = (rules: WorktreeCleanupRules) =>
-      rules.worktreeAfterDays !== null ||
-      rules.worktreeSettledAfterDays !== null ||
-      rules.worktreeOnMerge ||
-      rules.worktreeOnDelete ||
-      rules.worktreeUnchanged;
-    return (
-      settings.storageCleanup.browserArtifactsAfterDays !== null ||
-      settings.storageCleanup.logsAfterDays !== null ||
-      enabled(resolveWorktreeCleanup(settings, null)) ||
-      Object.values(settings.projectSettingsOverrides).some(
-        (override) =>
-          override.worktreeCleanup?.mode === "custom" && enabled(override.worktreeCleanup.rules),
-      )
-    );
-  });
   if (supported.length === 0) return null;
   const summaries = supported.map((environment) => {
     const query = state.find((entry) => entry.environmentId === environment.environmentId);
@@ -353,7 +336,10 @@ function CleanupSection() {
           state.some((entry) => entry.environmentId === environment.environmentId && entry.allowed),
         )
         .map(async (environment) => {
-          const result = await run({ environmentId: environment.environmentId, input: {} });
+          const result = await run({
+            environmentId: environment.environmentId,
+            input: { cleanUp: true },
+          });
           if (result._tag === "Success") {
             const failures = result.value.entries.filter((entry) => entry.outcome === "failed");
             if (failures.length > 0)
@@ -361,6 +347,11 @@ function CleanupSection() {
                 type: "error",
                 title: `Cleanup failed on ${environment.label}`,
                 description: failures[0]!.reason,
+              });
+            else
+              toastManager.add({
+                type: "success",
+                title: `Freed ${formatBytes(result.value.bytesFreed)} on ${environment.label}`,
               });
           } else if (!isAtomCommandInterrupted(result)) {
             toastManager.add({
@@ -379,24 +370,27 @@ function CleanupSection() {
           {...searchableSetting("storage-delete-now")}
           description={
             <span>
-              {!hasRules
-                ? "Turn on a cleanup rule to use this."
-                : summaries.map(({ environment, label, description }) => (
-                    <span key={environment.environmentId} className="block">
-                      {supported.length > 1 ? `${label}: ` : ""}
-                      {description}
-                    </span>
-                  ))}
+              <span className="block">
+                Frees download caches (uv, pnpm, npm), merged worktrees with no local changes, and
+                logs and browser artifacts older than two weeks. Projects and unsaved work are left
+                alone.
+              </span>
+              {summaries.map(({ environment, label, description }) => (
+                <span key={environment.environmentId} className="block">
+                  {supported.length > 1 ? `${label}: ` : ""}
+                  {description}
+                </span>
+              ))}
             </span>
           }
           control={
             <Button
               variant="outline"
               size="sm"
-              disabled={pending || !hasRules || !state.some((entry) => entry.allowed)}
+              disabled={pending || !state.some((entry) => entry.allowed)}
               onClick={() => void deleteNow()}
             >
-              {pending ? "Deleting…" : "Delete now"}
+              {pending ? "Cleaning up…" : "Clean up"}
             </Button>
           }
         />

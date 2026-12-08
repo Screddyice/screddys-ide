@@ -17,6 +17,9 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
+
+import { prunePackageCaches } from "./packageCaches.ts";
+import * as ProcessRunner from "./processRunner.ts";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -77,6 +80,7 @@ class PnpmModulesManifestParseError extends Schema.TaggedError<PnpmModulesManife
 }
 
 const DAY_MS = 86_400_000;
+const CLEAN_UP_RETENTION_DAYS = 14;
 // Give settle scripts time to open terminals that protect the worktree.
 const SETTLE_SCRIPT_GRACE_MS = 60_000;
 // Worktree creation can precede its thread row, including review-guide checkouts.
@@ -129,6 +133,30 @@ type LimitRecoverySettings = Pick<
   ServerSettings,
   "autoResumeLimitedThreads" | "snoozeLimitedThreads"
 >;
+
+/**
+ * The rules a manual Clean up applies: the user's own, plus merged worktrees and two-week-old
+ * logs and browser artifacts where nothing is set. A project set to "off" stays off.
+ */
+export function withCleanUpDefaults(settings: ServerSettings): ServerSettings {
+  const current = settings.storageCleanup;
+  const anyRule = worktreeCleanupEnabled(resolveWorktreeCleanup(settings, null));
+  const global = settings.worktreeCleanup;
+  return {
+    ...settings,
+    worktreeCleanup:
+      global?.mode === "custom"
+        ? { mode: "custom", rules: { ...global.rules, worktreeOnMerge: true } }
+        : null,
+    storageCleanup: {
+      ...current,
+      worktreeOnMerge: true,
+      worktreeKeepWhen: anyRule ? current.worktreeKeepWhen : "any-local-files",
+      logsAfterDays: current.logsAfterDays ?? CLEAN_UP_RETENTION_DAYS,
+      browserArtifactsAfterDays: current.browserArtifactsAfterDays ?? CLEAN_UP_RETENTION_DAYS,
+    },
+  };
+}
 
 export function storageCleanupThreadIdle(
   thread: OrchestrationV2ThreadShell,
@@ -286,6 +314,8 @@ export class StorageCleanup extends Context.Service<
   StorageCleanup,
   {
     readonly runNow: Effect.Effect<StorageCleanupReport, ServerSettingsError>;
+    /** A manual run with {@link withCleanUpDefaults} rules that also prunes download caches. */
+    readonly cleanUpNow: Effect.Effect<StorageCleanupReport, ServerSettingsError>;
     readonly latestReport: Effect.Effect<StorageCleanupReport | null>;
     readonly reports: Stream.Stream<StorageCleanupReport | null>;
     readonly drain: Effect.Effect<void>;
@@ -295,6 +325,12 @@ export class StorageCleanup extends Context.Service<
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const settingsService = yield* Settings.ServerSettingsService;
+  const processRunner = yield* Effect.serviceOption(ProcessRunner.ProcessRunner);
+  // Sweeps run one at a time, so this marks the run in progress as a one-click Clean up.
+  let cleanUpRun = false;
+  const currentSettings = settingsService.getSettings.pipe(
+    Effect.map((settings) => (cleanUpRun ? withCleanUpDefaults(settings) : settings)),
+  );
   const projectStore = yield* ProjectStore.ProjectStoreV2;
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -1096,10 +1132,7 @@ const make = Effect.gen(function* () {
           })).filter((entry) => path.resolve(entry.worktreePath) === worktreePath);
           if (hasTerminal(worktreePath)) return waitForStop("open terminal");
           if (deleted) {
-            if (
-              !resolveWorktreeCleanup(yield* settingsService.getSettings, thread.projectId)
-                .worktreeOnDelete
-            )
+            if (!resolveWorktreeCleanup(yield* currentSettings, thread.projectId).worktreeOnDelete)
               return "thread or cleanup settings changed since check";
             // Durable deletion cleanup must succeed or be explicitly cancelled before removing its checkout.
             const pendingCleanup = yield* sql<{ status: string }>`
@@ -1194,12 +1227,11 @@ const make = Effect.gen(function* () {
               return keep("commit changed since check");
             const finalChanges = yield* localChangesReason(worktreePath, settings);
             if (finalChanges !== null) return keep(finalChanges);
-            const currentSettings = yield* settingsService.getSettings;
-            const current = resolveWorktreeCleanup(currentSettings, thread.projectId);
+            const liveSettings = yield* currentSettings;
+            const current = resolveWorktreeCleanup(liveSettings, thread.projectId);
             if (
-              currentSettings.autoResumeLimitedThreads !==
-                serverSettings.autoResumeLimitedThreads ||
-              currentSettings.snoozeLimitedThreads !== serverSettings.snoozeLimitedThreads ||
+              liveSettings.autoResumeLimitedThreads !== serverSettings.autoResumeLimitedThreads ||
+              liveSettings.snoozeLimitedThreads !== serverSettings.snoozeLimitedThreads ||
               Object.keys(settings).some(
                 (key) =>
                   current[key as keyof typeof settings] !== settings[key as keyof typeof settings],
@@ -1279,7 +1311,7 @@ const make = Effect.gen(function* () {
         } else if (stat.type === "File" && (!rotatedLogs || /\.(?:log|ndjson)\.\d+$/.test(name))) {
           const modified = Option.getOrNull(stat.mtime);
           if (modified !== null && modified.getTime() < now - days * DAY_MS) {
-            const current = (yield* settingsService.getSettings).storageCleanup;
+            const current = (yield* currentSettings).storageCleanup;
             if ((rotatedLogs ? current.logsAfterDays : current.browserArtifactsAfterDays) !== days)
               return;
             yield* fs.remove(target);
@@ -1302,10 +1334,12 @@ const make = Effect.gen(function* () {
   let sweptDeletions = 0;
   const sweep = Effect.fn("StorageCleanup.sweep")(function* (
     trigger: StorageCleanupReport["trigger"],
+    cleanUp: boolean,
   ) {
     const deletionsAtStart = deletions;
     const now = yield* Clock.currentTimeMillis;
-    const serverSettings = yield* settingsService.getSettings;
+    cleanUpRun = cleanUp;
+    const serverSettings = yield* currentSettings;
     const settings = serverSettings.storageCleanup;
     const entries: StorageCleanupReportEntry[] = [];
     const deletedWorktrees = yield* cleanWorktrees(serverSettings, now, entries).pipe(
@@ -1378,6 +1412,7 @@ const make = Effect.gen(function* () {
         ),
       );
     }
+    if (cleanUpRun) entries.push(...(yield* prunePackageCaches(processRunner)));
     const counts = { removed: 0, kept: 0, failed: 0 };
     let bytesFreed = 0;
     for (const entry of entries) {
@@ -1406,28 +1441,43 @@ const make = Effect.gen(function* () {
   });
   const automaticSweepQueued = yield* Ref.make(false);
   const worker = yield* makeDrainableWorker(
-    (completion: Deferred.Deferred<StorageCleanupReport, ServerSettingsError> | undefined) =>
-      (completion === undefined ? Ref.set(automaticSweepQueued, false) : Effect.void).pipe(
-        Effect.andThen(sweep(completion === undefined ? "automatic" : "manual")),
+    (
+      request:
+        | {
+            readonly completion: Deferred.Deferred<StorageCleanupReport, ServerSettingsError>;
+            readonly cleanUp: boolean;
+          }
+        | undefined,
+    ) =>
+      (request === undefined ? Ref.set(automaticSweepQueued, false) : Effect.void).pipe(
+        Effect.andThen(
+          sweep(request === undefined ? "automatic" : "manual", request?.cleanUp ?? false).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                cleanUpRun = false;
+              }),
+            ),
+          ),
+        ),
         Effect.exit,
         Effect.flatMap((exit) =>
-          completion === undefined
+          request === undefined
             ? exit.pipe(
                 Effect.asVoid,
                 Effect.catchCause((cause) =>
                   Effect.logWarning("storage cleanup failed", { cause }),
                 ),
               )
-            : Deferred.done(completion, exit).pipe(Effect.asVoid),
+            : Deferred.done(request.completion, exit).pipe(Effect.asVoid),
         ),
       ),
   );
   const requestSweep = Ref.getAndSet(automaticSweepQueued, true).pipe(
     Effect.flatMap((queued) => (queued ? Effect.void : worker.enqueue(undefined))),
   );
-  const runNow = Effect.gen(function* () {
+  const runManual = Effect.fn("StorageCleanup.runManual")(function* (cleanUp: boolean) {
     const completion = yield* Deferred.make<StorageCleanupReport, ServerSettingsError>();
-    yield* worker.enqueue(completion);
+    yield* worker.enqueue({ completion, cleanUp });
     return yield* Deferred.await(completion);
   });
 
@@ -1501,7 +1551,8 @@ const make = Effect.gen(function* () {
   });
   yield* start();
   return StorageCleanup.of({
-    runNow,
+    runNow: runManual(false),
+    cleanUpNow: runManual(true),
     latestReport: SubscriptionRef.get(reportRef),
     reports: SubscriptionRef.changes(reportRef),
     drain: worker.drain,
