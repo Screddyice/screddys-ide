@@ -4,12 +4,8 @@ import {
   FileTextIcon,
   HeartPulseIcon,
   LightbulbIcon,
-  ListChecksIcon,
-  MailIcon,
-  MessageSquareIcon,
   OrbitIcon,
   ScanSearchIcon,
-  SquareKanbanIcon,
 } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { type Dispatch, type SetStateAction, useEffect, useRef, useState } from "react";
@@ -27,15 +23,16 @@ import {
   missionControlInsightsInput,
   type MissionControlInsight,
 } from "./MissionControlInsights.logic";
+import { GmailIcon, GoogleTasksIcon, LinearIcon, SlackIcon } from "./Icons";
 import { Button } from "./ui/button";
 
 const icons = {
-  email: MailIcon,
-  slack: MessageSquareIcon,
-  linear: SquareKanbanIcon,
+  email: GmailIcon,
+  slack: SlackIcon,
+  linear: LinearIcon,
   nebos: OrbitIcon,
   srcos: DatabaseIcon,
-  tasks: ListChecksIcon,
+  tasks: GoogleTasksIcon,
   context: FileTextIcon,
   lessons: LightbulbIcon,
   health: HeartPulseIcon,
