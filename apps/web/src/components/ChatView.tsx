@@ -3266,25 +3266,29 @@ export default function ChatView(props: ChatViewProps) {
       }
     })();
   };
+  // Picking another model is not news; the row appears once a sent message waits on the handoff.
+  const shownPendingHandoff =
+    queuedHandoffRun === undefined || pendingHandoff === null
+      ? null
+      : {
+          endpoints: pendingHandoff,
+          sinceMs: DateTime.toEpochMillis(queuedHandoffRun.requestedAt),
+        };
   const timelineFooter =
-    pendingHandoff === null &&
+    shownPendingHandoff === null &&
     !hasThreadNow &&
     threadStatusLine === null &&
     pendingGuestMessageCount === 0 &&
     !hasQueuedTurns ? null : (
       <>
-        {pendingHandoff === null ? null : (
+        {shownPendingHandoff === null ? null : (
           <div className="chat-content-lane">
             <HandoffRow
               environmentId={environmentId}
-              endpoints={pendingHandoff}
+              endpoints={shownPendingHandoff.endpoints}
               providers={providerStatuses}
               pending
-              preparingSinceMs={
-                queuedHandoffRun === undefined
-                  ? null
-                  : DateTime.toEpochMillis(queuedHandoffRun.requestedAt)
-              }
+              preparingSinceMs={shownPendingHandoff.sinceMs}
               onSkip={skipPendingHandoff}
               onCancel={cancelPendingHandoff}
             />
