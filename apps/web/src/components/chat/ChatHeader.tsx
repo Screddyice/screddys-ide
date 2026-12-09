@@ -51,7 +51,7 @@ import { SplitContext, SplitThreadButton } from "./SplitThreadButton";
 import { PrimarySplitPaneMoveContext, SplitPaneMoveHandle } from "./SplitPaneMoveHandle";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { useQuietThreadProjection } from "../../state/entities";
-import { runningAgentCount, runningAgentLabel } from "./runningAgents";
+import { runningAgents, runningAgentsLabel } from "./runningAgents";
 
 interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
@@ -103,15 +103,26 @@ function ThreadRunningAgents(props: {
   readonly threadRunning: boolean;
 }) {
   const subagents = useQuietThreadProjection(props.threadRef)?.projection.subagents ?? [];
-  const count = runningAgentCount({ threadRunning: props.threadRunning, subagents });
-  if (count === 0) return null;
+  const agents = runningAgents({ threadRunning: props.threadRunning, subagents });
+  const label = runningAgentsLabel(agents);
+  if (label === null) return null;
   return (
     <Tooltip>
       <TooltipTrigger render={<Badge variant="info" size="sm" className="shrink-0" />}>
-        {runningAgentLabel(count)}
+        {label}
       </TooltipTrigger>
       <TooltipPopup side="top">
-        This thread's agent and the subagents it started that are running now.
+        {agents.threadRunning ? <p>This thread's agent is working.</p> : null}
+        {agents.subagents.length > 0 ? (
+          <>
+            <p>Subagents running now:</p>
+            <ul className="list-disc ps-4">
+              {agents.subagents.map((agent) => (
+                <li key={agent.id}>{agent.name}</li>
+              ))}
+            </ul>
+          </>
+        ) : null}
       </TooltipPopup>
     </Tooltip>
   );

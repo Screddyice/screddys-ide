@@ -1,28 +1,41 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { runningAgentCount, runningAgentLabel } from "./runningAgents";
+import { runningAgents, runningAgentsLabel } from "./runningAgents";
 
-describe("runningAgentCount", () => {
+describe("runningAgents", () => {
   it.each([
-    { threadRunning: false, statuses: [], expected: 0 },
-    { threadRunning: true, statuses: [], expected: 1 },
-    { threadRunning: true, statuses: ["running", "running"], expected: 3 },
+    { threadRunning: false, statuses: [], label: null },
+    { threadRunning: true, statuses: [], label: "Agent running" },
+    { threadRunning: true, statuses: ["running"], label: "Agent + 1 subagent running" },
+    { threadRunning: true, statuses: ["running", "running"], label: "Agent + 2 subagents running" },
     {
       threadRunning: false,
       statuses: ["running", "pending", "waiting", "completed", "failed", "idle"],
-      expected: 1,
+      label: "1 subagent running",
     },
   ] as const)(
-    "counts the thread ($threadRunning) and its running subagents ($statuses)",
-    ({ threadRunning, statuses, expected }) => {
-      expect(
-        runningAgentCount({ threadRunning, subagents: statuses.map((status) => ({ status })) }),
-      ).toBe(expected);
+    "labels the thread ($threadRunning) with subagents $statuses",
+    ({ threadRunning, statuses, label }) => {
+      const agents = runningAgents({
+        threadRunning,
+        subagents: statuses.map((status, index) => ({ id: `n${index}`, status, title: null })),
+      });
+      expect(runningAgentsLabel(agents)).toBe(label);
     },
   );
 
-  it("labels one agent and many agents", () => {
-    expect(runningAgentLabel(1)).toBe("1 agent running");
-    expect(runningAgentLabel(3)).toBe("3 agents running");
+  it("names only the running subagents, with display titles", () => {
+    const agents = runningAgents({
+      threadRunning: true,
+      subagents: [
+        { id: "a", status: "running", title: "Subagent: Review the diff" },
+        { id: "b", status: "completed", title: "Write tests" },
+        { id: "c", status: "running", title: null },
+      ],
+    });
+    expect(agents.subagents).toEqual([
+      { id: "a", name: "Review the diff" },
+      { id: "c", name: "Subagent" },
+    ]);
   });
 });
