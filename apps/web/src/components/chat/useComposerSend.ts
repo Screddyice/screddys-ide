@@ -239,6 +239,8 @@ interface ComposerSendInput {
   /** Refuses `/side` with this reason and keeps the draft. */
   readonly sideChatDisabledReason: string | null;
   readonly handleNewThreadInActiveProject: () => void;
+  /** Moves the thread to another machine with this message while its own is offline; false if it cannot. */
+  readonly onOfflineSend?: (message: string) => boolean;
   readonly persistThreadSettingsForNextTurn: (input: {
     threadId: ThreadId;
     createdAt: string;
@@ -325,6 +327,7 @@ export function useComposerSend(input: ComposerSendInput) {
     onSideChat,
     sideChatDisabledReason,
     handleNewThreadInActiveProject,
+    onOfflineSend,
     persistThreadSettingsForNextTurn,
   } = input;
   const linkedEnvironments = useLinkedEnvironments(environmentId);
@@ -428,6 +431,18 @@ export function useComposerSend(input: ComposerSendInput) {
           ),
         }),
       });
+      return;
+    }
+    if (
+      activeEnvironmentUnavailable &&
+      !directAnnotation &&
+      promptAtSend.trim() !== "" &&
+      !draftHasNonPromptContent(composerDraftTarget) &&
+      onOfflineSend?.(promptAtSend)
+    ) {
+      promptRef.current = "";
+      setComposerDraftPrompt(composerDraftTarget, "");
+      composerRef.current?.resetCursorState();
       return;
     }
     if (activeEnvironmentUnavailable) {

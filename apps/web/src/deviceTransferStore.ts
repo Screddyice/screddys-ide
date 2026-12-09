@@ -129,6 +129,11 @@ export const useDeviceTransferStore = create<{
   ) => void;
   markSent: (environmentId: EnvironmentId, threadId: ThreadId) => void;
   forget: (sourceThreadKey: string) => void;
+  /** Drafts an automatic takeover opened, to send as soon as they can; never persisted. */
+  autoSendDraftIds: ReadonlySet<string>;
+  queueAutoSend: (draftId: string) => void;
+  /** True once per queued draft; the caller then sends it. */
+  takeAutoSend: (draftId: string) => boolean;
 }>()(
   persist(
     (set) => ({
@@ -144,6 +149,18 @@ export const useDeviceTransferStore = create<{
         }),
       forget: (sourceThreadKey) =>
         set((state) => ({ transfers: forgetTransfer(state.transfers, sourceThreadKey) })),
+      autoSendDraftIds: new Set(),
+      queueAutoSend: (draftId) =>
+        set((state) => ({ autoSendDraftIds: new Set(state.autoSendDraftIds).add(draftId) })),
+      takeAutoSend: (draftId) => {
+        if (!useDeviceTransferStore.getState().autoSendDraftIds.has(draftId)) return false;
+        set((state) => {
+          const autoSendDraftIds = new Set(state.autoSendDraftIds);
+          autoSendDraftIds.delete(draftId);
+          return { autoSendDraftIds };
+        });
+        return true;
+      },
     }),
     {
       name: "screddy:device-transfers:v1",

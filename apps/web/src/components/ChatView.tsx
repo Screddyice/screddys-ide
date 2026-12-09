@@ -123,7 +123,15 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveThreadReferenceCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabels";
 import { useAtomValue } from "@effect/atom-react";
-import { type SetStateAction, use, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type SetStateAction,
+  use,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { BackgroundThreadContext } from "./chat/backgroundThread";
 import { WorkspaceMutationIdContext } from "./chat/ChatMarkdownMedia";
 import { useLocation, useNavigate } from "@tanstack/react-router";
@@ -386,6 +394,8 @@ import {
   unconfirmedSeenDestination,
   useDeviceTransferStore,
 } from "../deviceTransferStore";
+import { offlineTakeoverTarget } from "../lib/deviceTransfer";
+import { startDeviceTransfer } from "../lib/startDeviceTransfer";
 import { ThreadNow } from "./chat/ThreadNow";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
@@ -3003,6 +3013,39 @@ export default function ChatView(props: ChatViewProps) {
     scrollToEnd,
     setThreadError,
   });
+  const offlineTakeover =
+    isServerThread && activeThread && activeEnvironmentUnavailable
+      ? offlineTakeoverTarget(
+          activeThread.environmentId,
+          logicalProjectEnvironments,
+          (id) => environmentById.get(id)?.connection.phase === "connected",
+        )
+      : null;
+  const onOfflineSend = (message: string) => {
+    if (!offlineTakeover || !activeThread) return false;
+    void startDeviceTransfer({
+      newThread: handleNewThread,
+      source: {
+        threadRef: scopeThreadRef(activeThread.environmentId, activeThread.id),
+        title: activeThread.title,
+        branch: activeThread.branch ?? null,
+        // The machine is offline, so its checkout cannot be checked or pushed.
+        cwd: null,
+        machineLabel: activeEnvironment?.label ?? "This machine",
+      },
+      target: offlineTakeover,
+      message,
+      autoSend: true,
+    }).catch((error: unknown) => {
+      toastManager.add({
+        type: "error",
+        title: `Could not continue on ${offlineTakeover.label}`,
+        description:
+          error instanceof Error ? error.message : "Try again once a machine is connected.",
+      });
+    });
+    return true;
+  };
   const { onSend } = useComposerSend({
     environmentId,
     routeThreadKey,
@@ -3077,7 +3120,25 @@ export default function ChatView(props: ChatViewProps) {
     sideChatDisabledReason,
     handleNewThreadInActiveProject,
     persistThreadSettingsForNextTurn,
+    onOfflineSend,
   });
+  const autoSendQueued = useDeviceTransferStore(
+    (state) => draftId !== null && state.autoSendDraftIds.has(draftId),
+  );
+  const autoSendReady =
+    autoSendQueued &&
+    activeThread !== null &&
+    clientSettingsHydrated &&
+    !isSendBusy &&
+    !threadDetailLoading &&
+    !activeEnvironmentUnavailable;
+  const sendQueuedTakeover = useEffectEvent(() => {
+    if (draftId !== null && useDeviceTransferStore.getState().takeAutoSend(draftId)) void onSend();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends a draft an automatic takeover queued in a store, once this composer can send
+  useEffect(() => {
+    if (autoSendReady) sendQueuedTakeover();
+  }, [autoSendReady]);
 
   const onWorktreeSetupWorkLocally = () => {
     if (!worktreeSetup || worktreeSetup.phase !== "running" || !draftId) {

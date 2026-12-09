@@ -2,6 +2,7 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 
 import {
+  offlineTakeoverTarget,
   deviceTransferPrompt,
   parseDeviceTransferPrompt,
   deviceTransferSetupTargets,
@@ -41,6 +42,32 @@ it("offers the other machines that hold the same project, one row each, by name"
   expect(deviceTransferTargets(project("mac", "p-mac"), [project("mac", "p-mac")], labels)).toEqual(
     [],
   );
+});
+
+it("hands an offline machine's thread to a connected machine with the project, the cloud first", () => {
+  const candidate = (id: string, machine: string, projectId: string | null = `p-${id}`) => ({
+    environmentId: EnvironmentId.make(id),
+    projectId: projectId === null ? null : ProjectId.make(projectId),
+    label: id,
+    machine,
+  });
+  const mac = EnvironmentId.make("mac");
+  const connected = (online: string[]) => (id: EnvironmentId) => online.includes(id);
+  const candidates = [
+    candidate("mac", "laptop"),
+    candidate("laptop", "laptop"),
+    candidate("cloud", "server"),
+    candidate("bare", "server", null),
+  ];
+  expect(offlineTakeoverTarget(mac, candidates, connected(["laptop", "cloud", "bare"]))).toEqual({
+    environmentId: "cloud",
+    projectId: "p-cloud",
+    label: "cloud",
+  });
+  expect(offlineTakeoverTarget(mac, candidates, connected(["laptop", "bare"]))?.environmentId).toBe(
+    "laptop",
+  );
+  expect(offlineTakeoverTarget(mac, candidates, connected(["mac", "bare"]))).toBeNull();
 });
 
 it("maps a clicked menu row back to its machine, and nothing else", () => {

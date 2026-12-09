@@ -33,6 +33,35 @@ export function deviceTransferTargets(
   return [...targets.values()].toSorted((a, b) => a.label.localeCompare(b.label));
 }
 
+/**
+ * Where a thread goes on its own when its machine is offline: a connected machine with the same
+ * project, a server (the cloud) before another desktop; null when there is none.
+ */
+export function offlineTakeoverTarget(
+  sourceEnvironmentId: EnvironmentId,
+  candidates: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId | null;
+    readonly label: string;
+    readonly machine: string;
+  }>,
+  isConnected: (environmentId: EnvironmentId) => boolean,
+): DeviceTransferTarget | null {
+  const ready = candidates.flatMap((candidate) =>
+    candidate.projectId !== null &&
+    candidate.environmentId !== sourceEnvironmentId &&
+    isConnected(candidate.environmentId)
+      ? [{ ...candidate, projectId: candidate.projectId }]
+      : [],
+  );
+  const pick =
+    ready.find((candidate) => candidate.machine === "server") ??
+    ready.toSorted((a, b) => a.label.localeCompare(b.label))[0];
+  return pick
+    ? { environmentId: pick.environmentId, projectId: pick.projectId, label: pick.label }
+    : null;
+}
+
 export const DEVICE_TRANSFER_ACTION = "transfer";
 export type DeviceTransferActionId = `${typeof DEVICE_TRANSFER_ACTION}:${string}`;
 

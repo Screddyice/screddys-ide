@@ -79,6 +79,8 @@ A thread's menu (right-click it in the sidebar, or use the menu in the chat head
 
 The draft also carries the original thread's history as an attached file, so the new machine can read it even when it can't reach the first one. If the first machine is off, the file is the last copy this device saw, and the message says it may be missing the latest steps. If this device never opened the thread, nothing is attached, and the message asks you to explain what was happening.
 
+**When the thread's machine is offline**, you don't need the menu. Send a message as usual and, if another connected machine has the project, the thread continues there by itself: your cloud server first, otherwise another machine. Your message goes along with the history and is sent at once, and the original thread shows **Continued on <machine>**. A message with attachments still waits for the machine to come back.
+
 Once you send that first message, the new thread shows a card above it: **The Device Transfer is complete**, with the machine it came from, the branch and the original thread's name.
 
 The original thread then shows **Continued on <machine>** above its composer, with **Open thread** to jump to the new one. If you start more transfers and never send them, the notice keeps pointing at the last one you did send. Once this device has seen the new thread, from either side, the notice stays even while the machine it points to is disconnected. That notice is saved on the device you transferred from, so another device looking at the original thread does not see it yet.
