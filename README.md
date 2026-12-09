@@ -126,6 +126,8 @@ Each event adds one line to `~/.screddys-ide/userdata/agent-sync/` (or below `T3
 
 Agent Swarm shows the output rate, burn rate and session tokens for each running thread. A Claude Code thread inside Screddy takes those numbers from the turn that is open. Grok sends its current context size on session updates. That size is the session total, and the rate is how fast the size grows. Screddy also reads that size from the Grok transcript while the turn is open. Cursor does not report token counts, inside Screddy or outside it, because its turns and hooks carry none.
 
+Settings › Sharing & access lists every device signed in to this Mac's Screddy. Each row now says what it may do in plain words, "Full access", "Chat only" or "3 of 16 permissions", and hovering lists the allowed actions. A grey dot means the device is not connected right now. This Mac shows as "Screddy Desktop".
+
 ## Text Screddy over iMessage
 
 The iMessage bridge lets you start and steer threads by texting. It runs on the Mac that runs Screddy, next to a [BlueBubbles](https://bluebubbles.app) server, and drives Screddy through its own `t3 thread` command. Both have to be running, so texts get answers only while the Mac is awake.
