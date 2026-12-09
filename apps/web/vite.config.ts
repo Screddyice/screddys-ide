@@ -127,7 +127,10 @@ const browserTestProject = {
     name: "browser",
     include: ["src/**/*.browser.test.{ts,tsx}"],
     hookTimeout: 15_000,
-    testTimeout: 15_000,
+    // The heaviest split-composer scenarios run 10-16s on Crow's 2-CPU step
+    // containers, so the last actions were left ~1s of budget and timed out on
+    // element stability. Match the renders project's headroom for loaded machines.
+    testTimeout: 30_000,
     // Crow's 2-CPU step containers leave rAF-driven UI animations slower than
     // Playwright's stability window, so timing-sensitive clicks flake. Retry
     // once inside the run instead of failing the whole pipeline on a flake.
