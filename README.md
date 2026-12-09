@@ -263,6 +263,10 @@ Keep the IDE running while using its local environment from your phone. Direct p
 
 Cursor models, including Auto, stay in the picker. They share the Cursor quota. Grok is not offered for a new thread. A thread that already used Grok still opens, and its composer moves to Cursor Auto when Cursor is ready.
 
+## Devin starts in Bypass Permissions
+
+New Devin threads open in Devin's own **Bypass Permissions** mode, so Devin runs tools without asking. Over ACP, Devin ignores `permission_mode` in `~/.config/devin/config.json` and would otherwise open in **Code**. Screddy skips bypass when a managed policy caps permissions below full access, when a thread sets an approval or sandbox policy, or when the installed Devin doesn't offer the mode. Pick another mode in the composer to change a thread.
+
 ## Use a local model
 
 On the machine running the IDE, the model picker lists chat models from Ollama at `http://127.0.0.1:11434`. It reads `/api/tags` and hides embedding models such as `nomic-embed-text`. If Ollama is not running, the picker says so and can start `ollama serve`. A discovered model costs no quota. Tool calling is turned on only when that model reports it.
