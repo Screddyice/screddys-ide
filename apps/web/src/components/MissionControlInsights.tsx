@@ -173,6 +173,11 @@ export function MissionControlInsights() {
           <span className="block truncate text-sm font-medium text-foreground" dir="auto">
             {insight.title}
           </span>
+          {insight.detail && (
+            <span className="block truncate text-xs text-muted-foreground" dir="auto">
+              {insight.detail}
+            </span>
+          )}
         </button>
         {count > 1 && (
           <Button

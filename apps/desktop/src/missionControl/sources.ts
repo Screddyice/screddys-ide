@@ -624,7 +624,7 @@ export async function readMail(
       source: "email",
       account: account.label,
       title: message.title,
-      detail: message.sender,
+      detail: [message.sender, message.preview].filter(Boolean).join(": ").slice(0, 300),
       activity: message.activity,
       url: `https://mail.google.com/mail/u/${encodeURIComponent(account.email)}/#all/${id}`,
       due: null,

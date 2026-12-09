@@ -27,6 +27,22 @@ export function orderedGmailMessages(messages: readonly GmailMessage[]) {
     .toSorted((a, b) => Number(b.internalDate) - Number(a.internalDate));
 }
 
+const SNIPPET_ENTITIES: Record<string, string> = {
+  "&amp;": "&",
+  "&lt;": "<",
+  "&gt;": ">",
+  "&quot;": '"',
+  "&#39;": "'",
+};
+
+/** Gmail snippets arrive HTML-escaped and can carry line breaks. */
+function gmailSnippetText(snippet: string): string {
+  return snippet
+    .replace(/&(?:amp|lt|gt|quot|#39);/g, (entity) => SNIPPET_ENTITIES[entity] ?? entity)
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export function gmailThread(
   messages: readonly GmailMessage[],
   address: string,
@@ -34,6 +50,7 @@ export function gmailThread(
   | {
       title: string;
       sender: string;
+      preview: string;
       activity: string;
       canReply: boolean;
       needsReply: boolean;
@@ -64,6 +81,7 @@ export function gmailThread(
   return {
     title: title.slice(0, 220),
     sender: sender.replace(/\s*<[^>]+>$/, "").slice(0, 120),
+    preview: gmailSnippetText(newest.snippet ?? "").slice(0, 160),
     activity: DateTime.formatIso(DateTime.makeUnsafe(timestamp)),
     important,
     canReply,
