@@ -12,7 +12,7 @@ pnpm exec vp test run integrations/imessage-bridge/ledger.test.ts
 pnpm --filter t3 exec vp test run src/usage/UsageService.test.ts -t "usage folders added in Settings|usage account is turned off"
 pnpm --filter @t3tools/web exec vp test run --project unit src/components/usage/usageAccounts.test.ts src/components/MissionControl.logic.test.ts src/components/desktop/desktopUsageSnapshot.test.ts src/components/chat/usePromptSuggestion.test.ts src/components/chat/pendingUserInputLayout.test.ts src/components/Sidebar.logic.test.ts src/components/chat/splitPaneSelection.test.ts src/workspaceChromeHidden.test.ts
 pnpm --filter @t3tools/desktop exec vp test run src/missionControl src/hostAutomations/hostAutomations.test.ts src/ipc/methods/missionControl.test.ts src/ipc/methods/missionControlSocket.test.ts src/backend/DesktopStaleServer.test.ts src/backend/DesktopBackendManager.test.ts src/backend/DesktopBackendPool.test.ts src/app/DesktopTokenMonitorPlugin.test.ts src/ipc/methods/tokenMonitorSection.test.ts src/ipc/methods/tokenMonitorPanel.test.ts src/ipc/methods/tokenUsage.test.ts src/electron/ElectronShell.test.ts src/app/DesktopApp.test.ts
-pnpm --filter @t3tools/web exec vp test run --project browser \
+pnpm --filter @t3tools/web exec vp test run --project browser --no-file-parallelism \
   src/components/MissionControlHandoffButton.browser.test.tsx \
   src/components/MissionControlPriorities.browser.test.tsx \
   src/components/settings/HostAutomationsSection.browser.test.tsx \
