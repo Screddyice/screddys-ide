@@ -1,7 +1,8 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 
-import { TelegramSettingsPanel } from "../components/settings/TelegramSettings";
-
+// Telegram moved under Settings › Messages; keep old links working.
 export const Route = createFileRoute("/_chat/settings/telegram")({
-  component: TelegramSettingsPanel,
+  beforeLoad: () => {
+    throw redirect({ to: "/settings/messages", hash: "telegram", replace: true });
+  },
 });

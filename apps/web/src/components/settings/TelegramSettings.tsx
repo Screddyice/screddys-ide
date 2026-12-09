@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
+import { SettingsRow, SettingsSection } from "./settingsLayout";
 import { searchableSetting } from "./settingsSearch";
 import {
   allowTelegramUser,
@@ -22,7 +22,7 @@ function connectionLabel(status: TelegramBridgeStatus | null): string {
   return "Saved, waiting to connect";
 }
 
-export function TelegramSettingsPanel() {
+export function TelegramSettingsSection() {
   const [status, setStatus] = useState<TelegramBridgeStatus | null>(null);
   const [token, setToken] = useState("");
   const [code, setCode] = useState("");
@@ -45,7 +45,7 @@ export function TelegramSettingsPanel() {
   };
 
   return (
-    <SettingsPageContainer>
+    <>
       <SettingsSection id="telegram" title="Telegram">
         <SettingsRow
           {...searchableSetting("telegram-bridge")}
@@ -215,6 +215,6 @@ export function TelegramSettingsPanel() {
           </div>
         </SettingsRow>
       </SettingsSection>
-    </SettingsPageContainer>
+    </>
   );
 }

@@ -39,7 +39,7 @@ A local app can also POST plain text to the bridge's loopback `/notify` route. T
 
 ## Telegram
 
-Settings → Telegram saves a bot token from BotFather and the Telegram user ids allowed to talk to this Mac. The token goes in the login Keychain when macOS allows it, otherwise in a file mode `0600` under `$T3CODE_HOME`. It is not written into logs. The bridge is off until a token is saved. It long-polls Telegram, so it does not open a port.
+Settings → Messages → Telegram saves a bot token from BotFather and the Telegram user ids allowed to talk to this Mac. The token goes in the login Keychain when macOS allows it, otherwise in a file mode `0600` under `$T3CODE_HOME`. It is not written into logs. The bridge is off until a token is saved. It long-polls Telegram, so it does not open a port.
 
 The bridge runs inside the IDE server. The background service keeps that server up when the window is closed, and only one process polls at a time. It stays off if this server is pointed at the stock T3 Code home (`~/.t3`).
 

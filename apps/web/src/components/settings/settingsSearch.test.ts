@@ -7,6 +7,8 @@ import {
 import { UNKNOWN_SOURCE_CONTROL_CLIENT } from "@t3tools/client-runtime/source-control-clients";
 import * as Schema from "effect/Schema";
 
+import { channelFromHash } from "./MessagesSettings";
+
 import {
   filterAvailableSettingsSearchItems,
   getSettingsSearchTargetScope,
@@ -389,5 +391,19 @@ describe("movedSettingsPath", () => {
     expect(movedSettingsPath("/settings/projects", "project-defaults")).toBeNull();
     expect(movedSettingsPath("/settings/connections", "remote-environments")).toBeNull();
     expect(movedSettingsPath("/settings/appearance", "theme")).toBeNull();
+  });
+});
+
+describe("Messages search results", () => {
+  it("open the Telegram section for every Telegram setting, as old Telegram links do", () => {
+    const items: ReadonlyArray<SettingsSearchItem> = SETTINGS_SEARCH_ITEMS;
+    const telegram = items.filter((item) => item.id.startsWith("telegram"));
+    expect(telegram.length).toBeGreaterThan(0);
+    for (const item of telegram) {
+      expect(item.to).toBe("/settings/messages");
+      expect(channelFromHash(item.targetId ?? "")).toBe("telegram");
+    }
+    expect(channelFromHash("#imessage")).toBe("imessage");
+    expect(channelFromHash("#messages-channel")).toBeNull();
   });
 });

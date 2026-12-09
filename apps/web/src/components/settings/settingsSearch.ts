@@ -27,7 +27,7 @@ export type SettingsPath =
   | "/settings/snap-shot"
   | "/settings/providers"
   | "/settings/threads"
-  | "/settings/telegram"
+  | "/settings/messages"
   | "/settings/integrations"
   | "/settings/browser"
   | "/settings/devices"
@@ -104,7 +104,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/snap-shot": "SnapShots",
   "/settings/providers": "Providers",
   "/settings/threads": "Threads",
-  "/settings/telegram": "Telegram",
+  "/settings/messages": "Messages",
   "/settings/integrations": "Integrations",
   "/settings/browser": "Browser",
   "/settings/devices": "Devices",
@@ -157,7 +157,7 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<{
     paths: [
       "/settings/connections",
       "/settings/access",
-      "/settings/telegram",
+      "/settings/messages",
       "/settings/integrations",
       ...(isSecretsFeatureEnabled ? (["/settings/secrets"] as const) : []),
     ],
@@ -1379,16 +1379,24 @@ export const SETTINGS_SEARCH_ITEMS = [
     secretsFeatureOnly: true,
   },
   {
+    id: "messages-channel",
+    title: "Messages",
+    to: "/settings/messages",
+    searchTerms: ["phone text imessage bluebubbles whatsapp slack telegram"],
+    environmentOnly: true,
+  },
+  {
     id: "telegram-bridge",
     title: "Telegram",
-    to: "/settings/telegram",
+    to: "/settings/messages",
+    targetId: "telegram",
     searchTerms: ["phone bot token pairing allowlist threads approve interrupt notifications"],
     environmentOnly: true,
   },
   {
     id: "telegram-pairing",
     title: "Telegram pairing",
-    to: "/settings/telegram",
+    to: "/settings/messages",
     targetId: "telegram-pairing",
     searchTerms: ["pairing code allowed telegram user chat id"],
     environmentOnly: true,
@@ -1417,7 +1425,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/keybindings": null,
   "/settings/providers": null,
   "/settings/threads": null,
-  "/settings/telegram": null,
+  "/settings/messages": null,
   "/settings/integrations": null,
   "/settings/browser": null,
   "/settings/devices": null,
