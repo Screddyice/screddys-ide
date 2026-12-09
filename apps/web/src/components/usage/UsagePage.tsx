@@ -77,6 +77,7 @@ import {
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
+import { TokenHubDevices } from "./TokenHubDevices";
 import { UsageAccountBreakdown } from "./UsageAccountBreakdown";
 import { UsageLimitsSection } from "./UsageLimits";
 import { UsageLivePanel } from "./UsageLivePanel";
@@ -1032,6 +1033,8 @@ function UsageOverview({
           </div>
         )}
       </section>
+
+      <TokenHubDevices />
     </div>
   );
 }

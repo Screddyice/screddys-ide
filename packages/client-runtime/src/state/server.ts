@@ -1356,6 +1356,15 @@ export function createServerEnvironmentAtoms<R, E>(
       refreshIntervalMs: ACTIVE_THROUGHPUT_REFRESH_MS,
       idleTtlMs: 0,
     }),
+    // The server caches hub fetches for 30s; polling at the same pace keeps the
+    // Usage tab live without doubling hub traffic.
+    tokenHubStats: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:token-hub-stats",
+      tag: WS_METHODS.serverGetTokenHubStats,
+      staleTimeMs: 30_000,
+      refreshIntervalMs: 30_000,
+      idleTtlMs: 0,
+    }),
     // A cold transcript scan is measured in seconds, so keep the result around
     // long enough that switching windows or re-rendering does not rescan.
     usageSummary: createEnvironmentRpcQueryAtomFamily(runtime, {

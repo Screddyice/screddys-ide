@@ -98,6 +98,7 @@ import { ProviderInstanceCard } from "./ProviderInstanceCard";
 import { useSecretSources } from "./SecretSourceInput";
 import { TextGeneratorsSettings } from "./TextGeneratorsSettings";
 import { UsageProviderSettings } from "./UsageProviderSettings";
+import { TokenHubSettings } from "./TokenHubSettings";
 import { UsageAccountSettings } from "./UsageAccountSettings";
 import { ProviderSetupSection, readAntigravityAuthMethod } from "./ProviderSetupSection";
 import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
@@ -570,6 +571,11 @@ export function EnvironmentProviderSettings({
   const supportsUsageAccounts = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.environment.capabilities.usageAccounts === true,
+  );
+  // Older servers drop tokenHub patches and cannot serve getTokenHubStats.
+  const supportsTokenHub = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.capabilities.tokenHub === true,
   );
   const refreshServerProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
@@ -1106,6 +1112,16 @@ export function EnvironmentProviderSettings({
           environmentId={environmentId}
           environmentLabel={environmentLabel}
           accounts={settings.usageAccounts}
+          readOnly={readOnly}
+        />
+      ) : null}
+
+      {supportsTokenHub ? (
+        <TokenHubSettings
+          key={`token-hub:${environmentId}`}
+          environmentId={environmentId}
+          environmentLabel={environmentLabel}
+          tokenHub={settings.tokenHub}
           readOnly={readOnly}
         />
       ) : null}
