@@ -108,6 +108,9 @@ it("orders team lanes across sources and applies pinned personal focus to SRCOS 
     due: null,
     urgency: "normal",
   };
+  expect(teamLaneOrder("# Notes\nLane priority (founders' decision today): **L4 first.**")).toEqual(
+    ["L4"],
+  );
   const lanes = teamLaneOrder(
     "---\nns: demo\ntenant: example-workspace\n---\nLane priority (founders' decision date): **L2 first, then L3.**",
   );

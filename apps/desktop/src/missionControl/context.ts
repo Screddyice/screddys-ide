@@ -20,10 +20,6 @@ export type TeamPriorityContext = {
 };
 
 export function teamLaneOrder(contents: string): readonly string[] {
-  const frontmatter = contents.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-  if (!frontmatter || !/^tenant: [a-z0-9][a-z0-9_-]*\r?$/im.test(frontmatter[1]!)) {
-    throw new Error("Workspace context unavailable");
-  }
   const decision = contents.match(
     /^Lane priority \(founders' decision [^)]*\):\s*\*\*([^*]+)\*\*/m,
   )?.[1];

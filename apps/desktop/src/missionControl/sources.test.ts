@@ -10,6 +10,7 @@ import {
   readMail,
   readSlack,
   saveConnectorSetup,
+  sharedContextHome,
   sourceHints,
   sourceStatus,
 } from "./sources.ts";
@@ -159,9 +160,11 @@ it("saves one connector's setup, keeps everything else in the file, and reads it
         connection: "gmail_home",
       }),
     ).toEqual({ ok: true });
-    expect(
-      await saveConnectorSetup(directory, { connector: "context", path: "/fixture/context.md" }),
-    ).toEqual({ ok: true });
+    const context = NodePath.join(directory, "context.md");
+    await NodeFSP.writeFile(context, "# Team\n");
+    expect(await saveConnectorSetup(directory, { connector: "context", path: context })).toEqual({
+      ok: true,
+    });
     // An empty value turns a connector off.
     expect(await saveConnectorSetup(directory, { connector: "linear", connection: "" })).toEqual({
       ok: true,
@@ -173,14 +176,17 @@ it("saves one connector's setup, keeps everything else in the file, and reads it
     expect(await bindingsAt(directory)).toMatchObject({
       slack: "slack_me",
       linear: "",
-      contextFile: "/fixture/context.md",
+      contextFile: NodePath.join(directory, "context.md"),
       mail: [
         { label: "Work", email: "me@example.com", selector: "gmail_work" },
         { label: "Home", email: "home@example.com", selector: "gmail_home" },
       ],
     });
     expect((await NodeFSP.stat(file)).mode & 0o777).toBe(0o600);
-    expect(await NodeFSP.readdir(directory)).toEqual(["mission-control.json"]);
+    expect((await NodeFSP.readdir(directory)).sort()).toEqual([
+      "context.md",
+      "mission-control.json",
+    ]);
 
     // Removing a mailbox leaves the others.
     await saveConnectorSetup(directory, {
@@ -190,6 +196,46 @@ it("saves one connector's setup, keeps everything else in the file, and reads it
       connection: "",
     });
     expect((await bindingsAt(directory))?.mail.map(({ label }) => label)).toEqual(["Home"]);
+  } finally {
+    await NodeFSP.rm(directory, { recursive: true, force: true });
+  }
+});
+
+it("accepts a context path however it was pasted, and a folder holding the context file", async () => {
+  const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "screddy-setup-test-"));
+  const folder = NodePath.join(directory, "team context");
+  const context = NodePath.join(folder, "CONTEXT.md");
+  try {
+    await NodeFSP.mkdir(folder);
+    await NodeFSP.writeFile(context, "# Team\n");
+    for (const path of [
+      context,
+      ` "${context}" `,
+      `'${context}'`,
+      context.replaceAll(" ", "\\ "),
+      folder,
+      `file://${encodeURI(context)}`,
+    ]) {
+      expect(await saveConnectorSetup(directory, { connector: "context", path })).toEqual({
+        ok: true,
+      });
+      expect((await bindingsAt(directory))?.contextFile).toBe(context);
+    }
+    expect(
+      await saveConnectorSetup(directory, {
+        connector: "context",
+        path: NodePath.join(directory, "missing.md"),
+      }),
+    ).toEqual({ ok: false, error: "No file at that path. Check the spelling and try again." });
+    const empty = NodePath.join(directory, "empty");
+    await NodeFSP.mkdir(empty);
+    expect(await saveConnectorSetup(directory, { connector: "context", path: empty })).toEqual({
+      ok: false,
+      error: "That folder has no CONTEXT.md, AGENTS.md or CLAUDE.md. Pick the context file itself.",
+    });
+    expect(sharedContextHome("~/notes/context.md")).toBe(
+      NodePath.join(NodeOS.homedir(), "notes/context.md"),
+    );
   } finally {
     await NodeFSP.rm(directory, { recursive: true, force: true });
   }
