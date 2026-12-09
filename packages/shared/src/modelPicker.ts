@@ -11,6 +11,8 @@ export interface ModelPickerProvider {
   readonly installed?: boolean;
   readonly status?: string;
   readonly availability?: string;
+  /** A usage limit is spent, so another account takes the swap. */
+  readonly outOfUsage?: boolean | undefined;
   readonly models: ReadonlyArray<{
     readonly slug: string;
     readonly isDefault?: boolean | undefined;
@@ -24,6 +26,7 @@ function canReplaceWith(provider: ModelPickerProvider): boolean {
     provider.availability !== "unavailable" &&
     provider.status !== "error" &&
     provider.status !== "disabled" &&
+    provider.outOfUsage !== true &&
     !isRetiredModelPickerDriver(provider.driver)
   );
 }

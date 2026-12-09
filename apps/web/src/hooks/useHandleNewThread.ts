@@ -56,7 +56,7 @@ import { useThreadRouteTarget } from "./useThreadRouteTarget";
 import { readUnloadedThreadCount } from "../state/olderSettledShelf";
 import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
 import { replaceRetiredModelSelection } from "@t3tools/shared/modelPicker";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import { exhaustedUsageWindow, resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 
 export const LAST_USED_PROJECT_STORAGE_KEY = "t3code:last-used-project:v1";
 export const lastUsedProjectKeySchema = Schema.NullOr(Schema.String);
@@ -203,6 +203,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       installed: provider.installed,
       status: provider.status,
       models: provider.models,
+      outOfUsage: exhaustedUsageWindow(provider, Date.now(), defaultSelection?.model) !== undefined,
     }));
     const replacedDefault = replaceRetiredModelSelection(defaultSelection, pickerProviders);
     const projectDefaultModelSelection =

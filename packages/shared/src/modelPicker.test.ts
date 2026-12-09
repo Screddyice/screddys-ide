@@ -55,6 +55,21 @@ describe("retired model picker providers", () => {
     ).toEqual({ instanceId: "cursor", model: "grok-4.7" });
   });
 
+  it("skips a Cursor account that is out of usage", () => {
+    const exhausted = { ...provider("cursor", [{ slug: "grok-4.7" }]), outOfUsage: true };
+    const secondary = {
+      ...provider("cursor", [{ slug: "grok-4.7" }]),
+      instanceId: "cursor_review_secondary",
+    };
+    expect(
+      replaceRetiredModelSelection({ instanceId: "grok", model: "grok-4.7" }, [
+        provider("grok", [{ slug: "grok-4.7" }]),
+        exhausted,
+        secondary,
+      ]),
+    ).toEqual({ instanceId: "cursor_review_secondary", model: "grok-4.7" });
+  });
+
   it("keeps a Cursor selection, including a Grok model billed to Cursor", () => {
     const selection = {
       instanceId: "cursor",
