@@ -7,6 +7,7 @@ import "~/index.css";
 
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
+import { clearComposerDraftsEnvironment } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getThemeSnapshot, setAppearanceMode } from "~/hooks/useTheme";
 import { getRouter } from "~/router";
@@ -79,6 +80,7 @@ const height = (element: Element) => element.getBoundingClientRect().height;
 async function mountSplitApp(threadNames: readonly string[]) {
   await using stack = new AsyncDisposableStack();
   stack.use(isolateSplitWorkspace());
+  clearComposerDraftsEnvironment(ENVIRONMENT_ID);
   const { appearanceMode } = getThemeSnapshot();
   stack.defer(() => {
     setAppearanceMode(appearanceMode);
@@ -190,33 +192,17 @@ it("moves the theme switch into the split workspace and back, saving the choice"
 });
 
 it("hides and restores the workspace toolbar without disturbing split chats or their drafts", async () => {
-  using _splitWorkspace = isolateSplitWorkspace();
-  const viewport = { width: window.innerWidth, height: window.innerHeight };
-  await using _restoreViewport = {
-    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
-  };
-  await page.viewport(1512, 980);
-  const threads = ["Build", "Review", "Design", "Release"].map((name) =>
-    threadWithHistory(name, 1),
-  );
-  using _environment = installFakeEnvironment(threads, { acceptCommands: true });
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${threads[0]!.id}`] }),
-  );
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, { router: false });
+  using _motion = skipSplitViewTransition();
+  const app = await mountSplitApp(["Build", "Review", "Design"]);
+  await using _cleanup = app.cleanup;
 
-  await expect.element(page.getByRole("textbox", { name: "Message Thread Build" })).toBeVisible();
   await page.getByRole("button", { name: "Split screen" }).click();
   await page.getByRole("menuitemradio", { name: "2 panes" }).click();
   const primary = page.getByRole("button", { name: "Choose a thread for pane 1" });
   await expect.element(primary).toBeVisible();
   const secondary = page.getByRole("button", { name: "Choose a thread for pane 2" });
   const review = page.getByRole("region", { name: "Pane 2", exact: true });
+  await expect.element(review).toBeVisible();
   await secondary.click();
   await review.getByRole("button", { name: "Thread Review", exact: true }).click();
   const draft = review.getByRole("textbox", { name: "Message Thread Review" });
@@ -237,6 +223,7 @@ it("hides and restores the workspace toolbar without disturbing split chats or t
   await expect.element(page.getByRole("button", { name: "Show toolbar" })).toBeVisible();
 
   await page.getByRole("button", { name: "Show toolbar" }).click();
+  await expect.element(primary).toBeVisible();
   await expect.element(primary).toHaveTextContent("Thread Build");
   await primary.click();
   await picker.getByRole("button", { name: "Thread Design", exact: true }).click();
