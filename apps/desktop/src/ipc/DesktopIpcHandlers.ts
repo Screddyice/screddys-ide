@@ -6,6 +6,7 @@ import {
   getMissionControl,
   getMissionControlConnectors,
   setMissionControlConnector,
+  reconnectMissionControlConnector,
   getMissionControlReply,
   getMissionControlJevStatus,
   setMissionControlJevKey,
@@ -184,6 +185,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(getMissionControl);
   yield* ipc.handle(getMissionControlConnectors);
   yield* ipc.handle(setMissionControlConnector);
+  yield* ipc.handle(reconnectMissionControlConnector);
   yield* ipc.handle(getMissionControlReply);
   yield* ipc.handle(getMissionControlJevStatus);
   yield* ipc.handle(setMissionControlJevKey);

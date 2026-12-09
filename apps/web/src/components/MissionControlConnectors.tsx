@@ -181,6 +181,24 @@ export function MissionControlConnectors() {
     setOpen(null);
     setRevision((current) => current + 1);
   };
+  /** The row being reconnected, then what went wrong with it, if anything. */
+  const [reconnecting, setReconnecting] = useState<string | null>(null);
+  const [problem, setProblem] = useState<{ id: string; error: string } | null>(null);
+  const reconnect = async (id: string, connector: MissionControlConnector) => {
+    const send = window.desktopBridge?.reconnectMissionControlConnector;
+    if (!send) return;
+    setReconnecting(id);
+    setProblem(null);
+    const result = await Promise.resolve()
+      .then(() => send({ source: connector.source, account: connector.account }))
+      .catch(() => ({ ok: false as const, error: "Could not reconnect. Try again." }));
+    setReconnecting(null);
+    if (!result.ok) return setProblem({ id, error: result.error });
+    // No account sign-in to renew: read it again, and offer its setup if it has one.
+    if (!result.signedIn && connector.state !== "ready" && connector.setup !== "none") setOpen(id);
+    else setOpen(null);
+    setRevision((current) => current + 1);
+  };
   const [result, setResult] = useState<{
     revision: number;
     connectors?: readonly MissionControlConnector[];
@@ -254,6 +272,17 @@ export function MissionControlConnectors() {
                   />
                   {stateLabel[connector.state]}
                 </span>
+                {connector.state !== "off" ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    aria-label={`Reconnect ${connector.name}`}
+                    disabled={reconnecting !== null}
+                    onClick={() => void reconnect(id, connector)}
+                  >
+                    {reconnecting === id ? "Reconnecting…" : "Reconnect"}
+                  </Button>
+                ) : null}
                 {connector.setup !== "none" && open !== id ? (
                   <Button
                     size="sm"
@@ -266,6 +295,16 @@ export function MissionControlConnectors() {
                 ) : null}
                 {connector.note ? (
                   <p className="w-full text-xs text-muted-foreground">{connector.note}</p>
+                ) : null}
+                {reconnecting === id ? (
+                  <p role="status" className="w-full text-xs text-muted-foreground">
+                    Finish signing in in your browser, if it opened. This row updates by itself.
+                  </p>
+                ) : null}
+                {problem?.id === id ? (
+                  <p role="alert" className="w-full text-xs text-destructive">
+                    {problem.error}
+                  </p>
                 ) : null}
                 {open === id ? (
                   <SetupForm
@@ -297,8 +336,10 @@ export function MissionControlConnectors() {
         )
       ) : null}
       <p className="text-xs text-muted-foreground">
-        Connect each account in Composio first, then enter its connection name here. Saved
-        connection names and file paths stay on this Mac and are not shown again.
+        Connect each account in Composio first, then enter its connection name here.{" "}
+        <strong className="font-medium">Reconnect</strong> signs an account in again and saves the
+        new connection for you. Saved connection names and file paths stay on this Mac and are not
+        shown again.
       </p>
     </section>
   );

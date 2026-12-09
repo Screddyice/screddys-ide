@@ -5,6 +5,8 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import type {
+  MissionControlConnectorReconnect,
+  MissionControlConnectorReconnectResult,
   MissionControlConnectorSetup,
   MissionControlConnectorSetupResult,
   MissionControlItem,
@@ -336,6 +338,60 @@ export async function saveConnectorSetup(
     return fail("Could not save mission-control.json.");
   }
   return { ok: true };
+}
+
+const signInToolkits = {
+  email: "gmail",
+  slack: "slack",
+  linear: "linear",
+  tasks: "googletasks",
+} as const;
+
+/**
+ * Reconnects one connector. An account behind Composio gets a fresh sign-in in the browser, and
+ * the new connection replaces the saved one, so nothing has to be typed. Other connectors have no
+ * sign-in of their own; the page reads those again.
+ */
+export async function reconnectConnector(
+  home: string,
+  baseDir: string,
+  { source, account }: MissionControlConnectorReconnect,
+  now: number,
+): Promise<MissionControlConnectorReconnectResult> {
+  const fail = (error: string) => ({ ok: false as const, error });
+  if (source !== "email" && source !== "slack" && source !== "linear" && source !== "tasks")
+    return { ok: true, signedIn: false };
+  const bindings = await bindingsAt(baseDir);
+  const mailbox = bindings?.mail.find(({ label }) => label === account);
+  const setup = (connection: string): MissionControlConnectorSetup | undefined =>
+    source !== "email"
+      ? bindings?.[source]
+        ? { connector: source, connection }
+        : undefined
+      : mailbox && { connector: "email", label: mailbox.label, email: mailbox.email, connection };
+  if (!setup("")) return fail("Set this connector up first, then reconnect it.");
+  const toolkit = signInToolkits[source];
+  const alias = `screddy-${source}-${now.toString(36)}`;
+  const run = (args: string[], timeout: number) =>
+    exec(NodePath.join(home, ".composio", "composio"), args, {
+      cwd: home,
+      timeout,
+      maxBuffer: providerResponseLimit,
+    });
+  try {
+    // Opens the provider's sign-in in the browser and waits until it is finished.
+    await run(["link", toolkit, "--alias", alias], 5 * 60_000);
+    const { stdout } = await run(["link", toolkit, "--list"], 18_000);
+    const signedIn = rows(obj(JSON.parse(stdout)).items).some(
+      (entry) => entry.alias === alias && entry.status === "ACTIVE",
+    );
+    if (!signedIn) return fail("The sign-in was not finished. Press Reconnect to try again.");
+  } catch {
+    return fail("The sign-in was not finished. Press Reconnect to try again.");
+  }
+  const next = setup(alias);
+  const saved = next ? await saveConnectorSetup(baseDir, next) : fail("Could not save.");
+  return saved.ok ? { ok: true, signedIn: true } : saved;
 }
 
 async function readComposioArtifact(data: Obj, directory: string) {
