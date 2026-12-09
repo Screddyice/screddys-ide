@@ -193,13 +193,17 @@ export function createNewThreadHandler(router: AnyRouter) {
       ? fallbackResolution.selection
       : configuredDefaultModelSelection;
     const defaultRuntimeMode = projectSettings.settings.defaultRuntimeMode;
-    const resolveModelSelectionOverride = (destinationDraftId: DraftId) =>
+    const resolveModelSelectionOverride = (
+      destinationDraftId: DraftId,
+      destinationHasExplicitPick = false,
+    ) =>
       resolveNewThreadModelSelectionOverride({
         projectDefaultSelection: projectDefaultModelSelection ?? null,
         carrySelection: carryModelSelection,
         carrySourceDraftId:
           currentRouteTarget?.kind === "draft" ? currentRouteTarget.draftId : null,
         destinationDraftId,
+        destinationHasExplicitPick,
       });
     const resolveDefaultEnvMode = async (): Promise<DraftThreadEnvMode> => {
       // Environment queries wait for a connection, so reading the project file on an
@@ -354,16 +358,15 @@ export function createNewThreadHandler(router: AnyRouter) {
         }
         const storedDraft = getComposerDraft(emptyStoredDraftThread.draftId);
         const storedDraftHasExplicitModelPick = hasExplicitComposerModelSelection(storedDraft);
-        if (!storedDraftHasExplicitModelPick) {
-          applyStickyState(emptyStoredDraftThread.draftId);
-          const modelSelectionOverride = resolveModelSelectionOverride(
-            emptyStoredDraftThread.draftId,
-          );
-          if (modelSelectionOverride) {
-            setModelSelection(emptyStoredDraftThread.draftId, modelSelectionOverride, {
-              replaceOptions: true,
-            });
-          }
+        if (!storedDraftHasExplicitModelPick) applyStickyState(emptyStoredDraftThread.draftId);
+        const modelSelectionOverride = resolveModelSelectionOverride(
+          emptyStoredDraftThread.draftId,
+          storedDraftHasExplicitModelPick,
+        );
+        if (modelSelectionOverride) {
+          setModelSelection(emptyStoredDraftThread.draftId, modelSelectionOverride, {
+            replaceOptions: true,
+          });
         }
         // Remapping physical projects clears workspace context; preserve the branch and worktree.
         setLogicalProjectDraftThreadId(
