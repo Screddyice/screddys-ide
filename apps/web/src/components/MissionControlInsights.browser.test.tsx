@@ -23,7 +23,7 @@ const items: MissionControlItem[] = [
   { ...base, id: "slack:1", source: "slack", account: "", title: "Promote the deploy" },
 ];
 
-it("moves to the next banner every 10 seconds and holds while the pointer is over it", async () => {
+it("shows each new banner for 10 seconds once, holds under the pointer, then stops", async () => {
   using _bridge = stubGlobal("desktopBridge", {
     getMissionControl: vi.fn<DesktopBridge["getMissionControl"]>().mockResolvedValue({
       configured: true,
@@ -51,5 +51,9 @@ it("moves to the next banner every 10 seconds and holds while the pointer is ove
 
   banner.dispatchEvent(new PointerEvent("pointerout", { bubbles: true }));
   await vi.advanceTimersByTimeAsync(10_000);
+  await expect.element(screen.getByText("Promote the deploy")).toBeVisible();
+
+  // The round is over: nothing new, so the last card stays put.
+  await vi.advanceTimersByTimeAsync(60_000);
   await expect.element(screen.getByText("Promote the deploy")).toBeVisible();
 });

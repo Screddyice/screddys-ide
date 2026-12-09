@@ -6,6 +6,7 @@ import {
   FileTextIcon,
   HeartPulseIcon,
   LightbulbIcon,
+  MoonStarIcon,
   OrbitIcon,
   XIcon,
 } from "lucide-react";
@@ -15,7 +16,8 @@ import { createPortal } from "react-dom";
 import { useStableCallback } from "~/hooks/useStableCallback";
 
 import { GmailIcon, GoogleTasksIcon, LinearIcon, SlackIcon } from "./Icons";
-import { useCardRotation } from "./missionControlCardRotation";
+import { setBannersSilent, useBannersSilent } from "./bannerSilence";
+import { useCardRounds } from "./missionControlCardRotation";
 import {
   DUE_BANNER_STORAGE_KEY,
   dueDismissKey,
@@ -93,6 +95,8 @@ export function MissionControlDueBanner() {
   const step = useStableCallback((by: number) => {
     setView((view) => ({ index: view.index + by, direction: Math.sign(by) }));
   });
+  const restart = useStableCallback(() => setView({ index: 0, direction: 0 }));
+  const silent = useBannersSilent();
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the desktop's cached priorities when the page opens and when the window is shown or focused again
   useEffect(() => {
@@ -131,8 +135,14 @@ export function MissionControlDueBanner() {
     (item) => !dismissed.has(dueDismissKey(item.id, item.due)),
   );
   const count = shown.length;
-  const hold = useCardRotation(count, index, step);
-  if (!enabled || count === 0) return null;
+  const round = useCardRounds(
+    "due",
+    shown.map((entry) => dueDismissKey(entry.id, entry.due)),
+    index,
+    step,
+    restart,
+  );
+  if (!enabled || silent || count === 0 || !round.active) return null;
 
   const position = ((index % count) + count) % count;
   const motion = direction === 0 ? undefined : direction > 0 ? "next" : "previous";
@@ -157,11 +167,11 @@ export function MissionControlDueBanner() {
   };
 
   return createPortal(
-    <div className="pointer-events-none fixed inset-x-0 top-[calc(var(--workspace-topbar-height)+0.5rem)] z-[55] flex justify-center px-3 [-webkit-app-region:no-drag]">
+    <div className="pointer-events-none fixed inset-x-0 top-1.5 z-[55] flex justify-center px-3 [-webkit-app-region:no-drag]">
       <section
         aria-label="Due from Mission Control"
         className="pointer-events-auto relative w-full max-w-md pb-1.5"
-        {...hold}
+        {...round.hold}
       >
         {count > 1 && (
           <div
@@ -202,6 +212,15 @@ export function MissionControlDueBanner() {
               <ChevronRightIcon />
             </Button>
           )}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Silent mode: hide banners"
+            title="Silent mode: hide banners"
+            onClick={() => setBannersSilent(true)}
+          >
+            <MoonStarIcon />
+          </Button>
           <Button variant="ghost" size="icon-sm" aria-label="Dismiss" onClick={dismiss}>
             <XIcon />
           </Button>

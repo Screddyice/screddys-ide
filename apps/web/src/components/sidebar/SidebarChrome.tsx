@@ -32,6 +32,7 @@ import {
 import { Badge } from "../ui/badge";
 import { AgentSwarmRowLabel, useAgentSwarm } from "../swarm/AgentSwarm";
 import { AppearanceToggleButton } from "../chat/AppearanceToggleButton";
+import { SilentModeButton } from "./SilentModeButton";
 import { Button } from "../ui/button";
 import {
   SidebarFooter,
@@ -402,6 +403,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
       )}
       <SidebarMenuItem className="shrink-0">
         <AppearanceToggleButton render={<SidebarMenuButton size="icon" />} tooltipSide="top" />
+        <SilentModeButton render={<SidebarMenuButton size="icon" />} />
       </SidebarMenuItem>
       <SidebarThreadUndoNotice />
       <SidebarUpdatePill />
