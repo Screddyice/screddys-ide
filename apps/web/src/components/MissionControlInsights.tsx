@@ -143,16 +143,18 @@ export function MissionControlInsights() {
         />
       )}
       <div
-        key={`${index}`}
         data-motion={motion}
         className="mission-control-insight-card relative flex items-center gap-3 rounded-2xl border border-border bg-card py-2.5 pr-2 pl-3"
       >
-        <span className="mission-control-insight-slide flex size-9 shrink-0 items-center justify-center rounded-xl bg-muted">
+        <span
+          key={`icon:${index}`}
+          className="mission-control-insight-slide flex size-9 shrink-0 items-center justify-center rounded-xl bg-muted"
+        >
           <Icon aria-hidden="true" className="size-4.5 text-foreground" />
         </span>
         <button
           type="button"
-          key={insight.id}
+          key={`text:${index}`}
           disabled={!url}
           onClick={() => url && void window.desktopBridge?.openExternal(url)}
           className="mission-control-insight-slide min-w-0 flex-1 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"

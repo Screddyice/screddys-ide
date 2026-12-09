@@ -1609,54 +1609,35 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   background-color: rgb(255 255 255);
   color: rgb(24 24 27);
   box-shadow: 0 1px 3px rgb(15 23 42 / 0.18);
-
-/* A banner change: the card settles and its content slides in from the side it was swiped from. */
-.mission-control-insight-card[data-motion] {
-  animation: mission-control-insight-settle 420ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+/* A banner change: the content slides in from the side it was swiped from. Only transform and
+   opacity animate; the card behind keeps its frosted backdrop still, which is costly to repaint. */
+
 .mission-control-insight-card[data-motion] .mission-control-insight-slide {
-  animation: mission-control-insight-slide 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: mission-control-insight-slide 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .mission-control-insight-card[data-motion="next"] {
-  --mission-control-insight-from: 32px;
+  --mission-control-insight-from: 24px;
 }
 
 .mission-control-insight-card[data-motion="previous"] {
-  --mission-control-insight-from: -32px;
-}
-
-.mission-control-insight-card[data-motion]
-  .mission-control-insight-slide
-  + .mission-control-insight-slide {
-  animation-delay: 40ms;
-}
-
-@keyframes mission-control-insight-settle {
-  from {
-    transform: scale(0.975);
-  }
-  to {
-    transform: none;
-  }
+  --mission-control-insight-from: -24px;
 }
 
 @keyframes mission-control-insight-slide {
   from {
     opacity: 0;
-    filter: blur(6px);
-    transform: translateX(var(--mission-control-insight-from));
+    transform: translate3d(var(--mission-control-insight-from), 0, 0);
   }
   to {
     opacity: 1;
-    filter: none;
     transform: none;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .mission-control-insight-card[data-motion],
   .mission-control-insight-card[data-motion] .mission-control-insight-slide {
     animation: none;
   }
