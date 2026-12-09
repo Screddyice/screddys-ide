@@ -1005,6 +1005,15 @@ export const SETTINGS_SEARCH_ITEMS = [
     providerSettingsOnly: true,
   },
   {
+    id: "token-hub",
+    title: "Token hub",
+    to: "/settings/providers",
+    searchTerms: [
+      "token monitor hub pair secret url live token usage limits devices src remote environments unpair",
+    ],
+    providerSettingsOnly: true,
+  },
+  {
     id: "text-generators",
     title: "Text generators",
     to: "/settings/providers",

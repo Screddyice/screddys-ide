@@ -9,6 +9,7 @@ import {
   type SettingsSecretValue,
   SimlockDeviceHostConfig,
   TextGeneratorConfig,
+  TokenHubConfig,
   UsageLimitSourceConfig,
   isSecretReference,
   secretSettingsFields,
@@ -47,6 +48,7 @@ const providerSecretFields = new Map([
   ),
 ]);
 const usageLimitSecretFields = secretSettingsFields(UsageLimitSourceConfig);
+const tokenHubSecretFields = secretSettingsFields(TokenHubConfig);
 const textGeneratorSecretFields = secretSettingsFields(TextGeneratorConfig);
 const voiceSecretFields = secretSettingsFields(CloudSpeechCredentials);
 const easDeviceHostSecretFields = secretSettingsFields(EasDeviceHostConfig);
@@ -260,6 +262,15 @@ function mapSecretFieldGroups(
     textGenerators,
     easDeviceHosts,
     simlockDeviceHosts,
+    tokenHub:
+      settings.tokenHub === null
+        ? null
+        : (mapFields(
+            settings.tokenHub,
+            tokenHubSecretFields,
+            (field, serverHost) =>
+              `token-hub-${encode(field)}` + (serverHost === null ? "" : `-${encode(serverHost)}`),
+          ) as TokenHubConfig),
   };
 }
 

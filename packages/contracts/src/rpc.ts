@@ -355,6 +355,7 @@ import {
   ProviderConsumeResetCreditResult,
 } from "./providerUsageLimits.ts";
 import { UsagePricing, UsageReadError, UsageSummary, UsageSummaryInput } from "./usage.ts";
+import { TokenHubReadError, TokenHubSnapshot } from "./tokenHub.ts";
 import { SwarmSnapshot } from "./swarm.ts";
 import {
   StorageCleanupReport,
@@ -549,6 +550,7 @@ export const WS_METHODS = {
   serverGetUsageSummary: "server.getUsageSummary",
   serverRefreshUsageRates: "server.refreshUsageRates",
   serverGetSwarmSnapshot: "server.getSwarmSnapshot",
+  serverGetTokenHubStats: "server.getTokenHubStats",
 
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   scheduledTasksUpsert: "scheduledTasks.upsert",
@@ -1006,6 +1008,12 @@ const WsServerGetSwarmSnapshotRpc = Rpc.make(WS_METHODS.serverGetSwarmSnapshot, 
   payload: Schema.Struct({}),
   success: SwarmSnapshot,
   error: EnvironmentAuthorizationError,
+});
+
+const WsServerGetTokenHubStatsRpc = Rpc.make(WS_METHODS.serverGetTokenHubStats, {
+  payload: Schema.Struct({}),
+  success: TokenHubSnapshot,
+  error: Schema.Union([EnvironmentAuthorizationError, TokenHubReadError]),
 });
 
 const WsServerRefreshUsageRatesRpc = Rpc.make(WS_METHODS.serverRefreshUsageRates, {
@@ -2141,6 +2149,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetUsageSummaryRpc,
   WsServerRefreshUsageRatesRpc,
   WsServerGetSwarmSnapshotRpc,
+  WsServerGetTokenHubStatsRpc,
   WsServerSignalProcessRpc,
   WsScheduledTasksSubscribeRpc,
   WsScheduledTasksUpsertRpc,

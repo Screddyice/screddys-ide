@@ -969,6 +969,32 @@ export const UsageLimitSourceConfig = Schema.Struct({
 });
 export type UsageLimitSourceConfig = typeof UsageLimitSourceConfig.Type;
 
+const TokenHubUrl = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(2048),
+  Schema.makeFilter((value) => {
+    try {
+      const url = new URL(value);
+      return (
+        (url.protocol === "http:" || url.protocol === "https:") &&
+        !url.username &&
+        !url.password &&
+        !url.search &&
+        !url.hash
+      );
+    } catch {
+      return false;
+    }
+  }),
+);
+
+/** A Token Monitor hub (for example the one hosted on the SRC box) this server reads live token stats from. */
+export const TokenHubConfig = Schema.Struct({
+  url: TokenHubUrl,
+  secret: SettingsSecretValue.pipe(Schema.withDecodingDefault(Effect.succeed("")), secretSetting),
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+});
+export type TokenHubConfig = typeof TokenHubConfig.Type;
+
 /** Providers whose transcripts live in a home folder that Settings → Usage accounts can add. */
 export const UsageAccountProvider = Schema.Literals(["claude", "codex", "grok"]);
 export type UsageAccountProvider = typeof UsageAccountProvider.Type;
@@ -1638,6 +1664,9 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
 
+  /** Token Monitor hub pairing; null means this environment reads no hub. */
+  tokenHub: Schema.NullOr(TokenHubConfig).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+
   /** Sent by the Usage tab with each summary request to this environment; edit in settings.json. Invalid values are ignored. */
   usageModelFilter: ForwardCompatibleOptional(UsageModelFilter),
 });
@@ -2027,6 +2056,9 @@ export const ServerSettingsPatch = Schema.Struct({
   usageAccounts: Schema.optionalKey(
     Schema.Record(TrimmedNonEmptyString, Schema.NullOr(UsageAccountConfig)),
   ),
+
+  // Replaced whole; null unpairs the hub.
+  tokenHub: Schema.optionalKey(Schema.NullOr(TokenHubConfig)),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 
