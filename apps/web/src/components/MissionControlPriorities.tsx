@@ -258,7 +258,7 @@ export function MissionControlPriorities() {
   return (
     <section aria-label="Personal priorities" className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
+        <div className="mission-control-scene-text">
           <h2 className="text-lg font-semibold">{heading}</h2>
           {!account && (filter === "all" || filter === "team") && snapshot?.context && (
             <p className="mt-1 text-xs text-muted-foreground">{snapshot.context}</p>

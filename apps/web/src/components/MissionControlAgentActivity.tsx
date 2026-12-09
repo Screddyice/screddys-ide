@@ -246,7 +246,7 @@ export function MissionControlAgentActivity({
   return (
     <section aria-label="Agent activity" className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
+        <div className="mission-control-scene-text">
           <h2 className="text-lg font-semibold">Agent activity</h2>
           <p className="mt-1 text-xs text-muted-foreground">
             Screddy updates live.{" "}
