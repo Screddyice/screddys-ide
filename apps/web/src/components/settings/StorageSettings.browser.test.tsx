@@ -139,19 +139,20 @@ const panel = () => (
     <StorageCleanupSections />
   </RegistryProvider>
 );
-const deleteButton = (container: HTMLElement) =>
+const cleanUpButton = (container: HTMLElement) =>
   Array.from(container.querySelectorAll("button")).find(
-    (button) => button.textContent === "Delete now",
+    (button) => button.textContent === "Clean up",
   )!;
 
-it("keeps cleanup disabled when settled retention and all other rules are off", async () => {
+it("runs the one-click Clean up even when every cleanup rule is off", async () => {
   setup();
+  state.run.mockResolvedValue({ _tag: "Success", value: { entries: [], bytesFreed: 0 } });
   await using screen = await render(panel());
-  const button = deleteButton(screen.container);
+  const button = cleanUpButton(screen.container);
 
-  expect(button.disabled).toBe(true);
+  expect(button.disabled).toBe(false);
   await act(async () => button.click());
-  expect(state.run).not.toHaveBeenCalled();
+  expect(state.run).toHaveBeenCalledWith(expect.objectContaining({ input: { cleanUp: true } }));
 });
 
 it("settles mixed retention statuses independently across selected machines", async () => {

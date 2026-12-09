@@ -52,6 +52,10 @@ To show your own physical health readings on the Context map, set `healthCommand
 
 Mission Control routes and prioritizes tasks locally by default. Enter your own OpenRouter API key in the optional JEV onboarding step, or set it up later under **Settings → General → Mission Control**. Screddy verifies JEV and stores the key in encrypted desktop storage. An independently configured `jevCommand` remains available when a saved OpenRouter key is absent. To show Cursor Cloud activity in Screddy, set `cursorCloud` to `true` and supply `CURSOR_API_KEY` to the desktop process through its environment.
 
+## Free disk space
+
+Settings › Maintenance › Cleanup has one **Clean up** button. It prunes the uv, pnpm and npm download caches with each tool's own command, removes worktrees whose branch is merged and that have no local files, and deletes browser captures and rotated logs older than two weeks unless you set other limits. Project folders, worktrees with changes, and Codex or Claude history are never touched, so paths tied to projects and environments keep working.
+
 ## Automations
 
 **Automations** in the sidebar, under Mission Control, opens its own page listing every scheduled task across all projects and environments. Use the scope picker at the top to narrow it to one project or environment. The same list is still under **Settings → Automations**.

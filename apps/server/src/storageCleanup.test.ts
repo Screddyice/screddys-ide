@@ -256,6 +256,49 @@ describe("V2 storage cleanup eligibility", () => {
   }
 });
 
+describe("manual Clean up rules", () => {
+  it("adds merged worktrees and two-week file limits, keeping explicit choices", () => {
+    const plain = StorageCleanup.withCleanUpDefaults({
+      ...DEFAULT_SERVER_SETTINGS,
+      worktreeCleanup: { mode: "off" },
+    });
+    expect(plain.worktreeCleanup).toBeNull();
+    expect(plain.storageCleanup).toMatchObject({
+      worktreeOnMerge: true,
+      worktreeKeepWhen: "any-local-files",
+      logsAfterDays: 14,
+      browserArtifactsAfterDays: 14,
+    });
+    const custom = StorageCleanup.withCleanUpDefaults({
+      ...DEFAULT_SERVER_SETTINGS,
+      storageCleanup: { ...DEFAULT_SERVER_SETTINGS.storageCleanup, logsAfterDays: 3 },
+      worktreeCleanup: {
+        mode: "custom",
+        rules: {
+          worktreeKeepWhen: "tracked-changes",
+          worktreeAfterDays: 30,
+          worktreeSettledAfterDays: null,
+          worktreeOnMerge: false,
+          worktreeOnDelete: true,
+          worktreeUnchanged: false,
+        },
+      },
+    });
+    expect(custom.storageCleanup.logsAfterDays).toBe(3);
+    expect(custom.worktreeCleanup).toEqual({
+      mode: "custom",
+      rules: {
+        worktreeKeepWhen: "tracked-changes",
+        worktreeAfterDays: 30,
+        worktreeSettledAfterDays: null,
+        worktreeOnMerge: true,
+        worktreeOnDelete: true,
+        worktreeUnchanged: false,
+      },
+    });
+  });
+});
+
 describe("merged pull request cleanup", () => {
   const HEAD_SHA = "a".repeat(40);
   const integrated = {
@@ -2756,6 +2799,31 @@ describe("storage cleanup reports and local file policies", () => {
           expect(yield* fs.exists(`${disk}/real/logs/server.log.1`)).toBe(outcome === "kept");
         }),
       ),
+  );
+  it.live("Clean up removes two-week-old logs and artifacts with no rule set", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, fs, config, disable } = yield* cleanupFixture();
+        disable();
+        yield* fs.makeDirectory(config.browserArtifactsDir, { recursive: true });
+        yield* fs.makeDirectory(config.logsDir, { recursive: true });
+        for (const file of [
+          `${config.browserArtifactsDir}/one.png`,
+          `${config.logsDir}/server.log.1`,
+        ]) {
+          yield* fs.writeFileString(file, "old");
+          yield* fs.utimes(file, 1, 1);
+        }
+        expect(
+          (yield* service.runNow).entries.filter((entry) => entry.kind !== "worktree"),
+        ).toEqual([]);
+        const report = yield* service.cleanUpNow;
+        expect(report.entries.filter((entry) => entry.kind !== "worktree")).toMatchObject([
+          { kind: "browser-artifacts", outcome: "removed", files: 1 },
+          { kind: "logs", outcome: "removed", files: 1 },
+        ]);
+      }),
+    ),
   );
   it.live("reports git failures without aborting the remaining categories", () =>
     runCleanupTest(
