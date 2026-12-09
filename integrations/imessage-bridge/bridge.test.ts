@@ -4,8 +4,9 @@ import * as NodePath from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { bridgeIo, bridgeState, flushHeldTexts, handle } from "./bridge.mjs";
+import { bridgeIo, bridgeState, flushHeldTexts, handle, withRevision } from "./bridge.mjs";
 import { loadConfig, sentMessageLog } from "./core.mjs";
+import { openLedger } from "./ledger.mjs";
 import { heldTexts } from "./guard.mjs";
 
 const realIo = { ...bridgeIo };
@@ -63,7 +64,14 @@ function setup({ threads, sendFails }: { threads: object[]; sendFails?: string }
     if (verb === "send") {
       return json({ threadId: args[2], runId: "run-send", status: "completed", reply: "Hi." });
     }
-    if (verb === "start") return json({ threadId: "op-new", projectId: "p", runId: "run-start" });
+    if (verb === "start")
+      return json({
+        threadId: "op-new",
+        projectId: "p",
+        runId: "run-start",
+        status: "completed",
+        reply: "Finished.",
+      });
     throw new Error(`unexpected t3 call: ${args.join(" ")}`);
   };
   bridgeIo.sendText = async (
@@ -270,5 +278,83 @@ describe("chat memory only keeps texts that went out", () => {
       "Catching up on 2 updates:\n\nLogin page is almost there.\n\nNothing needs you.",
     ]);
     expect(box.chats()).toEqual([]);
+  });
+});
+
+describe("conversation-owned work", () => {
+  it("answers follow-ups in context and tracks only dispatched work", async () => {
+    const bridge = setup({ threads: [grokChat] });
+    bridge.state.set(chat, "op-grok");
+    const ledger = openLedger(NodePath.join(bridge.context.config.baseDir, "ledger.json"));
+    Object.assign(bridge.context, { ledger });
+    await bridge.text("Did you see this text?");
+    await bridge.text("Thanks, that's what I wanted to know.");
+    await bridge.text("Nevermind");
+    expect(ledger.read().tasks).toEqual([]);
+    expect(bridge.calls.filter((c) => c.args[1] === "send").at(-1)?.stdin).toContain(
+      "Thanks, that's what I wanted to know.",
+    );
+    await bridge.text("new: Check billing");
+    expect(ledger.read().tasks).toMatchObject([{ threadId: "op-new" }]);
+    expect(bridge.state.get(chat)).toBe("op-grok");
+  });
+
+  it("retires the identified run while keeping independent and replacement work eligible", async () => {
+    const target = {
+      threadId: "billing-id",
+      latestRunId: "first",
+      title: "Billing",
+      status: "running",
+    };
+    const other = { ...target, threadId: "reports-id", title: "Reports" };
+    const bridge = setup({ threads: [grokChat, target, other] });
+    bridge.state.set(chat, "op-grok");
+    await bridge.text("How's billing coming along?");
+    const fake = bridgeIo.runT3;
+    bridgeIo.runT3 = async (config, args, stdin) =>
+      args[1] === "send"
+        ? {
+            code: 0,
+            stdout: JSON.stringify({
+              status: "completed",
+              reply: "Billing is stopped.\nDISMISS_THREAD billing-id",
+            }),
+            stderr: "",
+          }
+        : fake(config, args, stdin);
+    await bridge.text("Drop that one and keep the report going.");
+    const reopened = bridgeState(bridge.statePath);
+    expect(reopened.dismissed(target)).toBe(true);
+    expect(reopened.dismissed(other)).toBe(false);
+    expect(reopened.dismissed({ ...target, latestRunId: "replacement" })).toBe(false);
+    expect(bridge.texts.at(-1)).toBe("Billing is stopped.");
+  });
+
+  it("rejects a delayed send after a newer webhook arrives during address lookup", async () => {
+    const bridge = setup({ threads: [] });
+    const config = { ...bridge.context.config, replyTo: "+15555550123" };
+    const revision = bridge.state.accept(chat, "first");
+    const lookup = Promise.withResolvers<Response>();
+    const requested = Promise.withResolvers<void>();
+    const urls: string[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = async (input) => {
+      urls.push(String(input));
+      requested.resolve();
+      return lookup.promise;
+    };
+    try {
+      const sending = withRevision(bridge.state, chat, revision, () =>
+        realIo.sendText(config, "pw", chat, "Old progress", bridge.context.outbound),
+      );
+      await requested.promise;
+      bridge.state.accept(chat, "correction");
+      lookup.resolve(Response.json({ data: { guid: chat } }));
+      expect(await sending).toBe(false);
+      expect(urls).toHaveLength(1);
+      expect(bridgeState(bridge.statePath).accept(chat, "correction")).toBeNull();
+    } finally {
+      globalThis.fetch = original;
+    }
   });
 });

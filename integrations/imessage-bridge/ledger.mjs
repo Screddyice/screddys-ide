@@ -292,8 +292,10 @@ export function addTasks(
   const added = [];
   for (const draft of drafts ?? []) {
     const title = cleanTitle(draft.title || draft.sourceText);
-    const open = tasks.find(
-      (task) => task.status !== "done" && normalizeName(task.title) === normalizeName(title),
+    const open = tasks.find((task) =>
+      draft.threadId
+        ? task.threadId === draft.threadId
+        : task.status !== "done" && normalizeName(task.title) === normalizeName(title),
     );
     if (open) {
       open.sourceText = draft.sourceText || open.sourceText;
@@ -304,6 +306,7 @@ export function addTasks(
     const task = normalizeTask({
       id: makeId(),
       title,
+      threadId: draft.threadId,
       sourceText: draft.sourceText || title,
       status: "queued",
       progress: 0,
@@ -451,7 +454,7 @@ export function progressFromThread(thread, task = {}) {
 function findThreadForTask(task, threads, used) {
   if (task.threadId) {
     const exact = threads.find((thread) => thread.threadId === task.threadId);
-    if (exact) return exact;
+    return exact ?? null;
   }
   const candidates = threads.filter((thread) => !used.has(thread.threadId));
   return (
@@ -521,7 +524,7 @@ export function applySync(ledger, threads, { now = Date.now, assistantIds = [] }
     const existing = tasks.find(
       (task) =>
         task.status !== "done" &&
-        (task.threadId === thread.threadId || titlesMatch(task.title, title)),
+        (task.threadId === thread.threadId || (!task.threadId && titlesMatch(task.title, title))),
     );
     if (existing) continue;
     const status = statusFromThread(
@@ -693,6 +696,12 @@ export function idleDecisions(tasks, threads, now = Date.now, { idleMs = IDLE_MS
     const last = Date.parse(task.lastActivityAt || task.updatedAt || task.createdAt || "") || at;
     if (at - last < idleMs) continue;
     const thread = task.threadId ? byId.get(task.threadId) : null;
+    if (
+      thread?.snoozed ||
+      thread?.settled ||
+      ["interrupted", "cancelled", "canceled"].includes(thread?.status)
+    )
+      continue;
     const lastResume = Date.parse(task.lastResumeAt || "") || 0;
     // One idle text per quiet stretch. Without this the same nudge went out on every
     // autopilot tick (every 20 s) until Apple rejected the flood on 2026-11-30.
@@ -719,7 +728,7 @@ export function idleDecisions(tasks, threads, now = Date.now, { idleMs = IDLE_MS
       }
       continue;
     }
-    if (!thread && task.status === "queued" && !nudged) {
+    if (!thread && !task.sourceChatKey && task.status === "queued" && !nudged) {
       decisions.push({ action: "text", reason: "unstarted", task });
     }
   }
@@ -871,7 +880,9 @@ const cap = (s) => (s ? s.replace(/^\w/u, (c) => c.toUpperCase()) : s);
  */
 export function ledgerStatusTexts(ledger, ideState, { now = Date.now } = {}) {
   const at = asTime(now);
-  const tasks = ledger?.tasks ?? [];
+  const tasks = (ledger?.tasks ?? []).filter(
+    (task) => !task.sourceChatKey || task.threadId || task.status !== "queued",
+  );
   const open = tasks.filter((task) => task.status !== "done");
   const workingTasks = open.filter((task) => task.status === "working");
   const queued = open.filter((task) => task.status === "queued");
