@@ -1,5 +1,7 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 
+import type { TransferHistory } from "./deviceTransferHistory";
+
 /** Another machine that already holds the thread's project. */
 export interface DeviceTransferTarget {
   readonly environmentId: EnvironmentId;
@@ -178,16 +180,27 @@ export function parseDeviceTransferPrompt(
 }
 
 /** The first message of the continued thread; the source thread rides along as an attachment. */
+const HISTORY_NOTES: Record<TransferHistory["kind"], string> = {
+  full: "Its history is attached as a file; read it first, even if the linked thread will not open here.",
+  local:
+    "The first machine could not be reached, so the attached file is the last copy of its history this device saw and may miss its latest steps; read it first.",
+  none: "No history could be attached: the first machine could not be reached and this device has no copy. Ask me what was happening before changing anything.",
+};
+
 export function deviceTransferPrompt(input: {
   readonly sourceLabel: string;
   readonly title: string;
   readonly branch: string | null;
   readonly branchState: TransferBranchState;
   readonly uncommitted: boolean;
+  readonly history: TransferHistory;
 }): string {
   return [
     `${OPENING_START}${input.sourceLabel}${OPENING_MIDDLE}${JSON.stringify(input.title)}${OPENING_END}`,
-    "Read the attached history first.",
+    HISTORY_NOTES[input.history.kind],
+    ...(input.history.kind === "local" && input.history.omitted > 0
+      ? [`Its oldest ${input.history.omitted} items were left out to fit.`]
+      : []),
     ...(input.branch
       ? [
           `${BRANCH_START}${input.branch}. ${BRANCH_NOTES[input.branchState]}`,

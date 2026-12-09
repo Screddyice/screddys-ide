@@ -4,8 +4,9 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES, type ScopedThreadRef } from "@t3tools/contracts";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+import * as DateTime from "effect/DateTime";
 
 import { toastManager } from "../components/ui/toast";
 import { useComposerDraftStore } from "../composerDraftStore";
@@ -13,6 +14,8 @@ import { useDeviceTransferStore } from "../deviceTransferStore";
 import type { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readThreadShell } from "../state/entities";
+import { orchestrationEnvironment } from "../state/orchestration";
+import { environmentThreadDetails } from "../state/threads";
 import { vcsActionManager, vcsEnvironment } from "../state/vcs";
 import {
   type DeviceTransferTarget,
@@ -22,6 +25,8 @@ import {
   transferBranchCheck,
   transferCarriesUncommitted,
 } from "./deviceTransfer";
+import { localTransferTranscript, type TransferHistory } from "./deviceTransferHistory";
+import { threadContextAttachment } from "./threadContextAttachment";
 import { randomUUID } from "./utils";
 
 interface PreparedBranch {
@@ -96,6 +101,38 @@ async function prepareSourceBranch(source: {
 }
 
 /**
+ * The source thread's history as a file the next machine can read on its own: the source's full
+ * transcript, or this device's last copy when the source cannot be reached (offline, too large).
+ */
+async function sourceHistoryFile(source: {
+  readonly threadRef: ScopedThreadRef;
+  readonly title: string;
+}): Promise<{ readonly file: File | null; readonly history: TransferHistory }> {
+  const { environmentId, threadId } = source.threadRef;
+  const live = await runAtomCommand(
+    appAtomRegistry,
+    orchestrationEnvironment.threadTranscript,
+    { environmentId, input: { threadId } },
+    { label: "Read the thread for a Device Transfer", reportFailure: false },
+  );
+  if (live._tag === "Success") {
+    return { file: threadContextAttachment(environmentId, live.value), history: { kind: "full" } };
+  }
+  const local = localTransferTranscript({
+    threadId,
+    title: source.title,
+    updatedAt: DateTime.nowUnsafe(),
+    items: appAtomRegistry.get(environmentThreadDetails.visibleTurnItemsAtom(source.threadRef)),
+    maxBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  });
+  if (local === null) return { file: null, history: { kind: "none" } };
+  return {
+    file: threadContextAttachment(environmentId, local.transcript),
+    history: { kind: "local", omitted: local.omitted },
+  };
+}
+
+/**
  * Pushes the thread's work, then opens a draft on the target machine, in the same project and on
  * the pushed branch, with the source thread attached and a prompt to continue it.
  */
@@ -112,7 +149,10 @@ export async function startDeviceTransfer(input: {
   readonly target: DeviceTransferTarget;
 }): Promise<void> {
   const { source, target } = input;
-  const prepared = await prepareSourceBranch(source);
+  const [prepared, carried] = await Promise.all([
+    prepareSourceBranch(source),
+    sourceHistoryFile(source),
+  ]);
   const created = await input.newThread(scopeProjectRef(target.environmentId, target.projectId), {
     branch: prepared.branch,
     envMode: "local",
@@ -121,9 +161,23 @@ export async function startDeviceTransfer(input: {
       sourceLabel: source.machineLabel,
       title: source.title,
       ...prepared,
+      history: carried.history,
     }),
   });
   if (!created) return;
+  if (carried.file !== null) {
+    const { file } = carried;
+    useComposerDraftStore.getState().addFiles(created.draftId, [
+      {
+        type: "file",
+        id: randomUUID(),
+        name: file.name,
+        mimeType: file.type,
+        sizeBytes: file.size,
+        file,
+      },
+    ]);
+  }
   useComposerDraftStore
     .getState()
     .addThreadContexts(created.draftId, [threadContextRecord(source.threadRef, source.title)], {
@@ -147,6 +201,8 @@ export async function startDeviceTransfer(input: {
         ? `The branch could not be pushed. Send the message to continue on ${target.label} anyway.`
         : prepared.branchState === "carried"
           ? `Your uncommitted work is now a commit on ${prepared.branch}. Send the message to continue on ${target.label}.`
-          : `Send the message to continue on ${target.label}.`,
+          : carried.history.kind === "none"
+            ? `This thread's history could not be read here, so it is not attached. Send the message to continue on ${target.label}.`
+            : `Send the message to continue on ${target.label}.`,
   });
 }

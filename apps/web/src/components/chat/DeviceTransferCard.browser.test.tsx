@@ -11,6 +11,7 @@ it("announces a completed transfer on the message that started it, and stays off
     branch: "fix/voice-button",
     branchState: "pushed",
     uncommitted: false,
+    history: { kind: "full" },
   });
   // router: false -- the card has no links and reads nothing from the route.
   await using screen = await render(<DeviceTransferCard text={text} hasAttachedThread />, {
