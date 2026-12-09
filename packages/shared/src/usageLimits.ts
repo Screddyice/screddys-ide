@@ -62,6 +62,14 @@ export function exhaustedUsageWindow(
         );
       });
     }
+    case "claudeAgent": {
+      // A model-scoped weekly window (seven_day_fable, seven_day_opus) limits only that family.
+      const slug = model.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+      return exhausted.find((window) => {
+        const scope = window.id.match(/^seven_day_(.+)$/)?.[1];
+        return !scope || scope === "overage_included" || slug.includes(scope);
+      });
+    }
     case "opencode":
       return exhausted.find(
         (window) => !window.id.startsWith("go_") || model.startsWith("opencode-go/"),

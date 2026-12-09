@@ -277,7 +277,7 @@ The first pane's thread chooser sits in that pane's own header. The eye button b
 
 Set **Fallback model** in **Settings → Threads** on the Mac that runs your providers. When a chat's model hits its usage limit mid-conversation, the same chat now moves to the fallback model, carries the conversation over, and continues, instead of waiting days for the limit to reset. The switch happens on the Mac, so the iPhone app and every other connected device see it in the same chat with no update of their own.
 
-It does not switch when you tapped **Resume at reset** or **Snooze until reset** on that chat, when the chat is already on the fallback model's provider, or when the fallback provider is signed out or out of usage too. With no fallback model set, nothing changes.
+It does not switch when you tapped **Resume at reset** or **Snooze until reset** on that chat, when the chat is already on the fallback model's provider, or when the fallback provider is signed out or out of usage too. A Claude limit that covers one model family only, such as **Weekly · Fable**, does not stop a fallback to another Claude model such as Sonnet. With no fallback model set, nothing changes.
 
 ## Thread status in the sidebar
 
