@@ -22,11 +22,14 @@ import {
 import { formatCount, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
 import { Menu, nativeImage, Tray, webContents, type MenuItemConstructorOptions } from "electron";
 import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 
 import * as DesktopAssets from "../../app/DesktopAssets.ts";
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
@@ -209,18 +212,16 @@ function startTokenUsageTray(iconPath: string, actions: UsageMenuActions) {
   let monitor: MenuItemConstructorOptions[] = [];
   let tokenMonitorInstalled = false;
   let rate: PresentedTokenRate = { status: "unavailable", detail: null };
-  let menu = Menu.buildFromTemplate(usageMenuTemplate(usage, actions, monitor));
-  let previous: string | undefined;
+  let shown = { title: "", tooltip: "" };
+  // The rate changes every few seconds, so only the title and tooltip follow it. The native
+  // menu is built when it opens, not on every rate change.
   function render() {
-    const title = usageTrayTitle(rate);
-    const current = JSON.stringify([usage, monitor.map((item) => item.label ?? item.type), title]);
-    if (current === previous) return;
-    menu = Menu.buildFromTemplate(usageMenuTemplate(usage, actions, monitor));
+    const next = { title: usageTrayTitle(rate), tooltip: usageTrayTooltip(usage, rate) };
     // Only the compact tok/s sits beside the logo; today's total and the breakdown stay in
     // the tooltip and menu. Fixed-width digits keep the item from shifting as the count changes.
-    tray.setTitle(title, { fontType: "monospacedDigit" });
-    tray.setToolTip(usageTrayTooltip(usage, rate));
-    previous = current;
+    if (next.title !== shown.title) tray.setTitle(next.title, { fontType: "monospacedDigit" });
+    if (next.tooltip !== shown.tooltip) tray.setToolTip(next.tooltip);
+    shown = next;
   }
   // Clicking the logo again closes the panel it opened.
   const panel = makeTokenMonitorPanel(macTokenMonitorPanelDeps(openTokenMonitor));
@@ -229,7 +230,7 @@ function startTokenUsageTray(iconPath: string, actions: UsageMenuActions) {
     if (srLogoClickAction(tokenMonitorInstalled, button) === "open-token-monitor") {
       panel.click();
     } else {
-      tray.popUpContextMenu(menu);
+      tray.popUpContextMenu(Menu.buildFromTemplate(usageMenuTemplate(usage, actions, monitor)));
     }
   };
   tray.on("click", onClick("left"));
@@ -318,7 +319,8 @@ export const installTokenUsageMenu = Effect.fn("desktop.ipc.installTokenUsageMen
   );
   let liveRateMemory: TokenMonitorLiveRateMemory | null = null;
   let approval = { checkedAt: Number.NEGATIVE_INFINITY, waiting: false };
-  yield* Effect.gen(function* () {
+  const readLock = yield* Semaphore.make(1);
+  const readSnapshot = Effect.gen(function* () {
     const installed = yield* fs.exists(tokenMonitorDir).pipe(Effect.orElseSucceed(() => false));
     const text = installed
       ? yield* fs.readFileString(snapshotPath).pipe(Effect.option)
@@ -335,7 +337,17 @@ export const installTokenUsageMenu = Effect.fn("desktop.ipc.installTokenUsageMen
       approval = { checkedAt: now, waiting: yield* speedometerAwaitingApproval(tokenMonitorDir) };
     }
     tray.setTokenMonitor({ installed, snapshot, awaitingApproval: approval.waiting }, now);
-  }).pipe(Effect.repeat(Schedule.spaced(SNAPSHOT_POLL)), Effect.forkScoped);
+  }).pipe(readLock.withPermit);
+  // The poll also ages a rate that stopped arriving; the watch shows a new one as it is written.
+  yield* readSnapshot.pipe(Effect.repeat(Schedule.spaced(SNAPSHOT_POLL)), Effect.forkScoped);
+  yield* fs.watch(environment.path.dirname(snapshotPath)).pipe(
+    Stream.debounce(Duration.millis(50)),
+    Stream.runForEach(() => readSnapshot),
+    // The folder appears only once Token Monitor starts sharing.
+    Effect.retry(Schedule.spaced(Duration.seconds(30))),
+    Effect.ignoreCause({ log: true }),
+    Effect.forkScoped,
+  );
 
   function clear() {
     unbind();

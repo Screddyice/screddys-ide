@@ -23,7 +23,7 @@ export function useLiveTokenUsage(plans?: ReadonlyMap<UsageProviderKind, string>
     // Midnight or a time zone change moves "today", even while nothing can be read.
     const next = rollOver();
     if (!environments.some((host) => host.canReadDiagnostics && host.isConnected)) return;
-    void refresh(next.month).catch(() => {});
+    void refresh(next.month, true).catch(() => {});
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Owns the timer that re-reads usage while the caller is shown, so throughput stays current.

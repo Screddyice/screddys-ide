@@ -554,6 +554,44 @@ describe("UsageService", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("callers within the same second share one read of the agent swarm", () =>
+    Effect.gen(function* () {
+      const { settings, home } = yield* setup;
+      yield* Effect.gen(function* () {
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const directory = NodePath.join(stateDir, "token-monitor");
+        const writeRate = (speed: number) =>
+          Effect.promise(async () => {
+            await NodeFSP.mkdir(directory, { recursive: true });
+            await NodeFSP.writeFile(
+              NodePath.join(directory, "snapshot.json"),
+              JSON.stringify({
+                version: 1,
+                writtenAt: 0,
+                trayIcon: true,
+                today: null,
+                limits: [],
+                error: null,
+                liveRate: { state: "live", reason: null, speed, burn: null, activeAgents: 1 },
+              }),
+            );
+          });
+        const service = yield* UsageService.make;
+        yield* writeRate(1_200);
+        const first = yield* service.readSwarm;
+        assert.strictEqual(first.liveRate?.tokensPerSecond, 1_200);
+        yield* writeRate(3_400);
+        // A second client polling right away gets the same read, not another scan.
+        assert.strictEqual((yield* service.readSwarm).liveRate?.tokensPerSecond, 1_200);
+        yield* TestClock.adjust("1100 millis");
+        assert.strictEqual((yield* service.readSwarm).liveRate?.tokensPerSecond, 3_400);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-swarm-shared", home, settings })),
+      );
+    }).pipe(Effect.scoped),
+  );
+
   it.live("keeps the first host identity across recreation and explicit override removal", () =>
     Effect.gen(function* () {
       const { transcript, settings, home } = yield* setup;
