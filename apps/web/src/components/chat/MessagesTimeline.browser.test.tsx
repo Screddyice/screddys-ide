@@ -1058,6 +1058,11 @@ describe("MessagesTimeline agent messages", () => {
     const row = screen.button(/Another model to this thread/);
     expect(row.textContent).toContain("Cross-model note");
     expect(row.textContent).toContain("Review finished");
+    expect(row.getAttribute("aria-label")).toContain("Cross-model note");
+    expect(row.getAttribute("aria-label")).toContain("Another model to this thread");
+    expect(row.getAttribute("aria-label")).toContain("Review finished");
+    expect(row.querySelector(".truncate")).toBeTruthy();
+    expect(row.getAttribute("data-slot")).toBe("tooltip-trigger");
     expect(row.getAttribute("aria-expanded")).toBe("false");
     expect(screen.text()).not.toContain("drops the index");
     expect(screen.buttons("Open thread")).toHaveLength(0);
@@ -1069,6 +1074,55 @@ describe("MessagesTimeline agent messages", () => {
 
     await click(screen.button(/Another model to this thread/));
     expect(screen.text()).not.toContain("drops the index");
+  });
+
+  it("keeps carried context collapsed until Show and leaves the typed words visible", async () => {
+    setup();
+    const carried = [
+      "[context]",
+      "Earlier conversation:",
+      "The secret earlier turn about the ledger.",
+      "[/context]",
+      "",
+      "My text: keep this exactly",
+    ].join("\n");
+    await using screen = await renderTimeline([
+      message(carried, { createdBy: "agent", senderThreadId: SENDER_THREAD_ID }),
+    ]);
+
+    expect(screen.text()).toContain("Cross-model note");
+    expect(screen.text()).toContain("Earlier conversation carried over from Another model");
+    expect(screen.text()).toContain("My text: keep this exactly");
+    expect(screen.text()).not.toContain("secret earlier turn");
+    const summary = screen.container.querySelector("[data-carried-summary]");
+    expect(summary?.textContent).toBe("Earlier conversation carried over from Another model");
+    expect(summary?.className).toContain("wrap-anywhere");
+    const show = screen.button("Show");
+    expect(show.getAttribute("aria-expanded")).toBe("false");
+
+    await click(show);
+    expect(screen.text()).toContain("The secret earlier turn about the ledger.");
+    expect(screen.text()).toContain("My text: keep this exactly");
+    const context = screen.container.querySelector("[data-carried-context]");
+    expect(context).toBeTruthy();
+    expect(context?.className).not.toContain("overflow-auto");
+    expect(context?.className).not.toContain("max-h-");
+    expect(context?.parentElement?.className ?? "").not.toContain("overflow-auto");
+    expect(context?.parentElement?.className ?? "").not.toContain("max-h-");
+
+    await click(screen.button("Hide"));
+    expect(screen.text()).not.toContain("secret earlier turn");
+    expect(screen.text()).toContain("My text: keep this exactly");
+  });
+
+  it("leaves an unclosed context tag in the message", async () => {
+    setup();
+    await using screen = await renderTimeline([
+      message("[context]\nEarlier conversation:\nstill mine"),
+    ]);
+    expect(screen.buttons("Show")).toHaveLength(0);
+    expect(screen.text()).toContain("[context]");
+    expect(screen.text()).toContain("still mine");
   });
 
   it("leaves messages sent by T3 Code as full bubbles", async () => {

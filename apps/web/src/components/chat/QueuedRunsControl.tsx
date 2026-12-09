@@ -579,7 +579,10 @@ function QueuedMessage(props: {
           <div
             className={cn(
               "flex flex-col gap-2",
-              fold !== null && "max-h-96 overflow-auto px-3 pb-2",
+              fold !== null && "px-3 pb-2",
+              // Automation runbooks stay capped. A cross-model note wraps in the row.
+              fold !== null && attribution === "automation" && "max-h-96 overflow-auto",
+              attribution === "agent" && "wrap-anywhere",
             )}
           >
             {props.thumbnails.length > 0 ? (
