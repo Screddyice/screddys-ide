@@ -6,6 +6,7 @@ import {
   CONTEXT_LIMITS,
   type ContextGraphInput,
   iconEdgeOffset,
+  strandFade,
   stepHoverLevels,
 } from "./MissionControlContextGraph.logic";
 
@@ -185,5 +186,20 @@ describe("iconEdgeOffset", () => {
     expect(iconEdgeOffset(4, 2, 10)).toEqual([4, 2]);
     expect(iconEdgeOffset(0, 0, 10)).toEqual([0, 0]);
     expect(iconEdgeOffset(30, 0, 0)).toEqual([0, 0]);
+  });
+});
+
+describe("strandFade", () => {
+  it("is brightest at the icon and fades toward the node", () => {
+    const stops = strandFade(0.4);
+    expect(stops.map(([offset]) => offset)).toEqual([0, 0.55, 1]);
+    const levels = stops.map(([, level]) => level);
+    expect(levels[0]).toBeGreaterThan(levels[1]!);
+    expect(levels[1]).toBeGreaterThan(levels[2]!);
+  });
+
+  it("never asks for more than full opacity, even for a lit strand", () => {
+    for (const [, level] of strandFade(1)) expect(level).toBeLessThanOrEqual(1);
+    expect(strandFade(1)[0]![1]).toBe(1);
   });
 });
