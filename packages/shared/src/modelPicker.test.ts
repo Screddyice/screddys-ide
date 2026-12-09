@@ -44,6 +44,15 @@ describe("retired model picker providers", () => {
     expect(
       replaceRetiredModelSelection({ instanceId: "grok", model: "grok-4.7" }, providers),
     ).toEqual({ instanceId: "cursor", model: "auto" });
+    // When Cursor offers the same model, the chat keeps it rather than dropping to Auto.
+    const withGrok = providers.map((entry) =>
+      entry.driver === "cursor"
+        ? provider("cursor", [{ slug: "auto", isDefault: true }, { slug: "grok-4.7" }])
+        : entry,
+    );
+    expect(
+      replaceRetiredModelSelection({ instanceId: "grok", model: "grok-4.7" }, withGrok),
+    ).toEqual({ instanceId: "cursor", model: "grok-4.7" });
   });
 
   it("keeps a Cursor selection, including a Grok model billed to Cursor", () => {
