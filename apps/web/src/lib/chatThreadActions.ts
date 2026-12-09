@@ -48,7 +48,11 @@ export function resolveNewThreadModelSelectionOverride(input: {
   readonly carrySelection: ModelSelection | null;
   readonly carrySourceDraftId: string | null;
   readonly destinationDraftId: string;
+  /** The reopened empty draft already holds a model the user picked earlier. */
+  readonly destinationHasExplicitPick?: boolean;
 }): ModelSelection | null {
+  // A new chat starts on the configured default; an earlier pick survives only without one.
+  if (input.destinationHasExplicitPick) return input.projectDefaultSelection;
   return (
     input.projectDefaultSelection ??
     (input.carrySourceDraftId === input.destinationDraftId ? null : input.carrySelection)

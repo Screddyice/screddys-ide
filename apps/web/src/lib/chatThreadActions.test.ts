@@ -33,4 +33,23 @@ describe("chatThreadActions", () => {
       }),
     ).toEqual(PROJECT_DEFAULT_SELECTION);
   });
+
+  it("starts a reopened empty draft on the default even when an earlier model was picked in it", () => {
+    const reopened = {
+      carrySelection: CARRIED_SELECTION,
+      carrySourceDraftId: "draft-a",
+      destinationDraftId: "draft-b",
+      destinationHasExplicitPick: true,
+    };
+    expect(
+      resolveNewThreadModelSelectionOverride({
+        ...reopened,
+        projectDefaultSelection: PROJECT_DEFAULT_SELECTION,
+      }),
+    ).toEqual(PROJECT_DEFAULT_SELECTION);
+    // With no default configured, the earlier pick stays: nothing better to start from.
+    expect(
+      resolveNewThreadModelSelectionOverride({ ...reopened, projectDefaultSelection: null }),
+    ).toBeNull();
+  });
 });
