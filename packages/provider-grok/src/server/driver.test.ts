@@ -144,7 +144,7 @@ it.layer(layerTest)("GrokDriver", (it) => {
           instanceId: ProviderInstanceId.make("grok-homebrew"),
           displayName: "Grok test",
           enabled: false,
-          environment: [],
+          environment: [{ name: "HOME", value: prefix, sensitive: false }],
           config: { ...GrokDriver.defaultConfig(), binaryPath },
         });
         const capabilities = yield* instance.snapshot.resolveMaintenance();
@@ -172,6 +172,36 @@ it.layer(layerTest)("GrokDriver", (it) => {
       );
     });
   }
+
+  it.effect("leaves updates to the Cursor CLI once it has taken over Grok", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-grok-cursor-" });
+      const binaryPath = path.join(home, ".grok", "bin", "grok");
+      yield* fs.makeDirectory(path.dirname(binaryPath), { recursive: true });
+      yield* fs.writeFileString(binaryPath, "#!/bin/sh\n");
+      yield* fs.chmod(binaryPath, 0o755);
+      const create = (instanceId: string) =>
+        GrokDriver.create({
+          instanceId: ProviderInstanceId.make(instanceId),
+          displayName: "Grok test",
+          enabled: false,
+          environment: [{ name: "HOME", value: home, sensitive: false }],
+          config: { ...GrokDriver.defaultConfig(), binaryPath },
+        });
+      const before = yield* (yield* create("grok-own")).snapshot.resolveMaintenance();
+      expect(before.update).toEqual(expect.objectContaining({ args: ["update"] }));
+
+      yield* fs.makeDirectory(path.join(home, ".cursor"), { recursive: true });
+      yield* fs.writeFileString(path.join(home, ".cursor", "grok-switch.json"), "{}");
+      const after = yield* (yield* create("grok-cursor")).snapshot.resolveMaintenance();
+      expect(after.update).toBeNull();
+    }).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawner),
+      Effect.scoped,
+    ),
+  );
 
   it.effect("stays manual-only when the configured executable does not exist", () =>
     Effect.gen(function* () {

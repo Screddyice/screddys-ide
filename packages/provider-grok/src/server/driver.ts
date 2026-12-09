@@ -63,6 +63,22 @@ const UPDATE: ProviderMaintenanceCapabilitiesResolver = {
         packageName: GROK_NPM_PACKAGE,
       });
     }
+    // Once the Cursor CLI takes over Grok, `grok update` refuses and Cursor updates it instead.
+    const home = context.env.HOME?.trim() || context.env.USERPROFILE?.trim();
+    if (home) {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cursorOwnsGrok = yield* fs
+        .exists(path.join(home, ".cursor", "grok-switch.json"))
+        .pipe(Effect.orElseSucceed(() => false));
+      if (cursorOwnsGrok) {
+        return makeManualOnlyProviderMaintenanceCapabilities({
+          provider: DRIVER_KIND,
+          packageName: GROK_NPM_PACKAGE,
+          installPath: context.realCommandPath,
+        });
+      }
+    }
     const mise = yield* resolveMiseProviderMaintenance(
       { provider: DRIVER_KIND, packageName: GROK_NPM_PACKAGE },
       { tool: "grok" },

@@ -558,9 +558,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("readGrokAccount"
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const directory = yield* fs.makeTempDirectoryScoped();
+      // The Cursor CLI stores its own Grok session in the same file with a null email.
       yield* fs.writeFileString(
         NodePath.join(directory, "auth.json"),
-        '{"https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828":{"key":"session-token","auth_mode":"oauth"},"https://accounts.x.ai/sign-in":{"key":"legacy-token"}}',
+        '{"cursor::session":{"key":"cursor-token","email":null},"https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828":{"key":"session-token","auth_mode":"oauth"},"https://accounts.x.ai/sign-in":{"key":"legacy-token"}}',
       );
       const { usageLimits: limits } = yield* readGrokAccount({
         GROK_HOME: directory,
