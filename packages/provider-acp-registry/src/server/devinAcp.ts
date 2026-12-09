@@ -1,6 +1,7 @@
 import type * as AcpSchema from "effect-acp/compat";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
 import type { AcpAdapterV2SubagentUpdate } from "@t3tools/provider-acp/server/adapter";
+import type { ProviderAdapterV2RuntimePolicy } from "@t3tools/provider-core/server/ProviderAdapter";
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -53,4 +54,17 @@ export function extractDevinSubagentUpdate(
     status: completed ? (completed.success === false ? "failed" : "completed") : "running",
     result: typeof completed?.summary === "string" ? completed.summary : null,
   };
+}
+
+/** Devin over ACP ignores its config's `permission_mode` and opens in "Code", so pick bypass here. */
+export function devinSessionModeForPolicy(
+  policy: ProviderAdapterV2RuntimePolicy,
+  availableModeIds: ReadonlyArray<string>,
+): "bypass" | undefined {
+  const confined =
+    !availableModeIds.includes("bypass") ||
+    (policy.maxRuntimeMode !== undefined && policy.maxRuntimeMode !== "full-access") ||
+    policy.approvalPolicy !== undefined ||
+    policy.sandboxPolicy !== undefined;
+  return confined ? undefined : "bypass";
 }
