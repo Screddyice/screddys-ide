@@ -90,7 +90,9 @@ import {
 } from "./TimelineRowParts";
 import { UserMessageContextReferenceChip } from "./UserMessageContextChips";
 import {
+  carriedConversationModelName,
   resolvePreviewAnnotationImage,
+  splitCarriedConversation,
   userMessageFileLabel,
 } from "./TimelineUserMessageRow.logic";
 
@@ -395,34 +397,47 @@ export function FoldedMessageHeader(props: {
   badge?: string | undefined;
 }) {
   const Icon = props.icon;
+  const tooltip = [props.badge, props.label, props.summary]
+    .filter((part) => part !== undefined && part.length > 0)
+    .join(" · ");
   return (
-    <button
-      type="button"
-      aria-expanded={props.expanded}
-      aria-label={
-        props.summary
-          ? `${props.badge ? `${props.badge}: ` : ""}${props.label}: ${props.summary}`
-          : props.label
-      }
-      data-scroll-anchor-ignore
-      onClick={props.onToggle}
-      className="flex w-full min-w-0 items-center gap-1.5 rounded-2xl px-3 py-2 text-left text-sm focus-visible:outline-2 focus-visible:outline-ring"
-    >
-      <Icon className="size-4 shrink-0 stroke-2 text-muted-foreground" />
-      {props.badge ? (
-        <span className="shrink-0 rounded-full border border-muted-foreground/25 px-1.5 py-0.5 text-3xs font-medium text-muted-foreground">
-          {props.badge}
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            aria-expanded={props.expanded}
+            aria-label={
+              props.summary
+                ? `${props.badge ? `${props.badge}: ` : ""}${props.label}: ${props.summary}`
+                : props.label
+            }
+            data-scroll-anchor-ignore
+            onClick={props.onToggle}
+            className="flex w-full min-w-0 items-center gap-1.5 rounded-2xl px-3 py-2 text-left text-sm focus-visible:outline-2 focus-visible:outline-ring"
+          />
+        }
+      >
+        <Icon className="size-4 shrink-0 stroke-2 text-muted-foreground" />
+        {props.badge ? (
+          <span className="shrink-0 rounded-full border border-muted-foreground/25 px-1.5 py-0.5 text-3xs font-medium text-muted-foreground">
+            {props.badge}
+          </span>
+        ) : null}
+        <span className="min-w-0 flex-1 truncate">
+          {props.label ? <span className="text-muted-foreground">{props.label}</span> : null}
+          {props.label && props.summary ? <span className="text-muted-foreground"> · </span> : null}
+          {props.summary}
         </span>
-      ) : null}
-      <span className="max-w-1/2 shrink-0 truncate text-muted-foreground">{props.label}</span>
-      <span className="min-w-0 flex-1 truncate">{props.summary}</span>
-      <ChevronDownIcon
-        className={cn(
-          "size-3.5 shrink-0 text-muted-foreground transition-transform",
-          props.expanded && "rotate-180",
-        )}
-      />
-    </button>
+        <ChevronDownIcon
+          className={cn(
+            "size-3.5 shrink-0 text-muted-foreground transition-transform",
+            props.expanded && "rotate-180",
+          )}
+        />
+      </TooltipTrigger>
+      <TooltipPopup side="top">{tooltip}</TooltipPopup>
+    </Tooltip>
   );
 }
 
@@ -474,8 +489,12 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
     (attachment) => !isImageAttachment(attachment) && !isFileAttachment(attachment),
   );
   const userMessage = resolveUserMessagePresentation(row.message);
+  const carried = splitCarriedConversation(userMessage.text);
+  const hasCarriedContext = carried.context !== null;
   // Messages from other agents fold to one line so the user's own messages stay easy to find.
+  // A carried context block folds on its own, so words sent with it stay on screen.
   const folded = userMessage.attribution === "agent";
+  const wholeMessageFold = folded && !hasCarriedContext;
   const [expanded, setExpanded] = useState(false);
   const revealFoldRef = findRevealRef(() => setExpanded(true));
   const senderShell = useQuietThreadShell(
@@ -906,8 +925,8 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           userMessage.attribution === "guest"
             ? guestBubbleClassName(false)
             : !mediaOnly && !fileCardsOnly && !audioOnly && "bg-message",
-          !folded && !mediaOnly && !fileCardsOnly && !audioOnly && "p-3",
-          folded && expanded && "w-full",
+          !wholeMessageFold && !mediaOnly && !fileCardsOnly && !audioOnly && "p-3",
+          ((wholeMessageFold && expanded) || hasCarriedContext) && "w-full",
         )}
       >
         {/* Outside the fold so a collapsed message still has a heading to navigate to. */}
@@ -920,7 +939,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
                 : `${userMessage.guestName} (guest)`}
           </MessageAuthorHeading>
         )}
-        {folded ? (
+        {wholeMessageFold ? (
           <FoldedMessageHeader
             icon={MessagesSquareIcon}
             label={senderLabel}
@@ -931,15 +950,12 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           />
         ) : null}
         {/* Find reads the DOM, so a folded message stays mounted but hidden while find is open. */}
-        {!folded || expanded || ctx.findActive ? (
+        {!wholeMessageFold || expanded || ctx.findActive ? (
           <div
-            ref={folded ? revealFoldRef : undefined}
-            hidden={folded && !expanded}
+            ref={wholeMessageFold ? revealFoldRef : undefined}
+            hidden={wholeMessageFold && !expanded}
             dir={markdownProseDirection(resolvedContext.text)}
-            className={cn(
-              folded && "px-3 pb-3",
-              folded && !ctx.findActive && "max-h-96 overflow-auto",
-            )}
+            className={cn(wholeMessageFold && "wrap-anywhere px-3 pb-3")}
           >
             {!mediaAboveText && mediaBlock}
             {userAudio.length > 0 ? (
@@ -1049,8 +1065,19 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
             ) : null}
             {fileCardsOnly || audioOnly ? null : (
               <div onCopyCapture={onBodyCopyCapture}>
+                {hasCarriedContext && carried.context !== null ? (
+                  <CarriedConversationNote
+                    context={carried.context}
+                    modelName={carriedConversationModelName({
+                      modelSlug: senderShell?.modelSelection?.model,
+                      threadTitle: senderShell?.title,
+                    })}
+                    badge={handoff?.badge ?? "Cross-model note"}
+                    followedByText={carried.ownText.trim().length > 0}
+                  />
+                ) : null}
                 <CollapsibleUserMessageBody
-                  text={resolvedContext.text}
+                  text={hasCarriedContext ? carried.ownText : resolvedContext.text}
                   renderContextReference={renderContextReference}
                   skills={ctx.skills}
                   markdownCwd={ctx.markdownCwd}
@@ -1072,7 +1099,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         ) : null}
       </div>
       <UserMessageProjectedStatus row={row} />
-      {!folded || expanded ? (
+      {!wholeMessageFold || expanded ? (
         <div
           className={cn(
             "flex w-full max-w-[80%] justify-end pe-1",
@@ -1149,6 +1176,54 @@ function RevertUserMessageButton({
       </TooltipTrigger>
       <TooltipPopup side="top">Edit from here</TooltipPopup>
     </Tooltip>
+  );
+}
+
+function CarriedConversationNote(props: {
+  context: string;
+  modelName: string;
+  badge: string;
+  followedByText: boolean;
+}) {
+  const ctx = use(TimelineRowCtx);
+  const [open, setOpen] = useState(false);
+  const revealRef = findRevealRef(() => setOpen(true));
+  const summary = `Earlier conversation carried over from ${props.modelName}`;
+  const mounted = open || ctx.findActive;
+  return (
+    <div className={cn("flex min-w-0 flex-col gap-1.5", props.followedByText && "mb-3")}>
+      <div className="flex min-w-0 items-center gap-1.5">
+        <MessagesSquareIcon className="size-4 shrink-0 stroke-2 text-muted-foreground" />
+        <span className="shrink-0 rounded-full border border-muted-foreground/25 px-1.5 py-0.5 text-3xs font-medium text-muted-foreground">
+          {props.badge}
+        </span>
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost-muted"
+          aria-expanded={open}
+          data-scroll-anchor-ignore
+          onClick={() => setOpen((value) => !value)}
+        >
+          {open ? "Hide" : "Show"}
+        </Button>
+      </div>
+      <p data-carried-summary="" className="min-w-0 text-sm text-muted-foreground wrap-anywhere">
+        {summary}
+      </p>
+      {mounted ? (
+        <div
+          ref={revealRef}
+          hidden={!open}
+          dir={markdownProseDirection(props.context)}
+          data-carried-context=""
+          data-thread-find-text="true"
+          className="whitespace-pre-wrap wrap-anywhere text-sm"
+        >
+          {props.context}
+        </div>
+      ) : null}
+    </div>
   );
 }
 

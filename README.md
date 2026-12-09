@@ -169,7 +169,7 @@ Add `"operator": true` to the config and Screddy answers you through one durable
 
 ### While a conversation moves to another model
 
-When you pick a model from a different provider in a chat, the next message carries the conversation over. While the transcript is being prepared, the row at the end of the chat counts the seconds ("Preparing a transcript of this thread · 4s") with a moving bar on desktop and a spinner on the phone. This normally takes a few seconds. After 15 seconds the note changes colour and says it is running long, so you can tell a stuck transfer from a slow one. **Skip** sends your message without the earlier conversation, and **Cancel** goes back to the previous model. There is no percentage, because the app cannot know how much is left.
+When you pick a model from a different provider in a chat, the next message carries the conversation over. While the transcript is being prepared, the row at the end of the chat counts the seconds ("Preparing a transcript of this thread · 4s") with a moving bar on desktop and a spinner on the phone. This normally takes a few seconds. After 15 seconds the note changes colour and says it is running long, so you can tell a stuck transfer from a slow one. **Skip** sends your message without the earlier conversation, and **Cancel** goes back to the previous model. There is no percentage, because the app cannot know how much is left. In the chat, the earlier conversation stays folded under the Cross-model note until you press Show, and words you typed in that message stay on screen.
 
 ### Switching models
 
