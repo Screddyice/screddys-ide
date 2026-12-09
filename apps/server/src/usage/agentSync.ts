@@ -26,13 +26,20 @@ export type AgentSyncEvent = typeof AgentSyncEvent.Type;
 
 const decodeLine = Schema.decodeUnknownOption(Schema.fromJsonString(AgentSyncEvent));
 
+// Devin runs Claude Code's hooks under word-pair names (`oval-safflower`); Claude Code uses UUIDs.
+// Devin's own usage feed already lists those sessions, and they have no transcript to measure.
+const DEVIN_SESSION = /^[a-z]+-[a-z]+$/u;
+
 /** Every well-formed line; a torn or foreign line is skipped. */
 export function parseAgentSyncLines(text: string): AgentSyncEvent[] {
   const events: AgentSyncEvent[] = [];
   for (const line of text.split("\n")) {
     if (line.length === 0) continue;
     const decoded = decodeLine(line);
-    if (decoded._tag === "Some") events.push(decoded.value);
+    if (decoded._tag !== "Some") continue;
+    const event = decoded.value;
+    if (event.provider === "claude" && DEVIN_SESSION.test(event.sessionId)) continue;
+    events.push(event);
   }
   return events;
 }

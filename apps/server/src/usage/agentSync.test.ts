@@ -32,9 +32,12 @@ describe("parseAgentSyncLines", () => {
       '{"v":1,"provider":"claude","event":"stop"',
       JSON.stringify({ ...event("b", "stop", 1), v: 2 }),
       JSON.stringify({ ...event("c", "stop", 1), provider: "grok" }),
+      // Devin runs Claude Code's hooks with its own word-pair session names; its feed counts it.
+      JSON.stringify(event("oval-safflower", "promptSubmit", 1)),
+      JSON.stringify({ ...event("midi-bike", "stop", 1), provider: "codex" }),
       "",
     ].join("\n");
-    expect(parseAgentSyncLines(text).map(({ sessionId }) => sessionId)).toEqual(["a"]);
+    expect(parseAgentSyncLines(text).map(({ sessionId }) => sessionId)).toEqual(["a", "midi-bike"]);
   });
 });
 
