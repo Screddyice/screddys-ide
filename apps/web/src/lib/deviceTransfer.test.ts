@@ -57,6 +57,7 @@ it("tells the next machine where the work came from and to check its copy before
     branch: "fix/voice-button",
     branchState: "pushed",
     uncommitted: false,
+    history: { kind: "full" },
   });
   expect(prompt).toContain("Device Transfer from Shawn's Mac");
   expect(prompt).toContain('"Fix the voice button"');
@@ -69,12 +70,13 @@ it("tells the next machine where the work came from and to check its copy before
     branch: null,
     branchState: "unknown",
     uncommitted: false,
+    history: { kind: "full" },
   });
   expect(noBranch).not.toMatch(/branch/i);
 });
 
 it("is honest about what did not make it across", () => {
-  const base = { sourceLabel: "Mac", title: "T", branch: "b" };
+  const base = { sourceLabel: "Mac", title: "T", branch: "b", history: { kind: "full" } as const };
   expect(deviceTransferPrompt({ ...base, branchState: "push-failed", uncommitted: false })).toMatch(
     /could not be pushed/i,
   );
@@ -87,6 +89,22 @@ it("is honest about what did not make it across", () => {
   const dirty = deviceTransferPrompt({ ...base, branchState: "current", uncommitted: true });
   expect(dirty).toMatch(/uncommitted changes/i);
   expect(dirty).toMatch(/not .*here/i);
+  const stale = deviceTransferPrompt({
+    ...base,
+    branchState: "current",
+    uncommitted: false,
+    history: { kind: "local", omitted: 12 },
+  });
+  expect(stale).toMatch(/last copy/i);
+  expect(stale).toMatch(/oldest 12 items/i);
+  expect(
+    deviceTransferPrompt({
+      ...base,
+      branchState: "current",
+      uncommitted: false,
+      history: { kind: "none" },
+    }),
+  ).toMatch(/no history could be attached/i);
 });
 
 it("pushes only the thread's own branch, and only when it has somewhere to go and something to send", () => {
@@ -145,6 +163,7 @@ it("recognises a sent transfer message, so the thread can show the completed car
     title: 'Fix the "voice" button',
     branchState: "pushed" as const,
     uncommitted: true,
+    history: { kind: "full" } as const,
   };
   expect(
     parseDeviceTransferPrompt(deviceTransferPrompt({ ...input, branch: "fix/voice" })),
@@ -185,6 +204,7 @@ it("tells the next machine when uncommitted work came across as an unreviewed co
     branch: "feature/device-transfer-wip",
     branchState: "carried",
     uncommitted: false,
+    history: { kind: "full" },
   });
   expect(prompt).toContain("feature/device-transfer-wip");
   expect(prompt).toMatch(/uncommitted work .* committed .* new branch/i);
@@ -199,6 +219,7 @@ it("reads a transfer message whose names contain the message's own wording", () 
     branch: null,
     branchState: "unknown" as const,
     uncommitted: false,
+    history: { kind: "full" } as const,
   };
   expect(parseDeviceTransferPrompt(deviceTransferPrompt(input))).toEqual({
     sourceLabel: input.sourceLabel,
