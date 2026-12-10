@@ -343,3 +343,12 @@ echo "$2 $4" >> "$PWD/links"
     await NodeFSP.rm(directory, { recursive: true, force: true });
   }
 });
+
+it("reads a capped sample as working, and only failed reads as partly available", () => {
+  const status = (value: Parameters<typeof sourceStatus>[2]) =>
+    sourceStatus("email", "Personal", value).state;
+  expect(status({ status: "fulfilled", value: { items: [], partial: true } })).toBe("ready");
+  expect(status({ status: "fulfilled", value: { items: [], partial: true, degraded: true } })).toBe(
+    "partial",
+  );
+});

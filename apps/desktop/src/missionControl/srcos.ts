@@ -307,6 +307,7 @@ export async function gatherLessons(
   return {
     items,
     partial: results.length < reads.length,
+    degraded: results.length < reads.length,
     note:
       results.length < reads.length
         ? "Some lesson searches failed; showing the most recent relevant lessons from the rest."
@@ -358,6 +359,7 @@ export async function readSrcos(credentialFile: string, tenantId: string) {
     context,
     personalFocus,
     partial,
+    degraded: !documents || taskReads.some((read) => read.status === "rejected"),
     note: [
       taskNote,
       ...(taskReads.some((read) => read.status === "fulfilled" && read.value.length >= taskLimit)
