@@ -25,7 +25,8 @@ import {
 } from "./MissionControlInsights.logic";
 import { GmailIcon, GoogleTasksIcon, LinearIcon, SlackIcon } from "./Icons";
 import { Button } from "./ui/button";
-import { useCardRotation } from "./missionControlCardRotation";
+import { useBannersSilent } from "./bannerSilence";
+import { useCardRounds } from "./missionControlCardRotation";
 
 const icons = {
   email: GmailIcon,
@@ -128,8 +129,16 @@ export function MissionControlInsights() {
     setView((view) => ({ index: view.index + by, direction: Math.sign(by) }));
   const count = insights.length;
   const swipeRef = useCardSwipe(count, step);
-  const hold = useCardRotation(count, index, step);
-  if (count === 0) return null;
+  const restart = () => setView({ index: 0, direction: 0 });
+  const round = useCardRounds(
+    "insights",
+    insights.map((entry) => entry.id),
+    index,
+    step,
+    restart,
+  );
+  const silent = useBannersSilent();
+  if (count === 0 || silent) return null;
   const position = ((index % count) + count) % count;
   const motion = direction === 0 ? undefined : direction > 0 ? "next" : "previous";
   const insight = insights[position]!;
@@ -141,7 +150,7 @@ export function MissionControlInsights() {
       ref={swipeRef}
       aria-label="Latest from your connections"
       className="relative pb-2"
-      {...hold}
+      {...round.hold}
     >
       {count > 1 && (
         <div

@@ -5,6 +5,7 @@ import { page } from "vite-plus/test/browser";
 import { act, fakeTimers, render, stubGlobal } from "../../test/render";
 import { MissionControlDueBanner } from "./MissionControlDueBanner";
 import { DUE_BANNER_STORAGE_KEY } from "./missionControlDue.logic";
+import { forgetBannerRounds } from "./missionControlCardRotation";
 
 const feed = (items: MissionControlItem[]): MissionControlResponse => ({
   configured: true,
@@ -59,6 +60,7 @@ async function settle(
 }
 
 function desktop(items: MissionControlItem[]) {
+  forgetBannerRounds();
   const getMissionControl = vi
     .fn<DesktopBridge["getMissionControl"]>()
     .mockResolvedValue(feed(items));
@@ -114,6 +116,10 @@ it("shows a due item, rotates, and opens its link", async () => {
   });
   expect(getMissionControl.mock.calls.length).toBeGreaterThan(beforeFocus);
   expect(text()).toContain("Fix the checkout");
+
+  // Each item has had its turn and nothing new arrived, so the banner steps aside.
+  await act(() => vi.advanceTimersByTime(10_000));
+  expect(region()).toBeNull();
 });
 
 it("stays hidden when nothing is due", async () => {
