@@ -110,6 +110,7 @@ import {
   ACP_SESSION_MODE_OPTION_ID,
   flattenSelectChoices,
 } from "./sessionConfig.ts";
+import { staleAcpSessionError } from "./staleAcpSession.ts";
 import * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
 import {
   t3AcpPromptWithInstructions,
@@ -7188,23 +7189,27 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           },
         );
 
-        const initialStart = yield* Effect.result(
+        // Effect.result rethrows a cause that also contains a defect, which
+        // skipped the new-session fallback and left the worker reloading a
+        // deleted Grok session. Exit keeps that cause inspectable.
+        const initialExit = yield* Effect.exit(
           startAcpRuntime(input.threadId, input.initialNativeThreadId),
         );
-        const started = Result.isSuccess(initialStart)
-          ? initialStart.success
+        const started = Exit.isSuccess(initialExit)
+          ? initialExit.value
           : yield* Effect.gen(function* () {
-              const failedMethod =
-                "method" in initialStart.failure ? initialStart.failure.method : undefined;
-              if (
-                input.initialNativeThreadId === undefined ||
-                (failedMethod !== "session/load" && failedMethod !== "session/resume")
-              ) {
-                return yield* initialStart.failure;
+              if (Exit.isSuccess(initialExit)) {
+                return initialExit.value;
+              }
+              const resumeSessionId = input.initialNativeThreadId;
+              const stale =
+                resumeSessionId === undefined ? undefined : staleAcpSessionError(initialExit.cause);
+              if (resumeSessionId === undefined || stale === undefined) {
+                return yield* Effect.failCause(initialExit.cause);
               }
               yield* Ref.set(initialSessionActivationFailure, {
-                sessionId: input.initialNativeThreadId,
-                error: initialStart.failure,
+                sessionId: resumeSessionId,
+                error: stale,
               });
               itemIdentityVersion = 2;
               yield* Ref.set(runtimeRestartRequired, false);
