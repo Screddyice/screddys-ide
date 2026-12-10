@@ -147,6 +147,10 @@ export async function startDeviceTransfer(input: {
     readonly machineLabel: string;
   };
   readonly target: DeviceTransferTarget;
+  /** The user's own message, sent after the handoff note when the draft is sent. */
+  readonly message?: string;
+  /** Send the draft as soon as it opens, for a takeover the user did not start by hand. */
+  readonly autoSend?: boolean;
 }): Promise<void> {
   const { source, target } = input;
   const [prepared, carried] = await Promise.all([
@@ -157,12 +161,15 @@ export async function startDeviceTransfer(input: {
     branch: prepared.branch,
     envMode: "local",
     startFromOrigin: false,
-    prompt: deviceTransferPrompt({
-      sourceLabel: source.machineLabel,
-      title: source.title,
-      ...prepared,
-      history: carried.history,
-    }),
+    prompt: [
+      deviceTransferPrompt({
+        sourceLabel: source.machineLabel,
+        title: source.title,
+        ...prepared,
+        history: carried.history,
+      }),
+      ...(input.message?.trim() ? [input.message.trim()] : []),
+    ].join("\n\n"),
   });
   if (!created) return;
   if (carried.file !== null) {
@@ -193,6 +200,18 @@ export async function startDeviceTransfer(input: {
       (destination) =>
         readThreadShell(scopeThreadRef(destination.environmentId, destination.threadId)) !== null,
     );
+  if (input.autoSend) {
+    useDeviceTransferStore.getState().queueAutoSend(created.draftId);
+    toastManager.add({
+      type: "info",
+      title: `Continuing on ${target.label}`,
+      description:
+        carried.history.kind === "none"
+          ? `${source.machineLabel} is offline and this device has no copy of the thread, so your message goes without its history.`
+          : `${source.machineLabel} is offline, so this thread moved to ${target.label} with your message and its history.`,
+    });
+    return;
+  }
   toastManager.add({
     type: "success",
     title: "Device Transfer ready",
