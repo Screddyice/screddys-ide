@@ -403,6 +403,9 @@ function ConnectionsSettingsContent({
     reportFailure: false,
   });
   const revokeClient = useAtomCommand(authEnvironment.revokeClient, { reportFailure: false });
+  const grantClientFullAccess = useAtomCommand(authEnvironment.grantClientFullAccess, {
+    reportFailure: false,
+  });
   const revokeOtherClients = useAtomCommand(authEnvironment.revokeOtherClients, {
     reportFailure: false,
   });
@@ -619,6 +622,38 @@ function ConnectionsSettingsContent({
       );
     }
     setRevokingDesktopClientSessionId(null);
+  };
+
+  const handleGrantDesktopClientFullAccess = async (
+    sessionId: ServerClientSessionRecord["sessionId"],
+  ) => {
+    if (
+      accessEnvironmentId === null ||
+      !readEnvironmentScope(accessEnvironmentId, AuthAccessWriteScope)
+    )
+      return;
+    const result = await grantClientFullAccess({
+      environmentId: accessEnvironmentId,
+      input: { sessionId },
+    });
+    if (result._tag === "Success") {
+      toastManager.add({
+        type: "success",
+        title: result.value.granted ? "Full access given" : "That device is no longer signed in",
+        description: result.value.granted
+          ? "It gets the new permissions the next time it connects."
+          : undefined,
+      });
+    } else if (!isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: "Could not give full access",
+          description: error instanceof Error ? error.message : "The request failed.",
+        }),
+      );
+    }
   };
 
   const handleRevokeOtherDesktopClients = async () => {
@@ -1051,6 +1086,7 @@ function ConnectionsSettingsContent({
       revokingClientSessionId={revokingDesktopClientSessionId}
       onRevokePairingLink={handleRevokeDesktopPairingLink}
       onRevokeClientSession={handleRevokeDesktopClientSession}
+      onGrantClientFullAccess={handleGrantDesktopClientFullAccess}
       canRevoke={canWriteAccess}
     />
   );

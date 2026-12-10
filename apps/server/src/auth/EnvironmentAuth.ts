@@ -1,6 +1,7 @@
 import {
   AuthAccessTokenType,
   AuthAccessWriteScope,
+  AuthGrantScope,
   AuthMcpClientAccess,
   AuthOrchestrationOperateScope,
   AuthStandardClientScopes,
@@ -198,6 +199,17 @@ export class ServerAuthSessionsListError extends Schema.TaggedError<ServerAuthSe
   }
 }
 
+export class ServerAuthSessionScopeGrantError extends Schema.TaggedError<ServerAuthSessionScopeGrantError>()(
+  "ServerAuthSessionScopeGrantError",
+  {
+    ...serverAuthInternalErrorContext,
+  },
+) {
+  override get message(): string {
+    return "Failed to change session permissions.";
+  }
+}
+
 export class ServerAuthSessionRevocationError extends Schema.TaggedError<ServerAuthSessionRevocationError>()(
   "ServerAuthSessionRevocationError",
   {
@@ -346,6 +358,7 @@ export const ServerAuthInternalError = Schema.Union([
   ServerAuthSessionTokenIssueError,
   ServerAuthSessionsListError,
   ServerAuthSessionRevocationError,
+  ServerAuthSessionScopeGrantError,
   ServerAuthOtherSessionsRevocationError,
   ServerAuthWebSocketTokenIssueError,
   ServerAuthDpopReplayStateRecordError,
@@ -531,6 +544,14 @@ export class EnvironmentAuth extends Context.Service<
     readonly revokeOtherClientSessions: (
       currentSessionId: AuthSessionId,
     ) => Effect.Effect<number, ServerAuthInternalError>;
+    /** Adds the caller's own grantable scopes to another session, never to the caller's. */
+    readonly grantClientSessionScopes: (
+      current: {
+        readonly sessionId: AuthSessionId;
+        readonly scopes: Iterable<AuthEnvironmentScope>;
+      },
+      targetSessionId: AuthSessionId,
+    ) => Effect.Effect<boolean, ServerAuthForbiddenOperationError | ServerAuthInternalError>;
     readonly authenticateHttpRequest: (
       request: HttpServerRequest.HttpServerRequest,
     ) => Effect.Effect<AuthenticatedSession, ServerAuthCredentialError | ServerAuthInternalError>;
@@ -1209,6 +1230,16 @@ export const make = Effect.gen(function* () {
     return yield* revokeSession(targetSessionId);
   });
 
+  const grantClientSessionScopes: EnvironmentAuth["Service"]["grantClientSessionScopes"] =
+    Effect.fn("EnvironmentAuth.grantClientSessionScopes")(function* (current, targetSessionId) {
+      if (current.sessionId === targetSessionId) {
+        return yield* new ServerAuthForbiddenOperationError({});
+      }
+      return yield* sessions
+        .grantScopes(targetSessionId, [...current.scopes].filter(isGrantScope))
+        .pipe(Effect.mapError((cause) => new ServerAuthSessionScopeGrantError({ cause })));
+    });
+
   const revokeOtherClientSessions: EnvironmentAuth["Service"]["revokeOtherClientSessions"] = (
     currentSessionId,
   ) =>
@@ -1404,6 +1435,7 @@ export const make = Effect.gen(function* () {
     listClientSessions,
     revokeClientSession,
     revokeOtherClientSessions,
+    grantClientSessionScopes,
     authenticateHttpRequest,
     authenticateWebSocketUpgrade,
     issueWebSocketTicket,
@@ -1415,6 +1447,7 @@ export const make = Effect.gen(function* () {
 });
 
 const isMcpClientAccess = Schema.is(AuthMcpClientAccess);
+const isGrantScope = Schema.is(AuthGrantScope);
 
 /** The level an approval code's subject names, or undefined for any other code. */
 const mcpApprovalLevel = (subject: string): AuthMcpClientAccess | undefined => {
