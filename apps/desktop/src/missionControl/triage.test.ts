@@ -37,6 +37,14 @@ describe("Mission Control email triage", () => {
     expect(gmailThread([sent, inbound], address)?.needsReply).toBe(false);
     expect(gmailThread([sent, draft, next, inbound], address)?.needsReply).toBe(true);
     expect(gmailThread([draft, inbound], address)?.needsReply).toBe(true);
+    const booked = {
+      ...mail("Cal.com <hi@cal.com>", "Booked a call", 50),
+      snippet: "Jane Doe &amp; Sam   booked a 30 min call\nfor Thu",
+    };
+    expect(gmailThread([booked], address)).toMatchObject({
+      sender: "Cal.com",
+      preview: "Jane Doe & Sam booked a 30 min call for Thu",
+    });
   });
 
   it("filters cold pitches and bulk messages even when they ask a question", () => {
