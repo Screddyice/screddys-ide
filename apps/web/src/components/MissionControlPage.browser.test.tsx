@@ -404,9 +404,24 @@ it("sits on one of the Team Nebula covers in both themes, and lets it show throu
       expect(getComputedStyle(map).backgroundImage).toBe("none");
       expect(alpha(getComputedStyle(map).backgroundColor)).toBeLessThan(0.3);
       expect(getComputedStyle(map).backdropFilter).toContain("blur");
-      // Buttons in the glass are light chips with black text.
-      const chip = screen.getByRole("button", { name: "Organize with Grok" }).element();
-      expect(getComputedStyle(chip).color).toBe("rgb(17, 17, 17)");
+      // The map's action wears the theme's action colour, like New thread. Dark theme's is a
+      // light green, so its label and icon are black there.
+      const button = screen.getByRole("button", { name: "Organize with Grok" }).element();
+      const probe = document.createElement("span");
+      probe.style.cssText = "background-color: var(--primary); color: var(--primary-foreground)";
+      button.parentElement!.append(probe);
+      // The button fades between colours; read the settled one.
+      root.classList.add("no-transitions");
+      for (const dark of [true, false]) {
+        root.classList.toggle("dark", dark);
+        const action = getComputedStyle(button);
+        const accent = getComputedStyle(probe);
+        expect(action.backgroundColor).toBe(accent.backgroundColor);
+        expect(action.color).toBe(dark ? "rgb(17, 17, 17)" : accent.color);
+        expect(getComputedStyle(button.querySelector("svg")!).color).toBe(action.color);
+      }
+      probe.remove();
+      root.classList.remove("no-transitions");
     }
     // Leaving Mission Control gives the sidebar its solid colour back.
     await vi.waitFor(() => expect(alpha(getComputedStyle(sidebar).backgroundColor)).toBe(1));
