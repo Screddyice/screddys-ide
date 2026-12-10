@@ -1641,6 +1641,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   .mission-control-insight-card[data-motion] .mission-control-insight-slide {
     animation: none;
   }
+}
 
 .mission-control-on-scene {
   text-shadow:
