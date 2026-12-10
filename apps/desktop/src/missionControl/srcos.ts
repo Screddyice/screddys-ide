@@ -3,9 +3,20 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttps from "node:https";
 import * as NodePath from "node:path";
-import type { MissionControlItem } from "@t3tools/contracts";
-import { httpsOrigin, obj, str } from "./sources.ts";
+import type {
+  MissionControlConnectorReconnectResult,
+  MissionControlItem,
+} from "@t3tools/contracts";
+import { bindingsAt, httpsOrigin, obj, saveConnectorSetup, str } from "./sources.ts";
 import { personalFocusTerms } from "./context.ts";
+import {
+  parseSrcosSession,
+  refreshSrcos,
+  signInToSrcos,
+  srcosSignInRefused,
+  writeSrcosSignIn,
+  type SrcosSession,
+} from "./srcosSignIn.ts";
 
 const taskLimit = 200;
 const openStatuses = ["todo", "in_progress", "review", "blocked"] as const;
@@ -49,13 +60,56 @@ export function dotenvValue(contents: string, key: string) {
   return value;
 }
 
+const refreshes = new Map<string, Promise<string>>();
+// The newest renewal, kept in case saving it failed: the refresh token on disk is already spent.
+const renewed = new Map<string, SrcosSession>();
+const newer = (file: string, session: SrcosSession) => {
+  const kept = renewed.get(file);
+  return kept && kept.expiresAt > session.expiresAt ? kept : session;
+};
+
 /**
- * The SRCOS address and token. The file either holds the token, or names an owner-only dotenv
- * file and the key to read from it, so a token kept elsewhere need not be copied.
+ * A signed-in access token, renewed a minute before it expires. One renewal runs per file and
+ * re-reads it first: SRC OS revokes the whole sign-in when a used refresh token is sent again.
  */
-export async function srcosCredentials(file: string) {
+function signedInToken(file: string, origin: string, read: SrcosSession, now: () => number) {
+  const current = newer(file, read);
+  if (current.expiresAt - now() > 60_000) return Promise.resolve(current.accessToken);
+  const pending =
+    refreshes.get(file) ??
+    (async () => {
+      const saved = parseSrcosSession(obj(JSON.parse(await readOwnerOnly(file))).oauth);
+      if (!saved) throw new Error("SRCOS sign-in missing");
+      const latest = newer(file, saved);
+      if (latest.expiresAt - now() > 60_000) return latest.accessToken;
+      const next = await refreshSrcos(latest, now());
+      renewed.set(file, next);
+      await writeSrcosSignIn(file, origin, next);
+      return next.accessToken;
+    })()
+      .catch((error: unknown) => {
+        throw error instanceof Error && error.message === srcosSignInRefused
+          ? new Error("SRC OS sign-in expired. Press Reconnect on SRC OS to sign in again.")
+          : new Error("SRC OS could not renew the sign-in just now; Screddy will try again.");
+      })
+      .finally(() => refreshes.delete(file));
+  refreshes.set(file, pending);
+  return pending;
+}
+
+/**
+ * The SRCOS address and token. The file holds a sign-in from Reconnect, the token itself, or
+ * names an owner-only dotenv file and the key to read from it, so a token kept elsewhere need
+ * not be copied.
+ */
+export async function srcosCredentials(file: string, now: () => number = Date.now) {
   const config = obj(JSON.parse(await readOwnerOnly(file)));
   const origin = httpsOrigin(config.origin);
+  if (config.oauth !== undefined) {
+    const session = parseSrcosSession(config.oauth);
+    if (!origin || !session) throw new Error("SRCOS sign-in missing");
+    return { origin, token: await signedInToken(file, origin, session, now) };
+  }
   const envFile = str(config.tokenEnvFile);
   const envKey = str(config.tokenEnvKey);
   const token =
@@ -316,4 +370,44 @@ export async function readSrcos(credentialFile: string, tenantId: string) {
         : "Knowledge unavailable.",
     ].join(" "),
   };
+}
+
+/**
+ * Reconnect for SRC OS and Lessons: signs in to SRC OS in the browser and points the connector at
+ * the new sign-in, keeping its tenant. The address comes from the credential file already set up.
+ */
+export async function reconnectSrcos(
+  baseDir: string,
+  openUrl: (url: string) => Promise<unknown>,
+  now: () => number,
+): Promise<MissionControlConnectorReconnectResult> {
+  const fail = (error: string) => ({ ok: false as const, error });
+  const bindings = await bindingsAt(baseDir);
+  const current = bindings?.srcosCredentialFile;
+  if (!bindings?.srcosTenant || !current) return fail("Set SRC OS up first, then reconnect it.");
+  let origin: string | undefined;
+  let clientId: string | undefined;
+  try {
+    const config = obj(JSON.parse(await readOwnerOnly(current)));
+    origin = httpsOrigin(config.origin);
+    clientId = parseSrcosSession(config.oauth)?.clientId;
+  } catch {
+    return fail("SRC OS's credential file could not be read.");
+  }
+  if (!origin) return fail("SRC OS's credential file has no address.");
+  const file = NodePath.join(baseDir, "srcos-sign-in.json");
+  try {
+    const session = await signInToSrcos(origin, openUrl, now, clientId);
+    await NodeFSP.mkdir(baseDir, { recursive: true });
+    await writeSrcosSignIn(file, origin, session);
+    renewed.delete(file);
+  } catch {
+    return fail("The SRC OS sign-in was not finished. Press Reconnect to try again.");
+  }
+  const saved = await saveConnectorSetup(baseDir, {
+    connector: "srcos",
+    tenant: bindings.srcosTenant,
+    credentialFile: file,
+  });
+  return saved.ok ? { ok: true, signedIn: true } : saved;
 }

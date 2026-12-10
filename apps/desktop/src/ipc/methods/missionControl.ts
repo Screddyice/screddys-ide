@@ -67,7 +67,7 @@ import { routeItems } from "../../missionControl/handoff.ts";
 import { contextualizePriority, isRestrictedText } from "../../missionControl/context.ts";
 import { scoreMissionControlPriorities } from "../../missionControl/priority.ts";
 import { readHealth } from "../../missionControl/health.ts";
-import { readLessons, readSrcos } from "../../missionControl/srcos.ts";
+import { readLessons, readSrcos, reconnectSrcos } from "../../missionControl/srcos.ts";
 import { prioritize } from "../../missionControl/triage.ts";
 import * as IpcChannels from "../channels.ts";
 import { makeIpcMethod } from "../DesktopIpc.ts";
@@ -375,6 +375,21 @@ export const reconnectMissionControlConnector = makeIpcMethod({
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     if (!environment.isPackaged || environment.platform !== "darwin") {
       return { ok: false as const, error: "Connectors are set up in the local Screddy app." };
+    }
+    if (target.source === "srcos" || target.source === "lessons") {
+      const shell = yield* ElectronShell.ElectronShell;
+      const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
+      return yield* Effect.promise(() =>
+        reconnectSrcos(
+          environment.baseDir,
+          (url) =>
+            runPromise(shell.openExternal(url)).then((opened) => {
+              if (!opened) throw new Error("The browser did not open");
+            }),
+          // @effect-diagnostics-next-line globalDate:off
+          () => Date.now(),
+        ),
+      );
     }
     const now = yield* Clock.currentTimeMillis;
     return yield* Effect.promise(() =>
