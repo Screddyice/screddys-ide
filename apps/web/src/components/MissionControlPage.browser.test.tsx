@@ -35,11 +35,14 @@ it("defaults to Top priorities and shows the selected view beneath the Mission C
   await using screen = await render(<MissionControlPage />);
   const selector = screen.getByRole("group", { name: "Mission Control view" });
   const tab = (name: string) => selector.getByRole("button", { name, exact: true });
-  // Every view is a visible tab with the open one pressed. Connections has its own page.
-  for (const name of ["Top priorities", "Agent activity", "Jarvis"]) {
-    await expect.element(tab(name)).toBeVisible();
-  }
-  await expect.element(tab("Connections")).not.toBeInTheDocument();
+  // Both views are visible tabs with the open one pressed. Connections has its own page, and
+  // voice starts from the centre of the map, so neither is a tab.
+  expect(
+    selector
+      .getByRole("button")
+      .elements()
+      .map((tab) => tab.textContent),
+  ).toEqual(["Top priorities", "Agent activity"]);
   await expect.element(tab("Top priorities")).toHaveAttribute("aria-pressed", "true");
   const workspace = screen.getByRole("region", { name: "Mission Control", exact: true }).element();
   const title = screen.getByRole("heading", { name: "Mission Control", exact: true });
@@ -114,66 +117,6 @@ it("counts agents running outside Screddy in the Running tile and lists them", a
   await expect.element(screen.getByText("Old session")).not.toBeInTheDocument();
 });
 
-it("shows the Jarvis voice view with its panels, and says how to start when there's no assistant chat", async () => {
-  const getMissionControl = vi.fn<DesktopBridge["getMissionControl"]>().mockResolvedValue({
-    configured: true,
-    fetchedAt: null,
-    mailboxes: [],
-    items: [
-      {
-        id: "1",
-        source: "linear",
-        account: "",
-        title: "Ship the billing page",
-        detail: "",
-        url: null,
-        activity: "2026-11-30T00:00:00Z",
-        due: null,
-        urgency: "high",
-      },
-    ],
-    sources: [],
-    context: null,
-    nextCursor: null,
-  });
-  using _bridge = stubGlobal("desktopBridge", {
-    getMissionControl,
-    getMissionControlAgentActivity: async () => ({ checkedAt: null, rows: [], sources: [] }),
-    getClientSettings: async () => null,
-    getLocalEnvironmentEnabled: () => false,
-    getLocalEnvironmentBootstraps: () => [],
-    openBlurtVoice: vi.fn().mockResolvedValue({ ok: true }),
-    turnBlurtVoice: vi.fn(),
-    closeBlurtVoice: vi.fn().mockResolvedValue(undefined),
-  } satisfies Partial<DesktopBridge>);
-  await using screen = await render(<MissionControlPage />);
-  await screen
-    .getByRole("group", { name: "Mission Control view" })
-    .getByRole("button", { name: "Jarvis", exact: true })
-    .click();
-
-  const core = screen.getByRole("button", { name: "Start voice mode" });
-  await expect.element(core).toBeVisible();
-  await expect.element(core).toBeDisabled();
-  await expect
-    .element(screen.getByText("Text Screddy once to create the Texting assistant chat."))
-    .toBeVisible();
-  // The map's centre, where Blurt mode starts, carries Blurt's parrot: red feathers left of
-  // centre, where the map's own green and white never are.
-  const map = screen.getByRole("img", { name: /^Your context:/ }).element() as HTMLCanvasElement;
-  await vi.waitFor(() => {
-    const [red, green] = map
-      .getContext("2d")!
-      .getImageData(Math.round(map.width * 0.48), Math.round(map.height / 2), 1, 1).data;
-    expect(red).toBeGreaterThan(green! + 40);
-  });
-  for (const panel of ["Usage", "Agents", "Priorities", "Transcript"]) {
-    await expect.element(screen.getByRole("region", { name: panel, exact: true })).toBeVisible();
-  }
-  await expect.element(screen.getByText("Ship the billing page")).toBeVisible();
-  expect(getMissionControl).toHaveBeenCalledWith({ view: "priorities", refresh: false });
-});
-
 it("turns Blurt mode on and off in the Blurt app when you click the centre of the Context map", async () => {
   const switchBlurtMode = vi
     .fn<NonNullable<DesktopBridge["switchBlurtMode"]>>()
@@ -199,10 +142,6 @@ it("turns Blurt mode on and off in the Blurt app when you click the centre of th
   } satisfies Partial<DesktopBridge>);
   try {
     await using screen = await render(<MissionControlPage />);
-    await screen
-      .getByRole("group", { name: "Mission Control view" })
-      .getByRole("button", { name: "Jarvis", exact: true })
-      .click();
     const context = screen.getByRole("region", { name: "Your context" });
     await expect.element(context.getByText("Click the centre for Blurt mode")).toBeVisible();
 
