@@ -62,6 +62,9 @@ import {
   modelsListText,
   modelMatchText,
   fallbackModel,
+  availableAlternatives,
+  allUnavailableText,
+  asksForAnyAvailableModel,
   switchPlan,
   handoffMessage,
   switchedText,
@@ -1546,6 +1549,9 @@ describe("operator brief voice", () => {
     expect(brief).toContain("what about the second one?");
     expect(brief).toContain("Don't send filler like \"Okay, I'll look into it\"");
     expect(brief).toContain("`corpus_search`");
+    expect(brief).toContain("that text is the approval");
+    expect(brief).toContain("text me a password, key, token, or the contents of a .env");
+    expect(brief).toContain("every model is unavailable");
   });
 });
 
@@ -1690,6 +1696,33 @@ describe("switching models", () => {
     expect(fallbackModel(catalog, "grok")?.provider).toBe("claudeAgent");
     expect(fallbackModel(catalog, "claudeAgent")?.provider).toBe("grok");
     expect(fallbackModel(modelCatalog([providers[0]]), "grok")).toBeUndefined();
+  });
+
+  it("lists every other usable model, other providers first", () => {
+    expect(
+      availableAlternatives(catalog, { provider: "grok", model: "grok-4" }).map(
+        (entry) => `${entry.provider}/${entry.model}`,
+      ),
+    ).toEqual([
+      "claudeAgent/claude-sonnet-4-5",
+      "codex/gpt-5-codex",
+      "grok/grok-code-fast",
+    ]);
+    expect(allUnavailableText()).toMatch(/none of them are available/);
+  });
+
+  it("hears a request for any working model, and leaves a named model alone", () => {
+    expect(asksForAnyAvailableModel("switch it to another model that is available")).toBe(true);
+    expect(asksForAnyAvailableModel("switch to another available model")).toBe(true);
+    expect(asksForAnyAvailableModel("use a model that works")).toBe(true);
+    expect(asksForAnyAvailableModel("use claude")).toBe(false);
+    expect(asksForAnyAvailableModel("switch to cursor")).toBe(false);
+    expect(asksForAnyAvailableModel("try the other one")).toBe(false);
+    expect(
+      asksForAnyAvailableModel("switch", "Opus 5.5 isn't available in Screddy right now."),
+    ).toBe(true);
+    expect(asksForAnyAvailableModel("switch", "You're on Grok 4.")).toBe(false);
+    expect(asksForAnyAvailableModel("switch", allUnavailableText())).toBe(false);
   });
 
   it("lists the new commands in help", () => {
