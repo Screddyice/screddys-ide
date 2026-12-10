@@ -266,6 +266,8 @@ export interface BackendInstanceSpec {
   readonly onStateDirOwned?: () => Effect.Effect<void>;
   /** Fires on each repeated crash or readiness timeout until the backend becomes ready. */
   readonly onStartupFailure?: (failure: BackendStartupFailure) => Effect.Effect<void>;
+  /** Tests use a short budget so a full three-minute probe does not run on the clock. */
+  readonly readinessTimeout?: Duration.Duration;
 }
 
 interface ActiveBackendRun {
@@ -949,6 +951,9 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
 
         const program = runBackendProcess({
           ...config.value,
+          ...(spec.readinessTimeout === undefined
+            ? {}
+            : { readinessTimeout: spec.readinessTimeout }),
           desktopTelemetryStream: desktopTelemetryPublisher.encoded,
           desktopBrowserStream: desktopBrowserHost.events,
           onDesktopBrowserCommand: desktopBrowserHost.handleCommandLine,
