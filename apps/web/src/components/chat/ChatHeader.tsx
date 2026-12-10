@@ -50,6 +50,8 @@ import { AppearanceToggleButton } from "./AppearanceToggleButton";
 import { SplitContext, SplitThreadButton } from "./SplitThreadButton";
 import { PrimarySplitPaneMoveContext, SplitPaneMoveHandle } from "./SplitPaneMoveHandle";
 import { GuestShareIndicator } from "./GuestShareControls";
+import { useQuietThreadProjection } from "../../state/entities";
+import { runningAgents, runningAgentsLabel } from "./runningAgents";
 
 interface ChatHeaderProps {
   activeThreadEnvironmentId: EnvironmentId;
@@ -57,6 +59,7 @@ interface ChatHeaderProps {
   activeThreadTitle: string;
   activeThreadLinkOrigin?: string | null | undefined;
   activeThreadTotalTokens?: number | undefined;
+  activeThreadRunning: boolean;
   isServerThread: boolean;
   activeProject: EnvironmentProject | null;
   parentThreadLink: { threadId: ThreadId; title: string } | null;
@@ -95,12 +98,43 @@ function ThreadTokenTotal({ tokens }: { readonly tokens: number }) {
   );
 }
 
+function ThreadRunningAgents(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly threadRunning: boolean;
+}) {
+  const subagents = useQuietThreadProjection(props.threadRef)?.projection.subagents ?? [];
+  const agents = runningAgents({ threadRunning: props.threadRunning, subagents });
+  const label = runningAgentsLabel(agents);
+  if (label === null) return null;
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<Badge variant="info" size="sm" className="shrink-0" />}>
+        {label}
+      </TooltipTrigger>
+      <TooltipPopup side="top">
+        {agents.threadRunning ? <p>This thread's agent is working.</p> : null}
+        {agents.subagents.length > 0 ? (
+          <>
+            <p>Subagents running now:</p>
+            <ul className="list-disc ps-4">
+              {agents.subagents.map((agent) => (
+                <li key={agent.id}>{agent.name}</li>
+              ))}
+            </ul>
+          </>
+        ) : null}
+      </TooltipPopup>
+    </Tooltip>
+  );
+}
+
 export const ChatHeader = memo(function ChatHeader({
   activeThreadEnvironmentId,
   activeThreadId,
   activeThreadTitle,
   activeThreadLinkOrigin,
   activeThreadTotalTokens,
+  activeThreadRunning,
   isServerThread,
   activeProject,
   parentThreadLink,
@@ -457,6 +491,9 @@ export const ChatHeader = memo(function ChatHeader({
                 Started by an agent on {activeThreadLinkOrigin} through a linked environment.
               </TooltipPopup>
             </Tooltip>
+          ) : null}
+          {renamingTitle === null ? (
+            <ThreadRunningAgents threadRef={activeThreadRef} threadRunning={activeThreadRunning} />
           ) : null}
           {renamingTitle === null && activeThreadTotalTokens ? (
             <ThreadTokenTotal tokens={activeThreadTotalTokens} />
