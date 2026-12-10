@@ -11,7 +11,12 @@ export interface ModelPickerProvider {
   readonly installed?: boolean;
   readonly status?: string;
   readonly availability?: string;
-  readonly models: ReadonlyArray<{ readonly slug: string; readonly isDefault?: boolean }>;
+  /** A usage limit is spent, so another account takes the swap. */
+  readonly outOfUsage?: boolean | undefined;
+  readonly models: ReadonlyArray<{
+    readonly slug: string;
+    readonly isDefault?: boolean | undefined;
+  }>;
 }
 
 function canReplaceWith(provider: ModelPickerProvider): boolean {
@@ -21,6 +26,7 @@ function canReplaceWith(provider: ModelPickerProvider): boolean {
     provider.availability !== "unavailable" &&
     provider.status !== "error" &&
     provider.status !== "disabled" &&
+    provider.outOfUsage !== true &&
     !isRetiredModelPickerDriver(provider.driver)
   );
 }
@@ -62,5 +68,10 @@ export function replaceRetiredModelSelection<
     ? isRetiredModelPickerDriver(current.driver)
     : selection.instanceId === RETIRED_MODEL_PICKER_DRIVER;
   if (!retired) return selection;
-  return retiredModelReplacement(providers ?? []) ?? selection;
+  const replacement = retiredModelReplacement(providers ?? []);
+  if (!replacement) return selection;
+  const target = providers?.find((provider) => provider.instanceId === replacement.instanceId);
+  return target?.models.some((entry) => entry.slug === selection.model)
+    ? { instanceId: replacement.instanceId, model: selection.model }
+    : replacement;
 }

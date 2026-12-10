@@ -297,6 +297,7 @@ The first pane's thread chooser sits in that pane's own header. The eye button b
 ## Keep a chat going when a model runs out
 
 A new chat always starts on the default model from **Settings → Threads** (or the project's own default), even if the chat you were in, or an unsent draft, used another model. You can still pick a different model in the composer before sending.
+If your default model is on the retired Grok provider, new chats run that same model through Cursor when Cursor offers it (for example Cursor · Grok 4.7), and Cursor Auto otherwise, so the first message and the composer agree and no model handoff is queued.
 
 Set **Fallback model** in **Settings → Threads** on the Mac that runs your providers. When a chat's model hits its usage limit mid-conversation, the same chat now moves to the fallback model, carries the conversation over, and continues, instead of waiting days for the limit to reset. The switch happens on the Mac, so the iPhone app and every other connected device see it in the same chat with no update of their own.
 
