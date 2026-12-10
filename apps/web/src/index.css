@@ -1611,6 +1611,38 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   box-shadow: 0 1px 3px rgb(15 23 42 / 0.18);
 }
 
+/* A banner change: the content slides in from the side it was swiped from. Only transform and
+   opacity animate; the card behind keeps its frosted backdrop still, which is costly to repaint. */
+
+.mission-control-insight-card[data-motion] .mission-control-insight-slide {
+  animation: mission-control-insight-slide 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.mission-control-insight-card[data-motion="next"] {
+  --mission-control-insight-from: 24px;
+}
+
+.mission-control-insight-card[data-motion="previous"] {
+  --mission-control-insight-from: -24px;
+}
+
+@keyframes mission-control-insight-slide {
+  from {
+    opacity: 0;
+    transform: translate3d(var(--mission-control-insight-from), 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mission-control-insight-card[data-motion] .mission-control-insight-slide {
+    animation: none;
+  }
+}
+
 .mission-control-on-scene {
   text-shadow:
     0 1px 2px rgb(0 0 0 / 0.85),

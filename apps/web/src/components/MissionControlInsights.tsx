@@ -8,7 +8,7 @@ import {
   ScanSearchIcon,
 } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
-import { type Dispatch, type SetStateAction, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { serverEnvironment } from "~/state/server";
 import { usePrimaryEnvironmentId } from "~/state/environments";
@@ -89,7 +89,7 @@ function useInsights() {
 }
 
 /** Two-finger horizontal trackpad swipes over the card step through it, one card per swipe. */
-function useCardSwipe(count: number, setIndex: Dispatch<SetStateAction<number>>) {
+function useCardSwipe(count: number, onStep: (step: number) => void) {
   const ref = useRef<HTMLElement>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- React's wheel listener is passive, so only a native one can stop the page scrolling sideways
   useEffect(() => {
@@ -103,7 +103,7 @@ function useCardSwipe(count: number, setIndex: Dispatch<SetStateAction<number>>)
       const next = cardSwipe(state, event.deltaX, event.deltaY);
       state = next.state;
       const { step } = next;
-      if (step !== 0) setIndex((value) => value + step);
+      if (step !== 0) onStep(step);
       window.clearTimeout(end);
       end = window.setTimeout(() => {
         state = CARD_SWIPE_START;
@@ -114,18 +114,22 @@ function useCardSwipe(count: number, setIndex: Dispatch<SetStateAction<number>>)
       element.removeEventListener("wheel", onWheel);
       window.clearTimeout(end);
     };
-  }, [count, setIndex]);
+  }, [count, onStep]);
   return ref;
 }
 
 /** The newest thing from each connection, one card at a time; swipe or press Next to move on. */
 export function MissionControlInsights() {
   const insights = useInsights();
-  const [index, setIndex] = useState(0);
+  // `direction` is 0 until the first move, so the card does not animate when the page opens.
+  const [{ index, direction }, setView] = useState({ index: 0, direction: 0 });
+  const step = (by: number) =>
+    setView((view) => ({ index: view.index + by, direction: Math.sign(by) }));
   const count = insights.length;
-  const swipeRef = useCardSwipe(count, setIndex);
+  const swipeRef = useCardSwipe(count, step);
   if (count === 0) return null;
   const position = ((index % count) + count) % count;
+  const motion = direction === 0 ? undefined : direction > 0 ? "next" : "previous";
   const insight = insights[position]!;
   const Icon = icons[insight.source];
   const url = insight.url;
@@ -138,16 +142,22 @@ export function MissionControlInsights() {
           className="absolute inset-x-6 bottom-0 h-6 rounded-2xl border border-border bg-card/70"
         />
       )}
-      <div className="relative flex items-center gap-3 rounded-2xl border border-border bg-card py-2.5 pr-2 pl-3">
-        <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-muted">
+      <div
+        data-motion={motion}
+        className="mission-control-insight-card relative flex items-center gap-3 rounded-2xl border border-border bg-card py-2.5 pr-2 pl-3"
+      >
+        <span
+          key={`icon:${index}`}
+          className="mission-control-insight-slide flex size-9 shrink-0 items-center justify-center rounded-xl bg-muted"
+        >
           <Icon aria-hidden="true" className="size-4.5 text-foreground" />
         </span>
         <button
           type="button"
-          key={insight.id}
+          key={`text:${index}`}
           disabled={!url}
           onClick={() => url && void window.desktopBridge?.openExternal(url)}
-          className="min-w-0 flex-1 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          className="mission-control-insight-slide min-w-0 flex-1 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
           <span className="block truncate text-xs text-muted-foreground">
             {insight.from}
@@ -162,7 +172,7 @@ export function MissionControlInsights() {
             variant="ghost"
             size="icon-sm"
             aria-label={`Next, ${position + 1} of ${count}`}
-            onClick={() => setIndex((value) => value + 1)}
+            onClick={() => step(1)}
           >
             <ChevronRightIcon />
           </Button>
