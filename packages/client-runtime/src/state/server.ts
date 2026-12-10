@@ -1224,6 +1224,11 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverPrepareTriage,
       concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
     }),
+    writeMissionControlInsights: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:write-mission-control-insights",
+      tag: WS_METHODS.serverWriteMissionControlInsights,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
     databaseStorage,
     databaseCompactionRecommendations,
     reclaimDatabaseSpace: createEnvironmentRpcCommand(runtime, {

@@ -1,4 +1,4 @@
-import type { MissionControlItem } from "@t3tools/contracts";
+import type { MissionControlInsightsInput, MissionControlItem } from "@t3tools/contracts";
 
 const insightSourceLabels = {
   email: "Email",
@@ -14,7 +14,8 @@ const insightSourceLabels = {
 
 export interface MissionControlInsight {
   readonly id: string;
-  readonly source: MissionControlItem["source"];
+  /** "ai" marks a line the text-generation model wrote from the other items. */
+  readonly source: MissionControlItem["source"] | "ai";
   readonly from: string;
   readonly title: string;
   readonly detail: string;
@@ -81,4 +82,40 @@ export function cardSwipe(
   const travel = state.travel + deltaX;
   if (Math.abs(travel) < CARD_SWIPE_DISTANCE) return { state: { travel, spent: false }, step: 0 };
   return { state: { travel: 0, spent: true }, step: travel > 0 ? 1 : -1 };
+}
+
+const MAX_MODEL_ITEMS = 60;
+const clip = (text: string, max: number) => (text.length > max ? text.slice(0, max) : text);
+
+/** The past week's items, newest first, trimmed to what the insights endpoint accepts. */
+export function missionControlInsightsInput(
+  items: readonly MissionControlItem[],
+  nowMs: number,
+): MissionControlInsightsInput {
+  const recent = items
+    .map((item) => ({ item, at: Date.parse(item.activity) }))
+    .filter(({ at }) => Number.isFinite(at) && at <= nowMs + 60_000 && nowMs - at <= WINDOW_MS)
+    .toSorted((a, b) => b.at - a.at)
+    .slice(0, MAX_MODEL_ITEMS);
+  return {
+    items: recent.map(({ item }) => ({
+      source: item.source,
+      title: clip(item.title, 300),
+      detail: clip(item.detail, 300),
+      at: item.activity,
+    })),
+  };
+}
+
+/** The model's lines as cards, shown ahead of the latest-item cards. */
+export function aiInsightCards(lines: readonly string[], at: string): MissionControlInsight[] {
+  return lines.map((line, index) => ({
+    id: `ai-${index}`,
+    source: "ai",
+    from: "Insight",
+    title: line,
+    detail: "",
+    url: null,
+    at,
+  }));
 }

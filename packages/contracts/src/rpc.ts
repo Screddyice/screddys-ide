@@ -149,7 +149,12 @@ import {
   VcsStatusSubscriptionInput,
   VcsStatusResult,
   VcsStatusStreamEvent,
+  TextGenerationError,
 } from "./git.ts";
+import {
+  MissionControlInsightsInput,
+  MissionControlInsightsResult,
+} from "./missionControlInsights.ts";
 import {
   ReviewBranchCommitsInput,
   ReviewBranchCommitsResult,
@@ -545,6 +550,7 @@ export const WS_METHODS = {
   serverCheckOtlpEndpoint: "server.checkOtlpEndpoint",
   serverListTextGeneratorModels: "server.listTextGeneratorModels",
   serverPrepareTriage: "server.prepareTriage",
+  serverWriteMissionControlInsights: "server.writeMissionControlInsights",
   serverSignalProcess: "server.signalProcess",
   serverReportClientActivity: "server.reportClientActivity",
   serverGetUsageSummary: "server.getUsageSummary",
@@ -991,6 +997,15 @@ const WsServerListTextGeneratorModelsRpc = Rpc.make(WS_METHODS.serverListTextGen
   success: ListTextGeneratorModelsResult,
   error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
 });
+
+const WsServerWriteMissionControlInsightsRpc = Rpc.make(
+  WS_METHODS.serverWriteMissionControlInsights,
+  {
+    payload: MissionControlInsightsInput,
+    success: MissionControlInsightsResult,
+    error: Schema.Union([TextGenerationError, EnvironmentAuthorizationError]),
+  },
+);
 
 const WsServerPrepareTriageRpc = Rpc.make(WS_METHODS.serverPrepareTriage, {
   payload: ServerPrepareTriageInput,
@@ -2146,6 +2161,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerCheckOtlpEndpointRpc,
   WsServerListTextGeneratorModelsRpc,
   WsServerPrepareTriageRpc,
+  WsServerWriteMissionControlInsightsRpc,
   WsServerGetUsageSummaryRpc,
   WsServerRefreshUsageRatesRpc,
   WsServerGetSwarmSnapshotRpc,

@@ -82,6 +82,7 @@ import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrid
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as McpHttpServer from "./mcp/McpHttpServer.ts";
 import * as FollowUpDraft from "./selfPrompt/FollowUpDraft.ts";
+import * as MissionControlInsights from "./missionControl/MissionControlInsights.ts";
 import * as SelfPromptJudge from "./selfPrompt/SelfPromptJudge.ts";
 import * as PeerForwarding from "./peer/PeerForwarding.ts";
 import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
@@ -701,6 +702,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   // drafting model comes from layerGit's TextGeneration and the settings below.
   Layer.provideMerge(SelfPromptJudge.layer),
   Layer.provideMerge(FollowUpDraft.layer),
+  Layer.provideMerge(MissionControlInsights.layer),
   Layer.provideMerge(RuntimeLayer.layerEventInfrastructure),
   Layer.provideMerge(Layer.merge(ProjectStore.layer, ThreadSearch.layer)),
   Layer.provideMerge(SecretResolver.layer),

@@ -1,4 +1,3 @@
-import type { MissionControlItem } from "@t3tools/contracts";
 import {
   ChevronRightIcon,
   DatabaseIcon,
@@ -9,15 +8,23 @@ import {
   MailIcon,
   MessageSquareIcon,
   OrbitIcon,
+  ScanSearchIcon,
   SquareKanbanIcon,
 } from "lucide-react";
+import { useAtomValue } from "@effect/atom-react";
 import { type Dispatch, type SetStateAction, useEffect, useRef, useState } from "react";
+
+import { serverEnvironment } from "~/state/server";
+import { usePrimaryEnvironmentId } from "~/state/environments";
+import { useAtomCommand } from "~/state/use-atom-command";
 
 import { formatRelativeTimeLabel } from "../timestampFormat";
 import {
   CARD_SWIPE_START,
+  aiInsightCards,
   cardSwipe,
   missionControlInsights,
+  missionControlInsightsInput,
   type MissionControlInsight,
 } from "./MissionControlInsights.logic";
 import { Button } from "./ui/button";
@@ -32,30 +39,56 @@ const icons = {
   context: FileTextIcon,
   lessons: LightbulbIcon,
   health: HeartPulseIcon,
-} satisfies Record<MissionControlItem["source"], unknown>;
+  ai: ScanSearchIcon,
+} satisfies Record<MissionControlInsight["source"], unknown>;
 
 // A gesture has ended once its scroll events stop for this long.
 const SWIPE_END_MS = 180;
 
+// One model call per feed snapshot: reopening Mission Control reuses the lines it already wrote.
+const writtenByFeed = new Map<string, Promise<readonly string[]>>();
+
 function useInsights() {
   const bridge = typeof window === "undefined" ? undefined : window.desktopBridge;
-  const [insights, setInsights] = useState<readonly MissionControlInsight[]>([]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the desktop's cached feed once and drops the answer after unmount
+  const environmentId = usePrimaryEnvironmentId();
+  const canWrite =
+    useAtomValue(serverEnvironment.writeMissionControlInsights.permissionAtom(environmentId)) &&
+    environmentId !== null;
+  const write = useAtomCommand(serverEnvironment.writeMissionControlInsights, {
+    reportFailure: false,
+  });
+  const [latest, setLatest] = useState<readonly MissionControlInsight[]>([]);
+  const [written, setWritten] = useState<readonly MissionControlInsight[]>([]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the desktop's cached feed, asks the model about it once per snapshot, and drops answers after unmount
   useEffect(() => {
     if (!bridge?.getMissionControl) return;
     let active = true;
     void bridge.getMissionControl({ view: "priorities", refresh: false }).then(
       (data) => {
         const now = Date.parse(data.fetchedAt ?? "") || Date.now();
-        if (active) setInsights(missionControlInsights(data.items, now));
+        if (!active) return;
+        setLatest(missionControlInsights(data.items, now));
+        const input = missionControlInsightsInput(data.items, now);
+        if (!canWrite || input.items.length === 0) return;
+        const key = `${environmentId}\u0000${data.fetchedAt ?? ""}`;
+        let lines = writtenByFeed.get(key);
+        if (!lines) {
+          lines = write({ environmentId, input }).then((result) =>
+            result._tag === "Success" ? result.value.insights : [],
+          );
+          writtenByFeed.set(key, lines);
+        }
+        void lines.then((value) => {
+          if (active) setWritten(aiInsightCards(value, new Date(now).toISOString()));
+        });
       },
       () => {},
     );
     return () => {
       active = false;
     };
-  }, [bridge]);
-  return insights;
+  }, [bridge, canWrite, environmentId, write]);
+  return written.length > 0 ? [...written, ...latest] : latest;
 }
 
 /** Two-finger horizontal trackpad swipes over the card step through it, one card per swipe. */

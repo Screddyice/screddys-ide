@@ -5,6 +5,7 @@ import {
   CARD_SWIPE_START,
   cardSwipe,
   missionControlInsights,
+  missionControlInsightsInput,
 } from "./MissionControlInsights.logic.ts";
 
 const NOW = Date.parse("2026-12-07T20:00:00Z");
@@ -92,5 +93,28 @@ describe("cardSwipe", () => {
         [30, 70],
       ]),
     ).toEqual([]);
+  });
+});
+
+describe("missionControlInsightsInput", () => {
+  it("sends the past week's items newest first, trimmed, and leaves out old, undated and future ones", () => {
+    const long = {
+      ...item("long", "email", "TMN", "2026-12-07T18:00:00Z"),
+      title: "t".repeat(400),
+    };
+    const input = missionControlInsightsInput(
+      [
+        item("older", "slack", "Slack", "2026-12-05T10:00:00Z"),
+        long,
+        item("last month", "linear", "Linear", "2026-11-01T10:00:00Z"),
+        item("no date", "nebos", "NEBOS", ""),
+        item("from the future", "tasks", "Personal", "2026-12-08T20:00:00Z"),
+      ],
+      NOW,
+    );
+    expect(input.items.map((entry) => [entry.source, entry.title.length])).toEqual([
+      ["email", 300],
+      ["slack", 5],
+    ]);
   });
 });
