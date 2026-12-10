@@ -1,0 +1,143 @@
+import type { MissionControlItem } from "@t3tools/contracts";
+import {
+  ChevronRightIcon,
+  DatabaseIcon,
+  FileTextIcon,
+  HeartPulseIcon,
+  LightbulbIcon,
+  ListChecksIcon,
+  MailIcon,
+  MessageSquareIcon,
+  OrbitIcon,
+  SquareKanbanIcon,
+} from "lucide-react";
+import { type Dispatch, type SetStateAction, useEffect, useRef, useState } from "react";
+
+import { formatRelativeTimeLabel } from "../timestampFormat";
+import {
+  CARD_SWIPE_START,
+  cardSwipe,
+  missionControlInsights,
+  type MissionControlInsight,
+} from "./MissionControlInsights.logic";
+import { Button } from "./ui/button";
+
+const icons = {
+  email: MailIcon,
+  slack: MessageSquareIcon,
+  linear: SquareKanbanIcon,
+  nebos: OrbitIcon,
+  srcos: DatabaseIcon,
+  tasks: ListChecksIcon,
+  context: FileTextIcon,
+  lessons: LightbulbIcon,
+  health: HeartPulseIcon,
+} satisfies Record<MissionControlItem["source"], unknown>;
+
+// A gesture has ended once its scroll events stop for this long.
+const SWIPE_END_MS = 180;
+
+function useInsights() {
+  const bridge = typeof window === "undefined" ? undefined : window.desktopBridge;
+  const [insights, setInsights] = useState<readonly MissionControlInsight[]>([]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the desktop's cached feed once and drops the answer after unmount
+  useEffect(() => {
+    if (!bridge?.getMissionControl) return;
+    let active = true;
+    void bridge.getMissionControl({ view: "priorities", refresh: false }).then(
+      (data) => {
+        const now = Date.parse(data.fetchedAt ?? "") || Date.now();
+        if (active) setInsights(missionControlInsights(data.items, now));
+      },
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, [bridge]);
+  return insights;
+}
+
+/** Two-finger horizontal trackpad swipes over the card step through it, one card per swipe. */
+function useCardSwipe(count: number, setIndex: Dispatch<SetStateAction<number>>) {
+  const ref = useRef<HTMLElement>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- React's wheel listener is passive, so only a native one can stop the page scrolling sideways
+  useEffect(() => {
+    const element = ref.current;
+    if (!element || count < 2) return;
+    let state = CARD_SWIPE_START;
+    let end: number | undefined;
+    const onWheel = (event: WheelEvent) => {
+      if (Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;
+      event.preventDefault();
+      const next = cardSwipe(state, event.deltaX, event.deltaY);
+      state = next.state;
+      const { step } = next;
+      if (step !== 0) setIndex((value) => value + step);
+      window.clearTimeout(end);
+      end = window.setTimeout(() => {
+        state = CARD_SWIPE_START;
+      }, SWIPE_END_MS);
+    };
+    element.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      element.removeEventListener("wheel", onWheel);
+      window.clearTimeout(end);
+    };
+  }, [count, setIndex]);
+  return ref;
+}
+
+/** The newest thing from each connection, one card at a time; swipe or press Next to move on. */
+export function MissionControlInsights() {
+  const insights = useInsights();
+  const [index, setIndex] = useState(0);
+  const count = insights.length;
+  const swipeRef = useCardSwipe(count, setIndex);
+  if (count === 0) return null;
+  const position = ((index % count) + count) % count;
+  const insight = insights[position]!;
+  const Icon = icons[insight.source];
+  const url = insight.url;
+  const time = formatRelativeTimeLabel(insight.at);
+  return (
+    <section ref={swipeRef} aria-label="Latest from your connections" className="relative pb-2">
+      {count > 1 && (
+        <div
+          aria-hidden="true"
+          className="absolute inset-x-6 bottom-0 h-6 rounded-2xl border border-border bg-card/70"
+        />
+      )}
+      <div className="relative flex items-center gap-3 rounded-2xl border border-border bg-card py-2.5 pr-2 pl-3">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-muted">
+          <Icon aria-hidden="true" className="size-4.5 text-foreground" />
+        </span>
+        <button
+          type="button"
+          key={insight.id}
+          disabled={!url}
+          onClick={() => url && void window.desktopBridge?.openExternal(url)}
+          className="min-w-0 flex-1 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <span className="block truncate text-xs text-muted-foreground">
+            {insight.from}
+            {time && ` · ${time}`}
+          </span>
+          <span className="block truncate text-sm font-medium text-foreground" dir="auto">
+            {insight.title}
+          </span>
+        </button>
+        {count > 1 && (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={`Next, ${position + 1} of ${count}`}
+            onClick={() => setIndex((value) => value + 1)}
+          >
+            <ChevronRightIcon />
+          </Button>
+        )}
+      </div>
+    </section>
+  );
+}
