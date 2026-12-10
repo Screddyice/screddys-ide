@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 
 import { cn } from "~/lib/utils";
 
+import { MissionControlDeviceTransfer } from "./MissionControlDeviceTransfer";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 
@@ -252,6 +253,7 @@ export function MissionControlConnectors() {
       </div>
       {connectors ? (
         <ul className="divide-y divide-border rounded-lg border border-border">
+          <MissionControlDeviceTransfer />
           {connectors.map((connector) => {
             const id = `${connector.source}:${connector.account}`;
             return (
