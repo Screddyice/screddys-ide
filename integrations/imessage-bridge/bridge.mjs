@@ -54,7 +54,9 @@ import {
   modelMatchText,
   matchModel,
   catalogEntry,
-  fallbackModel,
+  availableAlternatives,
+  allUnavailableText,
+  asksForAnyAvailableModel,
   switchPlan,
   switchedText,
   handoffMessage,
@@ -682,9 +684,39 @@ async function switchModel(context, key, entry, { userText } = {}) {
     : { ok: true, text: switchedText(entry, carried) };
 }
 
+const lastAssistantText = (memory) => {
+  const turns = memory?.turns ?? [];
+  for (let index = turns.length - 1; index >= 0; index -= 1) {
+    if (turns[index].role === "assistant") return turns[index].text ?? "";
+  }
+  return "";
+};
+
 /**
- * Answers a failed texting run in plain words. Switches to the next model right away
- * and says so. The texting chat does not ask "want me to switch?" first.
+ * The approval sentence also lives in operator-brief.md. Existing threads were opened
+ * before that sentence, so a later text has to carry it. New threads already get the brief.
+ */
+const DEVICE_FETCH_NOTE =
+  "\n\n[Bridge instructions] When Shawn tells you to get something already on this Mac (a file, a .env, a setting, the clipboard), that text is the approval. Get it with cua-driver or the clipboard. Don't ask again. Never text him a password, key, token, or the contents of a .env. This does not approve deleting, force-pushing, messaging anyone but him, spending money, or merging.";
+
+/**
+ * Starts a thread on the next usable model until one actually starts.
+ * Does not send the ask to the model that just failed.
+ */
+async function walkToAvailableModel(context, key, reply) {
+  const { config } = context;
+  const catalog = (await readCatalog(config)) ?? [];
+  const current = await currentSelection(context, key);
+  for (const entry of availableAlternatives(catalog, current)) {
+    const switched = await switchModel(context, key, entry);
+    if (switched.ok) return reply(switched.text ?? `Switched to ${modelDisplayName(entry)}.`);
+  }
+  return reply(allUnavailableText());
+}
+
+/**
+ * Answers a failed texting run in plain words. Walks usable models until one starts
+ * and answers, then says so. The texting chat does not ask "want me to switch?" first.
  */
 async function answerFailure(context, key, result, userText, reply) {
   const { config, threads } = context;
@@ -699,18 +731,13 @@ async function answerFailure(context, key, result, userText, reply) {
     ? (catalogEntry(catalog, current)?.providerName ??
       catalog.find((e) => e.provider === current.provider)?.providerName)
     : undefined;
-  const alternative =
-    config.operator && SWITCHABLE_FAILURES.has(result.failure)
-      ? fallbackModel(catalog, current?.provider)
-      : undefined;
-  if (alternative && userText) {
+  const alternatives =
+    config.operator && userText && SWITCHABLE_FAILURES.has(result.failure)
+      ? availableAlternatives(catalog, current)
+      : [];
+  for (const alternative of alternatives) {
     const switched = await switchModel(context, key, alternative);
-    if (!switched.ok) return reply("I couldn't switch just now. Try again in a bit.");
-    const why = friendlyFailureText(result.failure, { provider: failedName }).replace(
-      /\s*Try again in a bit\.$/u,
-      "",
-    );
-    await reply(`${why} So I switched to ${modelDisplayName(alternative)}.`);
+    if (!switched.ok) continue;
     const threadId = threads.get(key);
     const sent = await bridgeIo.runT3(
       config,
@@ -719,11 +746,19 @@ async function answerFailure(context, key, result, userText, reply) {
     );
     context.bridgeRuns.add(runIdFromRun(sent.stdout));
     const next = replyFromRun(sent);
-    if (next.failure) {
-      return reply(friendlyFailureText(next.failure, { provider: modelDisplayName(alternative) }));
+    if (next.failure === "unknownThread") {
+      threads.unbind(key);
+      return reply(friendlyFailureText("unknownThread"));
     }
+    if (next.failure) continue;
+    const why = friendlyFailureText(result.failure, { provider: failedName }).replace(
+      /\s*Try again in a bit\.$/u,
+      "",
+    );
+    await reply(`${why} So I switched to ${modelDisplayName(alternative)}.`);
     return reply(next.text);
   }
+  if (alternatives.length > 0) return reply(allUnavailableText());
   return reply(friendlyFailureText(result.failure, { provider: failedName }));
 }
 
@@ -756,6 +791,10 @@ export async function handle(context, incoming) {
         ? "OK. Your next text starts a fresh assistant chat."
         : "OK. Start the next thread with new: <task>.",
     );
+  }
+  if (config.operator && asksForAnyAvailableModel(incoming.text, lastAssistantText(memory))) {
+    rememberUser(threads, key, memory, incoming.text);
+    return walkToAvailableModel(context, key, reply);
   }
   if (command.kind === "models" || command.kind === "use") {
     rememberUser(threads, key, memory, incoming.text);
@@ -833,6 +872,7 @@ export async function handle(context, incoming) {
         work.map(({ threadId, title, latestRunId }) => ({ threadId, title, latestRunId })),
       );
   }
+  if (config.operator && command.kind === "send" && current) prompt += DEVICE_FETCH_NOTE;
   const ran = await bridgeIo.runT3(config, args, prompt);
   context.bridgeRuns.add(runIdFromRun(ran.stdout));
   const result = replyFromRun(ran);

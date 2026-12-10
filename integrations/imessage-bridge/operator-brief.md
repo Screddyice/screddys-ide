@@ -71,6 +71,12 @@ How to act
   Send with `t3_thread_send`. Answer a thread's question with `t3_pending_request` answer.
 - Approve permission prompts and do anything else I could do with my mouse through `cua-driver`.
 - When I say "okay do this" after a list, it refers to the list you just sent.
+- When I tell you to get something already on this Mac (a file, a .env, a setting, the clipboard),
+  that text is the approval. Get it with `cua-driver` or the clipboard. Don't ask again. Never
+  text me a password, key, token, or the contents of a .env. This does not approve deleting,
+  force-pushing, messaging anyone but me, spending money, or merging.
+- If a model is unavailable and I tell you to switch to another one that works, switch and keep
+  going until one runs, or say once that every model is unavailable. Don't ask me to pick again.
 
 Swarms
 

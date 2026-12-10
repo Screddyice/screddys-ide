@@ -353,6 +353,43 @@ export function parseCommand(text) {
   return { kind: "send", message: text.trim() };
 }
 
+const NAMED_MODEL = /\b(?:claude|opus|sonnet|grok|cursor|codex|gpt|haiku|gemini|devin)\b/iu;
+const ANY_MODEL_LOOSE = /\b(?:another|different|whatever|whichever|any other|something else)\b/iu;
+
+/**
+ * True when a text asks to leave the current model for whichever one can actually run.
+ * A named model ("use claude") stays a normal switch. A follow-up of "switch" counts
+ * only after the assistant just said a model was unavailable, and not after we already
+ * reported that every model failed.
+ */
+export function asksForAnyAvailableModel(text, previousAssistantText = "") {
+  const raw = String(text ?? "")
+    .trim()
+    .replace(/[?.!]+$/u, "");
+  const prior = String(previousAssistantText ?? "");
+  if (!raw || raw.length > 200) return false;
+  if (/every model|none of them (?:is|are) available/iu.test(prior)) return false;
+  if (NAMED_MODEL.test(raw) && !ANY_MODEL_LOOSE.test(raw)) return false;
+  const asksToChange = /\b(?:switch|change|move|swap|use|try|pick|find)\b/iu.test(raw);
+  const namesAModel = /\b(?:models?|providers?)\b/iu.test(raw);
+  const leavesTheChoiceOpen =
+    /\b(?:another|different|whatever|whichever|any|available|works|working)\b/iu.test(raw);
+  if (asksToChange && namesAModel && leavesTheChoiceOpen) return true;
+  if (
+    asksToChange &&
+    /\b(?:another|different|whatever|whichever|any)\b/iu.test(raw) &&
+    /\b(?:available|works|working)\b/iu.test(raw)
+  ) {
+    return true;
+  }
+  if (!/\b(?:unavailable|isn't available|is not available|not available)\b/iu.test(prior)) {
+    return false;
+  }
+  return /^(?:please\s+)?(?:just\s+)?(?:switch(?:\s+it)?|try another|use another|another one|a different one|different model)(?:\s+please)?$/iu.test(
+    raw,
+  );
+}
+
 export const OPERATOR_TITLE = "Texting assistant";
 export const WORKING_NOTICE = "Okay, I'll look into it. Give me a min.";
 
@@ -1689,6 +1726,34 @@ const orList = (items) =>
 /** The best other provider to offer after `provider` failed: the first usable one in catalog order. */
 export function fallbackModel(catalog, provider) {
   return catalog.find((entry) => entry.usable && entry.provider !== provider);
+}
+
+/**
+ * Usable models to try after `current` failed, or after Shawn asked for any other model.
+ * Other providers come first, one model each, in catalog order. Other models on the same
+ * provider come after that. The model he is already on is left out.
+ */
+export function availableAlternatives(catalog, current) {
+  const usable = (catalog ?? []).filter((entry) => entry.usable);
+  const rest = usable.filter(
+    (entry) =>
+      !(current && entry.provider === current.provider && entry.model === current.model),
+  );
+  const seen = new Set();
+  const otherProviders = [];
+  for (const entry of rest) {
+    if (current && entry.provider === current.provider) continue;
+    if (seen.has(entry.provider)) continue;
+    seen.add(entry.provider);
+    otherProviders.push(entry);
+  }
+  const sameProvider = rest.filter((entry) => current && entry.provider === current.provider);
+  return [...otherProviders, ...sameProvider];
+}
+
+/** One plain sentence when every model we could try failed to start. */
+export function allUnavailableText() {
+  return "I tried the models Screddy lists, and none of them are available right now.";
 }
 
 /** A switch is a new thread unless only the model changes on the same provider. */

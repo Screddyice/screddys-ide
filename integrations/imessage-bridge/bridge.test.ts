@@ -35,7 +35,17 @@ const providers = [
 const chat = "any;-;+15555550123";
 
 /** A bridge wired to a fake t3 CLI and a fake BlueBubbles; nothing leaves the process. */
-function setup({ threads, sendFails }: { threads: object[]; sendFails?: string }) {
+function setup({
+  threads,
+  sendFails,
+  failProviders = [],
+  extraProviders = [],
+}: {
+  threads: object[];
+  sendFails?: string;
+  failProviders?: string[];
+  extraProviders?: object[];
+}) {
   const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "imessage-bridge-test-"));
   const config = loadConfig(
     {
@@ -55,8 +65,14 @@ function setup({ threads, sendFails }: { threads: object[]; sendFails?: string }
   bridgeIo.runT3 = async (_config: unknown, args: string[], stdin?: string) => {
     calls.push({ args, stdin });
     const [, verb] = args;
-    if (verb === "models") return json(providers);
+    if (verb === "models") return json([...providers, ...extraProviders]);
     if (verb === "list") return json(threads);
+    if (verb === "configure" || verb === "start") {
+      const provider = args[args.indexOf("--provider") + 1];
+      if (failProviders.includes(provider)) {
+        return { code: 1, stdout: "", stderr: `Provider ${provider} is unavailable\n` };
+      }
+    }
     if (verb === "configure") return json({ ok: true });
     if (verb === "send" && sendFails && args[2] === "op-grok") {
       return { code: 1, stdout: "", stderr: `${sendFails}\n` };
@@ -199,6 +215,72 @@ describe("model switching over iMessage", () => {
     ]);
     expect(bridge.state.get(chat)).toBe("op-new");
     expect(bridge.texts.join(" ")).not.toMatch(/want me to switch/i);
+  });
+
+  it("switches to another available model instead of sending the dead thread", async () => {
+    const bridge = setup({ threads: [grokChat] });
+    bridge.state.set(chat, "op-grok");
+
+    await bridge.text("switch it to another model that is available");
+
+    expect(bridge.calls.some((call) => call.args[1] === "send")).toBe(false);
+    expect(bridge.calls.find((call) => call.args[1] === "start")?.args).toEqual(
+      expect.arrayContaining(["--provider", "claudeAgent", "--model", "claude-sonnet-4-5"]),
+    );
+    expect(bridge.texts.at(-1)).toMatch(/Switched to Claude Sonnet 4\.5/);
+    expect(bridge.state.get(chat)).toBe("op-new");
+  });
+
+  it("says every model is unavailable, and does not walk again on the next switch", async () => {
+    const bridge = setup({ threads: [grokChat], failProviders: ["claudeAgent"] });
+    bridge.state.set(chat, "op-grok");
+
+    await bridge.text("switch to another available model");
+    expect(bridge.texts.at(-1)).toMatch(/none of them are available/);
+    const starts = bridge.calls.filter((call) => call.args[1] === "start").length;
+
+    await bridge.text("switch");
+    expect(bridge.calls.filter((call) => call.args[1] === "start").length).toBe(starts);
+    expect(bridge.calls.some((call) => call.args[1] === "send" && call.args[2] === "op-grok")).toBe(
+      true,
+    );
+  });
+
+  it("tells an existing thread that go-get-it is approval to read this Mac", async () => {
+    const bridge = setup({ threads: [grokChat] });
+    bridge.state.set(chat, "op-grok");
+
+    await bridge.text("go get the env file");
+
+    const send = bridge.calls.find((call) => call.args[1] === "send");
+    expect(send?.stdin).toContain("that text is the approval");
+    expect(send?.stdin).toContain("Never text him a password, key, token");
+    expect(send?.stdin).toContain("go get the env file");
+  });
+
+  it("tries the next model when the first one will not start", async () => {
+    const bridge = setup({
+      threads: [grokChat],
+      failProviders: ["claudeAgent"],
+      extraProviders: [
+        {
+          providerInstanceId: "codex",
+          driverKind: "codex",
+          displayName: "Codex",
+          models: [{ id: "gpt-5-codex", label: "GPT-5 Codex" }],
+          constraints: [],
+        },
+      ],
+    });
+    bridge.state.set(chat, "op-grok");
+
+    await bridge.text("switch it to another model that is available");
+
+    const started = bridge.calls
+      .filter((call) => call.args[1] === "start")
+      .map((call) => call.args[call.args.indexOf("--provider") + 1]);
+    expect(started).toEqual(["claudeAgent", "codex"]);
+    expect(bridge.texts.at(-1)).toMatch(/GPT-5 Codex/);
   });
 
   it("leaves every operator chat out of the status texts", async () => {
