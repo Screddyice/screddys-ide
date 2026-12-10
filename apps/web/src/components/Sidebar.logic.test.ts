@@ -8,7 +8,9 @@ import { AsyncResult } from "effect/reactivity";
 import {
   shouldCreateNewThreadInCurrentProject,
   deleteSelectedThreadEntries,
+  filterSidebarV2VisibleThreads,
   getFallbackThreadIdAfterDelete,
+  isSidebarHiddenThread,
   hasUnseenCompletion,
   resolveSidebarRowThreadId,
   orderItemsByPreferredIds,
@@ -1719,6 +1721,16 @@ describe("resolveSidebarFolderDot", () => {
     expect(resolveSidebarFolderDot([idle, working])).toBe("working");
     expect(resolveSidebarFolderDot([working, unread])).toBe("unread");
     expect(resolveSidebarFolderDot([unread, limited])).toBe("attention");
+  });
+});
+
+describe("texting assistant threads", () => {
+  it("leaves them out of the sidebar and the command palette", () => {
+    const texting = makeThreadFixture({ title: "Texting assistant" });
+    const work = makeThreadFixture({ title: "Texting assistant onboarding copy" });
+    expect(isSidebarHiddenThread(texting)).toBe(true);
+    expect(isSidebarHiddenThread(work)).toBe(false);
+    expect(filterSidebarV2VisibleThreads([texting, work], null, new Set())).toEqual([work]);
   });
 });
 

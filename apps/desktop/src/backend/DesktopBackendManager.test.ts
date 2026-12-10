@@ -141,6 +141,7 @@ interface MakeInstanceInput {
     DesktopTelemetryPublisher.DesktopTelemetryPublisher["Service"]
   >;
   readonly pruneRuntimes?: (distro: string | null, runtimeId: string) => Effect.Effect<void>;
+  readonly readinessTimeout?: Duration.Duration;
 }
 
 function makeTestInstance(input: MakeInstanceInput) {
@@ -189,6 +190,7 @@ function makeTestInstance(input: MakeInstanceInput) {
     ...(input.onStateDirOwned ? { onStateDirOwned: () => input.onStateDirOwned! } : {}),
     ...(input.onPreflightFailed ? { onPreflightFailed: input.onPreflightFailed } : {}),
     ...(input.onStartupFailure ? { onStartupFailure: input.onStartupFailure } : {}),
+    ...(input.readinessTimeout === undefined ? {} : { readinessTimeout: input.readinessTimeout }),
   });
 
   return instance.pipe(Effect.provide(layerServices));
@@ -778,22 +780,23 @@ describe("DesktopBackendManager", () => {
               Ref.get(status).pipe(Effect.map((code) => responseForRequest(request, code))),
             ),
             onStartupFailure: (failure) => Queue.offer(reports, failure).pipe(Effect.asVoid),
+            readinessTimeout: Duration.seconds(2),
             ...(onReady ? { onReady } : {}),
           }).pipe(Effect.tap((instance) => instance.start));
 
         const slowStatus = yield* Ref.make(503);
         const ready = yield* Deferred.make<void>();
         yield* startInstance(slowStatus, Deferred.succeed(ready, undefined).pipe(Effect.asVoid));
-        yield* TestClock.adjust(Duration.seconds(66));
+        yield* TestClock.adjust(Duration.seconds(1));
         yield* Ref.set(slowStatus, 200);
         yield* TestClock.adjust(Duration.millis(100));
         yield* Deferred.await(ready);
         assert.isTrue(Option.isNone(yield* Queue.poll(reports)));
 
         yield* startInstance(yield* Ref.make(503));
-        yield* TestClock.adjust(Duration.seconds(179));
+        yield* TestClock.adjust(Duration.millis(1500));
         assert.isTrue(Option.isNone(yield* Queue.poll(reports)));
-        yield* TestClock.adjust(Duration.seconds(1));
+        yield* TestClock.adjust(Duration.millis(600));
         const failure = yield* Queue.take(reports);
         assert.equal(failure.reason, "The server started but did not become ready in time.");
       }).pipe(Effect.provide(TestClock.layer())),

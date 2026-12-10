@@ -53,6 +53,7 @@ import { isModelPickerOpen, subscribeToModelPickerVisibility } from "../modelPic
 import { shortcutModifierStore } from "../shortcutModifierState";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
+import { isTextingAssistantThread } from "./chat/textingAssistantThread";
 
 export function shouldNavigateAfterThreadPark(input: {
   readonly threadKey: string;
@@ -574,8 +575,13 @@ export async function deleteSelectedThreadEntries<
   return { deletedThreadKeys, firstFailure };
 }
 
-export function isSidebarHiddenThread(thread: Pick<SidebarThreadSummary, "lineage">): boolean {
-  return !isListedThreadLineage(thread.lineage);
+export function isSidebarHiddenThread(
+  thread: Pick<SidebarThreadSummary, "lineage"> & { readonly title?: string },
+): boolean {
+  return (
+    (thread.title !== undefined && isTextingAssistantThread(thread)) ||
+    !isListedThreadLineage(thread.lineage)
+  );
 }
 
 // Subagent and side-chat threads have no sidebar row, so an open one is represented by
@@ -603,7 +609,10 @@ export function resolveSidebarRowThreadId(
  * the sidebar lists, by thread key; they show under that thread, as subagents do.
  */
 export function filterSidebarV2VisibleThreads<
-  T extends Pick<SidebarThreadSummary, "archivedAt" | "environmentId" | "id" | "lineage"> & {
+  T extends Pick<
+    SidebarThreadSummary,
+    "archivedAt" | "environmentId" | "id" | "lineage" | "title"
+  > & {
     projectId: string;
   },
 >(
@@ -614,6 +623,7 @@ export function filterSidebarV2VisibleThreads<
   return threads.filter(
     (thread) =>
       thread.archivedAt === null &&
+      !isTextingAssistantThread(thread) &&
       !isShownUnderParent(
         { environmentId: thread.environmentId, threadId: thread.id },
         thread.lineage,
