@@ -25,6 +25,7 @@ import {
 } from "./MissionControlInsights.logic";
 import { GmailIcon, GoogleTasksIcon, LinearIcon, SlackIcon } from "./Icons";
 import { Button } from "./ui/button";
+import { useCardRotation } from "./missionControlCardRotation";
 
 const icons = {
   email: GmailIcon,
@@ -118,7 +119,7 @@ function useCardSwipe(count: number, onStep: (step: number) => void) {
   return ref;
 }
 
-/** The newest thing from each connection, one card at a time; swipe or press Next to move on. */
+/** The newest thing from each connection, one card at a time; it moves on by itself, or swipe or press Next. */
 export function MissionControlInsights() {
   const insights = useInsights();
   // `direction` is 0 until the first move, so the card does not animate when the page opens.
@@ -127,6 +128,7 @@ export function MissionControlInsights() {
     setView((view) => ({ index: view.index + by, direction: Math.sign(by) }));
   const count = insights.length;
   const swipeRef = useCardSwipe(count, step);
+  const hold = useCardRotation(count, index, step);
   if (count === 0) return null;
   const position = ((index % count) + count) % count;
   const motion = direction === 0 ? undefined : direction > 0 ? "next" : "previous";
@@ -135,7 +137,12 @@ export function MissionControlInsights() {
   const url = insight.url;
   const time = formatRelativeTimeLabel(insight.at);
   return (
-    <section ref={swipeRef} aria-label="Latest from your connections" className="relative pb-2">
+    <section
+      ref={swipeRef}
+      aria-label="Latest from your connections"
+      className="relative pb-2"
+      {...hold}
+    >
       {count > 1 && (
         <div
           aria-hidden="true"
