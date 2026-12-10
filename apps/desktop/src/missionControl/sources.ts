@@ -24,7 +24,14 @@ type Source = MissionControlResponse["sources"][number];
 type Account = { readonly label: string; readonly selector: string; readonly email: string };
 type Arg = string | number | boolean;
 type Params = Record<string, Arg>;
-type Items = { items: MissionControlItem[]; partial?: boolean; note?: string };
+type Items = {
+  items: MissionControlItem[];
+  /** More items exist than were read. */
+  partial?: boolean;
+  /** Some reads failed, so the connector is only partly working. */
+  degraded?: boolean;
+  note?: string;
+};
 export type Bindings = {
   mail: Account[];
   slack: string;
@@ -640,6 +647,7 @@ export async function readMail(
       entry.status === "fulfilled" && entry.value ? [entry.value] : [],
     ),
     partial: failed || (recent && Boolean(nextCursor)),
+    ...(failed && { degraded: true }),
     note: failed
       ? "Some Gmail thread histories could not be checked."
       : recent
@@ -676,9 +684,11 @@ export async function readSlack(api: Connector, account: string, today: string):
     throw new Error("Slack search unavailable");
   const found = new Map<string, { hit: Obj; dm: boolean }>();
   let partial = false;
+  let degraded = false;
   for (const [index, outcome] of searches.entries()) {
     if (outcome.status === "rejected") {
       partial = true;
+      degraded = true;
       continue;
     }
     const results = obj(outcome.value.messages);
@@ -750,6 +760,7 @@ export async function readSlack(api: Connector, account: string, today: string):
       entry.status === "fulfilled" && entry.value ? [entry.value] : [],
     ),
     partial: partial || checked.some((entry) => entry.status === "rejected"),
+    degraded: degraded || checked.some((entry) => entry.status === "rejected"),
     note: "Recent DMs and mentions, checked for a later reply in Slack history.",
   };
 }
@@ -821,6 +832,7 @@ export async function readTasks(api: Connector, account: string): Promise<Items>
     if (!cursor) break;
   }
   let partial = Boolean(cursor);
+  let degraded = false;
   for (const entry of await batch(lists, async (list) => {
     const listItems: MissionControlItem[] = [];
     let next = "";
@@ -857,8 +869,10 @@ export async function readTasks(api: Connector, account: string): Promise<Items>
     }
     return { items: listItems, partial: Boolean(next) };
   })) {
-    if (entry.status === "rejected") partial = true;
-    else {
+    if (entry.status === "rejected") {
+      partial = true;
+      degraded = true;
+    } else {
       items.push(...entry.value.items);
       partial ||= entry.value.partial;
     }
@@ -866,7 +880,12 @@ export async function readTasks(api: Connector, account: string): Promise<Items>
   return {
     items,
     partial,
-    note: partial ? "Some Google Tasks lists or pages could not be checked." : "",
+    degraded,
+    note: degraded
+      ? "Some Google Tasks lists or pages could not be checked."
+      : partial
+        ? "Showing the first pages of your Google Tasks."
+        : "",
   };
 }
 
@@ -966,6 +985,7 @@ export async function readNebos(api: Connector, bindings: Bindings): Promise<Ite
   return {
     items,
     partial: reads.some((read) => read.status === "rejected" || read.value.length >= limit),
+    degraded: reads.some((read) => read.status === "rejected"),
     note: items.length
       ? "Internal NEBOS tasks."
       : "No internal NEBOS tasks were found in the checked batches.",
@@ -1085,7 +1105,7 @@ export function sourceStatus(
     ? {
         source,
         account,
-        state: outcome.value.partial ? "partial" : "ready",
+        state: outcome.value.degraded ? "partial" : "ready",
         detail: outcome.value.note || "",
       }
     : {
