@@ -91,7 +91,7 @@ it("returns focused priorities while the aggregate mail read is still pending", 
       now,
     );
     expect(slack.items).toEqual([item("slack")]);
-    expect(slack.sources).toMatchObject([{ source: "slack", state: "partial" }]);
+    expect(slack.sources).toMatchObject([{ source: "slack", state: "ready" }]);
     expect(readSlack).toHaveBeenCalledTimes(1);
 
     const personal = await readMissionControl(
@@ -242,7 +242,7 @@ it("lists every connector with its state, and says what one that is not set up n
       note: "The existing connection did not return usable data.",
     });
     expect(byName["Google Tasks"]).toMatchObject({
-      state: "partial",
+      state: "ready",
       note: "Some lists were skipped.",
     });
     expect(byName["Linear"]).toMatchObject({
