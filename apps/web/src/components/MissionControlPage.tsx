@@ -52,7 +52,6 @@ import { MissionControlPriorities } from "./MissionControlPriorities.tsx";
 import { MissionControlTokenBar } from "./MissionControlTokenBar.tsx";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { sortScopedProjectsForSidebar } from "./Sidebar.logic";
-import { MissionControlConnectors } from "./MissionControlConnectors";
 import {
   missionControlCoverForLaunch,
   type MissionControlCover,
@@ -65,7 +64,7 @@ import { MissionControlJarvis } from "./voice/MissionControlJarvis";
 import { findTextingAssistant, isTextingAssistantThread } from "./voice/jarvisVoice.logic";
 import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { Button } from "./ui/button";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
+import { Toggle, ToggleGroup } from "./ui/toggle-group";
 import { SidebarInset } from "./ui/sidebar";
 import { toastManager } from "./ui/toast";
 
@@ -97,7 +96,6 @@ const panelLabels = {
   priorities: "Top priorities",
   activity: "Agent activity",
   jarvis: "Jarvis",
-  context: "Context",
 } as const;
 
 function isPanel(value: unknown): value is keyof typeof panelLabels {
@@ -312,31 +310,26 @@ export function MissionControlPage() {
 
           <div className="space-y-4">
             <nav aria-label="Mission Control views">
-              <Select
-                value={panel}
-                onValueChange={(value) => {
+              <ToggleGroup
+                aria-label="Mission Control view"
+                value={[panel]}
+                onValueChange={(next) => {
+                  const value = next[0];
                   if (value !== panel && isPanel(value)) {
                     setPanel(value);
                     scrollRef.current?.scrollTo({ top: 0 });
                   }
                 }}
               >
-                <SelectTrigger aria-label="Mission Control view" size="sm" className="w-auto">
-                  <SelectValue>{panelLabels[panel]}</SelectValue>
-                </SelectTrigger>
-                <SelectPopup alignItemWithTrigger={false}>
-                  {Object.entries(panelLabels).map(([id, label]) => (
-                    <SelectItem key={id} value={id}>
-                      {label}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
+                {Object.entries(panelLabels).map(([id, label]) => (
+                  <Toggle key={id} value={id}>
+                    {label}
+                  </Toggle>
+                ))}
+              </ToggleGroup>
             </nav>
             {panel === "priorities" ? (
               <MissionControlPriorities />
-            ) : panel === "context" ? (
-              <MissionControlConnectors />
             ) : panel === "jarvis" ? (
               <MissionControlJarvis
                 assistant={assistantThread}
