@@ -58,6 +58,8 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { useProjects } from "../../state/entities";
 import { environmentThreadShells } from "../../state/threads";
 import { withKnownPullRequestSummary } from "../../state/use-thread-pr";
+import { workspaceConnections } from "../../state/workspace";
+import { personalAccountHash, selectedHandoffPair } from "../../state/screddy-handoff-pair";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import {
   DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS,
@@ -609,8 +611,24 @@ function AdaptiveWorkspaceLayoutContent(
         : undefined;
     const preferences = appAtomRegistry.get(mobilePreferencesAtom);
     const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
+    const pair =
+      saved && personalAccountHash && !saved.handoffPair ? selectedHandoffPair(saved) : undefined;
+    const hosts = appAtomRegistry.get(workspaceConnections.environmentsAtom);
+    const personalHosts =
+      pair?.mac && pair.src
+        ? [pair.mac, pair.src].filter((id) =>
+            hosts.some(
+              (host) =>
+                host.environmentId === id &&
+                host.isEnabled &&
+                host.isRelayManaged &&
+                host.connectionState === "connected",
+            ),
+          )
+        : [];
     handleSelectThreadRoute(
       newTaskDestination({
+        personalHosts,
         projects,
         requestId: uuidv4(),
         useLastProject: saved?.useLastProjectForNewThreads,

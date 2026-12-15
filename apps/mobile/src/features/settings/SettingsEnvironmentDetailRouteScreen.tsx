@@ -1,5 +1,9 @@
+import { describeHandoffStatus } from "../../state/screddy-handoff";
+import { selectedHandoffPair } from "../../state/screddy-handoff-pair";
+import { mobilePreferencesAtom, updateMobilePreferencesAtom } from "../../state/preferences";
+import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import * as Dialog from "../../components/ui/Dialog";
-import { useAtom, useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
   AuthProvidersManageScope,
@@ -79,6 +83,24 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
   });
   const release = releaseCheckValue(releaseCheck);
 
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const savePreferences = useAtomSet(updateMobilePreferencesAtom);
+  const pair = AsyncResult.isSuccess(preferences)
+    ? selectedHandoffPair(preferences.value)
+    : undefined;
+  const os = config?.environment.platform.os;
+  const role =
+    pair?.mac === environmentId
+      ? "mac"
+      : pair?.src === environmentId
+        ? "src"
+        : os === "darwin"
+          ? "mac"
+          : os === "linux"
+            ? "src"
+            : null;
+  const selected = role !== null && pair?.[role] === environmentId;
+  const handoffStatus = describeHandoffStatus(pair, connections.connectedEnvironments);
   const connected = environment?.isEnabled === true && environment.connectionState === "connected";
   const allowed =
     !AsyncResult.isFailure(sessionResult) && canMaintainEnvironment(session, connected);
@@ -196,6 +218,33 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 onUpdate={connections.onUpdateEnvironment}
               />
             </SettingsSection>
+            {role && (
+              <SettingsSection title="Automatic handoff">
+                <ListChoiceRow
+                  label={role === "mac" ? "Preferred Mac" : "SRC fallback"}
+                  selected={selected}
+                  disabled={
+                    !AsyncResult.isSuccess(preferences) || (!selected && (!connected || !canRead))
+                  }
+                  description={
+                    role === "mac"
+                      ? "Use this Mac for the next message when it is online."
+                      : "Use this server for personal repositories when the Mac is offline. Recent conversation text goes with your message."
+                  }
+                  onPress={() =>
+                    savePreferences({
+                      transform: (current) => ({
+                        handoffPair: {
+                          ...selectedHandoffPair(current),
+                          [role]: selected ? undefined : environmentId,
+                        },
+                      }),
+                    })
+                  }
+                />
+                <Text className="px-4 pb-3 text-sm text-foreground-muted">{handoffStatus}</Text>
+              </SettingsSection>
+            )}
             <EnvironmentRoutesSection
               environmentId={environmentId}
               connected={connected}

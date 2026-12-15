@@ -1,24 +1,35 @@
-# T3 Code Mobile
+# Screddy Mobile
 
-> [!NOTE]
-> To install the released app from the App Store or Google Play, see [Mobile app](../../docs/user/install.md#mobile-app). This guide covers building it from source.
+This is a separate iOS and Android client with its own app identifier and URL scheme. See [Screddy mobile](../../README.md#screddy-mobile) for the Mac and SRC pairing steps. The upstream T3 store apps do not include these changes.
 
 ## Quickstart
 
 > [!NOTE]
 > Uses native modules so using Expo Go is not supported. You need to use the Expo Dev Client.
 
-This app has three variants:
+Choose an app variant for your build.
 
-- `development`: Expo dev client, installable side-by-side as `T3 Code Dev`
-- `preview`: persistent internal preview build, installable side-by-side as `T3 Code Preview`
-- `production`: store/release build as `T3 Code`
+- `development` installs the Expo dev client as **Screddy Dev**.
+- `preview` installs **Screddy Preview** alongside the other builds.
+- `production` builds **Screddy** with the identifier `com.screddy.ide.mobile`.
 
 Run commands from `apps/mobile`.
 
 T3 Connect is optional and disabled in a fresh clone. Public configuration belongs in the
 repository-root `.env` or `.env.local`, not an `apps/mobile/.env` file. See
 [`../../.env.example`](../../.env.example).
+
+## Personal handoff defaults
+
+Set `SCREDDY_HANDOFF_MAC_ID` and `SCREDDY_HANDOFF_SRC_ID` in the ignored repository-root `.env.local` before building. Each value is the matching host's public `environmentId` from its `/.well-known/t3/environment` descriptor. These two UUIDs are visible in the app bundle. Leave both unset for a generic build. Never put a pairing link or credential in these fields.
+
+A fresh installation uses the two roles once both hosts have been paired. A saved role change or deselection on the phone overrides the defaults. Open **Settings → Environments** and choose a host to see whether the other host is reachable. Each eligible send also checks the matching project, selected model and destination permissions.
+
+### Automatic setup with T3 Connect
+
+For a personal build, configure the repository's public T3 Connect values, both environment IDs and `SCREDDY_CONNECT_ACCOUNT_SHA256` in the ignored root `.env.local`. The latter is the lowercase SHA-256 hex digest of the exact T3 Connect user ID linked to both machines. The digest only selects defaults. The relay authenticates the device and authorizes access. Keep personal builds private.
+
+On first launch, choose **Sign in to T3 Connect**. Screddy checks the signed-in account and adds only the two pinned managed hosts returned by that account. Existing routes and disabled connections are preserved. Removing a default host or setting a role manually stops automatic registration. With no current or remembered project, a new thread selects the unique connected checkout of `github.com/Screddyice/screddys-ide`, preferring the Mac. Turning off the last-project preference keeps the project picker.
 
 ## Development
 
@@ -37,7 +48,7 @@ and reuses a matching client. Otherwise it installs the build for that fingerpri
 `~/.cache/t3code/native-clients/artifacts`, then the shared task cache, and builds only when
 neither has it. A build runs in the `Mobile Dev Client` workflow (Blacksmith runners with warm
 Gradle and ccache state, and a macOS runner for iOS) when `gh` may dispatch workflows on
-`pingdotgg/t3code` and HEAD is pushed; the helper waits for the client in the shared cache.
+`Screddyice/screddys-ide` and HEAD is pushed; the helper waits for the client in the shared cache.
 Otherwise, or when HEAD lacks your native edits or `T3_NATIVE_CLIENT_BUILD=local` is set, it builds
 on this machine. Main's client is built there on every native change, so most checkouts hit. One iOS simulator build serves every iPhone and iPad simulator, and one APK per
 ABI (x86_64 or arm64-v8a) serves every emulator and phone of that ABI. Build output goes to the
@@ -89,7 +100,7 @@ entitlement, and native Sign in with Apple entitlement; builds without this opt-
 
 ```bash
 T3CODE_IOS_PERSONAL_TEAM=1 \
-T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID=com.example.t3code.dev \
+T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID=com.example.screddy.dev \
 vp run ios:dev
 ```
 
@@ -103,7 +114,7 @@ The Personal Team equivalent also needs a unique bundle identifier:
 
 ```bash
 T3CODE_IOS_PERSONAL_TEAM=1 \
-T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID=com.example.t3code \
+T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID=com.example.screddy \
 vp run ios:release
 ```
 
@@ -130,9 +141,7 @@ The native lint task runs SwiftLint for Swift plus ktlint and detekt for Kotlin.
 
 ## EAS Builds
 
-Preview and production variants use Expo fingerprinting so OTA updates only reach binaries with matching native dependencies, config plugins, and patches. CI uses the `preview:dev` profile to reuse a compatible native build when possible.
-
-The development variant uses `appVersion` to avoid recalculating the native fingerprint for each Metro launch manifest. `MOBILE_VERSION_POLICY` can override either default. If you distribute a custom Release build with the development identity and publish OTA updates to it, set `MOBILE_VERSION_POLICY=fingerprint` for both its build and updates. Changing the runtime policy requires a native rebuild for OTA matching; an existing dev client can still load local Metro bundles.
+Screddy ships with over-the-air updates disabled. Its build profiles have no upstream Expo project or App Store submission ID. Before distributing a signed build, configure a dedicated Screddy project, signing team, and store entry. Direct pairing works without a hosted relay.
 
 For preview or production EAS environments, set `T3CODE_CLERK_PUBLISHABLE_KEY`,
 `T3CODE_CLERK_JWT_TEMPLATE`, and `T3CODE_RELAY_URL`

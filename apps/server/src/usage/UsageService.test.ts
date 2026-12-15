@@ -487,6 +487,69 @@ describe("Codex usage history", () => {
 });
 
 describe("UsageService", () => {
+  it.live("sends only validated dashboard readings without scanning local transcripts", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      const dir = NodePath.join(home, ".local", "state", "account-usage");
+      const reading = {
+        account: "grok-team",
+        unit: "tokens",
+        value: 2710123456,
+        period: "2026-12-01/2026-12-14",
+        observed: "2026-12-14T11:40:00-08:00",
+      } as const;
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(dir, { recursive: true });
+        await NodeFSP.writeFile(
+          NodePath.join(dir, "grok-team-tokens.json"),
+          JSON.stringify({ ...reading, privateField: "discard" }),
+        );
+        await NodeFSP.writeFile(
+          NodePath.join(dir, "grok-personal-tokens.json"),
+          JSON.stringify(reading),
+        );
+        await NodeFSP.writeFile(NodePath.join(dir, "codex-personal-credits.json"), "bad");
+        const period = {
+          tokens: 120,
+          costUsd: 0.3,
+          models: [{ name: "gpt-6", tokens: 120 }],
+          sessions: [
+            { client: "codex", tokens: 120, lastUsed: reading.observed, title: "private" },
+          ],
+        };
+        await NodeFSP.writeFile(
+          NodePath.join(dir, "token-monitor.json"),
+          JSON.stringify({
+            day: period,
+            month: period,
+            total: period,
+            captured: reading.observed,
+            sampled: reading.observed,
+            rate: 33,
+          }),
+        );
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const result = yield* service.readSummary({ ...WINDOW, dashboardOnly: true });
+        assert.deepStrictEqual(result.dashboard, [reading]);
+        assert.strictEqual(result.monitor?.day.tokens, 120);
+        assert.strictEqual(result.monitor?.rate, 33);
+        assert.strictEqual(JSON.stringify(result.monitor).includes("private"), false);
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(NodePath.join(dir, "token-monitor.json"), "bad"),
+        );
+        const fallback = yield* service.readSummary({ ...WINDOW, dashboardOnly: true });
+        assert.strictEqual(fallback.monitor, undefined);
+        assert.deepStrictEqual(fallback.dashboard, [reading]);
+        assert.deepStrictEqual(result.buckets, []);
+        assert.deepStrictEqual(result.sources, []);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "dashboard-only", home, settings })),
+      );
+    }).pipe(Effect.scoped),
+  );
   it.live("counts compressed Codex rollouts across refresh, rewrites, and cache restarts", () =>
     Effect.gen(function* () {
       const { home, settings } = yield* setup;

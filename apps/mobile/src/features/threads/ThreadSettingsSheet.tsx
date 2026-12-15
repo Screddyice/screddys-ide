@@ -1,3 +1,6 @@
+import { isHandoffDraft, canHandOffThread } from "../../state/screddy-handoff";
+import { useThreadOutboxMessages } from "../../state/use-thread-outbox";
+import { useScreddyHandoff } from "../../state/use-screddy-handoff";
 import {
   getPromptControlledTraits,
   getTraitSelectChange,
@@ -1315,8 +1318,14 @@ export function ExistingThreadSettingsRouteScreen({
 }: StaticScreenProps<ExistingThreadSettingsRouteParams>) {
   const navigation = useNavigation<NativeStackNavigationProp<Record<string, object | undefined>>>();
   // Reads the same environmentId/threadId params as the Thread route beneath it.
-  const { selectedThread, selectedThreadDetailRef, selectedEnvironmentRuntime } =
-    useThreadSelection();
+  const {
+    selectedThread,
+    selectedThreadDetailRef,
+    selectedEnvironmentRuntime,
+    selectedThreadProject,
+  } = useThreadSelection();
+  const destination = useScreddyHandoff(selectedThreadProject, selectedThread);
+  const outbox = useThreadOutboxMessages();
   // Streamed text would otherwise re-render the whole model picker on every delta.
   const structure = useQuietThreadStructure(selectedThreadDetailRef);
   const reportedModelSelection = useThreadReportedModelSelection(selectedThreadDetailRef);
@@ -1325,13 +1334,22 @@ export function ExistingThreadSettingsRouteScreen({
   const queuedRunEdit = useQueuedRunEdit(threadKey);
   // A queued edit can end while the sheet is open; the prompt then belongs to the thread's draft.
   const draftKey = activeComposerDraftKey(threadKey, route.params.draftKey, queuedRunEdit);
-  const prompt = useComposerDraft(draftKey).text;
+  const draft = useComposerDraft(draftKey);
+  const prompt = draft.text;
 
   if (!selectedThread) {
     return <View className="flex-1 bg-sheet" />;
   }
 
-  const serverConfig = selectedEnvironmentRuntime?.serverConfig ?? null;
+  const handoff =
+    !queuedRunEdit &&
+    !outbox[threadKey]?.length &&
+    isHandoffDraft(draft) &&
+    canHandOffThread(selectedThread)
+      ? destination
+      : null;
+  const serverConfig = handoff?.config ?? selectedEnvironmentRuntime?.serverConfig ?? null;
+  const projectId = handoff?.target.id ?? selectedThread.projectId;
   const modelSelection = draftSettings.modelSelection ?? selectedThread.modelSelection;
   const modelDriver = serverConfig?.providers.find(
     (provider) => provider.instanceId === modelSelection.instanceId,
@@ -1340,6 +1358,7 @@ export function ExistingThreadSettingsRouteScreen({
     isRetiredModelPickerDriver(modelDriver) ||
     isRetiredModelPickerDriver(modelSelection.instanceId);
   const lockedProviderInstanceId =
+    handoff ||
     grokThread ||
     threadAllowsProviderSwitch({
       thread: selectedThread,
@@ -1351,7 +1370,7 @@ export function ExistingThreadSettingsRouteScreen({
     serverConfig,
     modelSelection,
     lockedProviderInstanceId,
-    selectedThread.projectId,
+    projectId,
   );
   const currentModelOption =
     modelOptions.find(
@@ -1360,12 +1379,14 @@ export function ExistingThreadSettingsRouteScreen({
         option.selection.model === modelSelection.model,
     ) ?? null;
   const updateModelSelection = (selection: ModelSelection) =>
-    selectThreadModel(route.params, selection);
+    handoff
+      ? updateComposerDraftSettings(threadKey, { modelSelection: selection })
+      : selectThreadModel(route.params, selection);
 
   return (
     <ThreadSettingsPickerScreen
-      environmentId={selectedThread.environmentId}
-      projectId={selectedThread.projectId}
+      environmentId={handoff?.target.environmentId ?? selectedThread.environmentId}
+      projectId={projectId}
       providerInstanceId={modelSelection.instanceId}
       {...(lockedProviderInstanceId ? { lockedProviderInstanceId } : {})}
       providerGroups={groupByProvider(modelOptions)}
@@ -1401,8 +1422,8 @@ export function NewTaskThreadSettingsRouteScreen() {
 
   return (
     <ThreadSettingsPickerScreen
-      environmentId={flow.selectedEnvironmentId}
-      projectId={flow.selectedProject?.id ?? null}
+      environmentId={flow.handoff?.target.environmentId ?? flow.selectedEnvironmentId}
+      projectId={flow.handoff?.target.id ?? flow.selectedProject?.id ?? null}
       {...(flow.selectedModel ? { providerInstanceId: flow.selectedModel.instanceId } : {})}
       providerGroups={flow.providerGroups}
       selectedModel={flow.selectedModel}

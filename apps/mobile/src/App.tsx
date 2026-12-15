@@ -25,6 +25,8 @@ import { RegistryContext } from "@effect/atom-react";
 import { ProjectChipIconRasterizer } from "./native/ProjectChipIconImages";
 import { ThreadArrangementHost } from "./features/threads/ThreadArrangementSheet";
 import * as Dialog from "./components/ui/Dialog";
+import { PersonalConnectSetup } from "./features/cloud/PersonalConnectSetup";
+import { personalAccountHash } from "./state/screddy-handoff-pair";
 import { CloudAuthProvider } from "./features/cloud/CloudAuthProvider";
 import { prepareNativeShowcaseCapture } from "./features/showcase/nativeShowcaseScene";
 import { installShowcaseCapture } from "./features/showcase/ShowcaseCaptureCoordinator";
@@ -126,9 +128,9 @@ function getAppStateFromPath(path: string, options: Parameters<typeof getStateFr
 const appLinking = {
   prefixes: [
     Linking.createURL("/"),
-    "t3code://",
-    "t3code-dev://",
-    "t3code-preview://",
+    "screddy-mobile://",
+    "screddy-mobile-dev://",
+    "screddy-mobile-preview://",
     DEFAULT_HOSTED_APP_URL,
   ],
   config: { initialRouteName: "Home" },
@@ -219,6 +221,7 @@ export default function App() {
   return (
     <RegistryContext.Provider value={appAtomRegistry}>
       <CloudAuthProvider>
+        {personalAccountHash && hasCloudPublicConfig() ? <PersonalConnectSetup /> : null}
         <AppearancePreferencesProvider>
           <AppContent />
         </AppearancePreferencesProvider>

@@ -554,10 +554,18 @@ it("updates only the selected assigned issue to that team's completed status", a
     issueUpdate: { success: true, issue: { id, state } },
   });
   const api = { linearCompletionTarget, completeLinearIssue } as unknown as Connector;
+  // A mutation response alone does not prove the issue stayed complete.
+  await expect(completeMissionControlIssue(api, bindings, "linear:" + id)).rejects.toThrow(
+    /confirm/,
+  );
+  linearCompletionTarget.mockResolvedValueOnce({ viewer, issue }).mockResolvedValueOnce({
+    viewer,
+    issue: { ...issue, state },
+  });
   await expect(completeMissionControlIssue(api, bindings, "linear:" + id)).resolves.toMatchObject({
     ok: true,
   });
-  expect(completeLinearIssue).toHaveBeenCalledExactlyOnceWith("team", id, status);
+  expect(completeLinearIssue).toHaveBeenLastCalledWith("team", id, status);
   await expect(
     completeMissionControlIssue(api, { ...bindings, linearEmail: undefined }, "linear:" + id),
   ).rejects.toThrow(/connected Linear email/);
@@ -579,7 +587,7 @@ it("updates only the selected assigned issue to that team's completed status", a
   await expect(completeMissionControlIssue(api, bindings, "linear:" + id)).resolves.toMatchObject({
     ok: true,
   });
-  expect(completeLinearIssue).toHaveBeenCalledTimes(1);
+  expect(completeLinearIssue).toHaveBeenCalledTimes(2);
 });
 
 it("completes an open Google Task once and confirms the saved status", async () => {
@@ -597,17 +605,22 @@ it("completes an open Google Task once and confirms the saved status", async () 
   const withTasks = { ...bindings, tasks: "tasks-account" };
   const itemId = `tasks:${list}:${task}`;
 
+  await expect(completeMissionControlTask(api, withTasks, itemId)).rejects.toThrow(/confirm/);
+  googleTask.mockResolvedValueOnce({ id: task, status: "needsAction" }).mockResolvedValueOnce({
+    id: task,
+    status: "completed",
+  });
   await expect(completeMissionControlTask(api, withTasks, itemId)).resolves.toEqual({
     ok: true,
     message: "Marked complete in Google Tasks.",
   });
-  expect(completeGoogleTask).toHaveBeenCalledExactlyOnceWith("tasks-account", list, task);
+  expect(completeGoogleTask).toHaveBeenLastCalledWith("tasks-account", list, task);
 
   googleTask.mockResolvedValue({ id: task, status: "completed" });
   await expect(completeMissionControlTask(api, withTasks, itemId)).resolves.toMatchObject({
     message: "Already complete in Google Tasks.",
   });
-  expect(completeGoogleTask).toHaveBeenCalledTimes(1);
+  expect(completeGoogleTask).toHaveBeenCalledTimes(2);
 
   googleTask.mockResolvedValue({ id: task, status: "needsAction" });
   completeGoogleTask.mockResolvedValue({ id: task, status: "needsAction" });
