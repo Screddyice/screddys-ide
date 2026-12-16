@@ -312,8 +312,8 @@ describe("model switching over iMessage", () => {
     await bridge.text("status");
 
     const all = bridge.texts.join("\n");
-    expect(all).toContain("One agent is running. Billing page is still running.");
-    expect(all).toContain("Nothing needs you right now.");
+    expect(all).toContain("Running — Billing page");
+    expect(all).not.toContain("Nothing needs you right now.");
     expect(all).not.toMatch(/texting assistant|untitled/i);
   });
 });
