@@ -389,12 +389,26 @@ export const make = Effect.gen(function* () {
     const run = gitAt(input.cwd);
     const allowed = yield* judge(run, input);
     if (allowed.status === "skipped") return allowed;
+    const branch = `screddy/${backupKey(input.threadId).slice(-12).toLowerCase()}`;
+    // The same request can arrive twice when a phone loses the answer.
+    const opened = (yield* run(["worktree", "list", "--porcelain", "-z"])).stdout
+      .split("\0\0")
+      .map((entry) => entry.split("\0"))
+      .find((lines) => lines.includes(`branch refs/heads/${branch}`))
+      ?.find((line) => line.startsWith("worktree "))
+      ?.slice("worktree ".length);
+    if (opened !== undefined) {
+      const again = yield* receive({ ...input, cwd: opened });
+      return again.status === "received" || again.status === "current"
+        ? { status: "received", commit: again.commit, worktreePath: opened, branch }
+        : again;
+    }
     const incoming = yield* fetchBackup(run, input.from);
     if (incoming === null) return { status: "missing" };
     const { worktree } = yield* git.createWorktree({
       cwd: input.cwd,
       refName: incoming.base,
-      newRefName: `screddy/${backupKey(input.threadId).slice(-12).toLowerCase()}`,
+      newRefName: branch,
       path: null,
     });
     const result = yield* apply({
@@ -405,7 +419,7 @@ export const make = Effect.gen(function* () {
       incoming,
     });
     return result.status === "received"
-      ? { ...result, worktreePath: worktree.path, branch: worktree.refName }
+      ? { ...result, worktreePath: worktree.path, branch }
       : result;
   });
 
