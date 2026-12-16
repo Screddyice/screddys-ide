@@ -60,8 +60,12 @@ const backupKey = (threadId: ThreadId) => Base64Url.encode(threadId);
 export const workBackupRef = (threadId: ThreadId) => `refs/screddy/backup/${backupKey(threadId)}`;
 /** Local only: the backup this machine's thread last took over. */
 const receivedRef = (threadId: ThreadId) => `refs/screddy/received/${backupKey(threadId)}`;
-const snapshotRef = (threadId: ThreadId) =>
+export const workSnapshotRef = (threadId: ThreadId) =>
   CheckpointRef.make(`refs/screddy/snapshot/${backupKey(threadId)}`);
+
+/** The branch another machine's work is opened on. */
+export const workBranch = (threadId: ThreadId) =>
+  `screddy/${backupKey(threadId).slice(-12).toLowerCase()}`;
 
 type WorkBackupError =
   | CheckpointStoreError
@@ -112,7 +116,7 @@ const skipped = (reason: string) => ({ status: "skipped", reason }) as const;
 const diverged = (reason: string) => ({ status: "diverged", reason }) as const;
 
 /** Owner and name, only for a plain github.com remote. */
-function githubRepository(remoteUrl: string): { owner: string; name: string } | null {
+export function githubRepository(remoteUrl: string): { owner: string; name: string } | null {
   const match =
     /^(?:git@github\.com:|ssh:\/\/git@github\.com\/|https:\/\/(?:[^/@]+@)?github\.com\/)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(
       remoteUrl,
@@ -338,7 +342,7 @@ export const make = Effect.gen(function* () {
         return { status: "current", commit: incoming.commit };
       }
 
-      const snapshot = snapshotRef(input.threadId);
+      const snapshot = workSnapshotRef(input.threadId);
       yield* checkpoints.captureCheckpoint({ cwd: allowed.root, checkpointRef: snapshot });
       const here = yield* commitSnapshot(run, {
         snapshot,
@@ -386,7 +390,7 @@ export const make = Effect.gen(function* () {
     const run = gitAt(input.cwd);
     const allowed = yield* judge(run, input);
     if (allowed.status === "skipped") return allowed;
-    const branch = `screddy/${backupKey(input.threadId).slice(-12).toLowerCase()}`;
+    const branch = workBranch(input.threadId);
     // The same request can arrive twice when a phone loses the answer.
     const opened = (yield* run(["worktree", "list", "--porcelain", "-z"])).stdout
       .split("\0\0")

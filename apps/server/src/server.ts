@@ -130,6 +130,7 @@ import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
 import * as KnownWorkspaces from "./workspace/KnownWorkspaces.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
+import * as FolderWork from "./workBackup/FolderWork.ts";
 import * as WorkBackup from "./workBackup/WorkBackup.ts";
 import * as WorkBackupWorker from "./workBackup/WorkBackupWorker.ts";
 import * as WorkTakeover from "./workBackup/WorkTakeover.ts";
@@ -609,7 +610,12 @@ const layerThreadPullRequestWorker = Layer.effectDiscard(
 
 const layerWorkBackupWorker = Layer.effectDiscard(
   WorkBackupWorker.make.pipe(Effect.flatMap((worker) => worker.start())),
-).pipe(Layer.provide(WorkBackup.layer), Layer.provide(ProcessRunner.layer));
+).pipe(
+  Layer.provide(FolderWork.layer),
+  Layer.provide(WorkBackup.layer),
+  Layer.provide(ProcessRunner.layer),
+  Layer.provide(ProjectionStoreV2.layer),
+);
 
 const layerWorkTakeover = WorkTakeover.layer.pipe(
   Layer.provide(WorkBackup.layer),

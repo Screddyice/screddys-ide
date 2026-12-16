@@ -7,6 +7,7 @@ import {
   type OrchestrationProjectShell,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadShell,
+  type ThreadFolderWork,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -19,6 +20,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerActivation from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as FolderWork from "./FolderWork.ts";
 import * as WorkBackup from "./WorkBackup.ts";
 import * as WorkBackupWorker from "./WorkBackupWorker.ts";
 
@@ -38,6 +40,12 @@ const captured = (
     },
   }) as OrchestrationV2DomainEvent;
 
+const folderWork: ThreadFolderWork = {
+  stays: null,
+  saved: [{ repository: "acme/ide", path: "/workspace/ide" }],
+  left: [],
+};
+
 const setup = Effect.fn("test.workBackupWorker")(function* (
   settings: ReturnType<typeof ServerSettings.layerTest> = ServerSettings.layerTest({
     workBackup: true,
@@ -49,6 +57,10 @@ const setup = Effect.fn("test.workBackupWorker")(function* (
   const dependencies = Layer.mergeAll(
     Layer.mock(Orchestrator.OrchestratorV2)({
       streamDomainEvents: Stream.fromQueue(events),
+      dispatch: (command) =>
+        Queue.offer(saves, `${command.type} ${"threadId" in command ? command.threadId : ""}`).pipe(
+          Effect.as({ sequence: 1 } as never),
+        ),
       getThreadShell: (id) =>
         Effect.succeed({
           id,
@@ -56,6 +68,7 @@ const setup = Effect.fn("test.workBackupWorker")(function* (
           title: "Thread",
           worktreePath: id === "in-worktree" ? "/worktrees/one" : null,
           deletedAt: null,
+          ...(id === "known" ? { folderWork } : {}),
         } as OrchestrationV2ThreadShell),
     }),
     Layer.mock(ProjectStore.ProjectStoreV2)({
@@ -64,6 +77,9 @@ const setup = Effect.fn("test.workBackupWorker")(function* (
           title: "Project",
           workspaceRoot: "/workspace",
         } as OrchestrationProjectShell),
+    }),
+    Layer.mock(FolderWork.FolderWork)({
+      save: (input) => Queue.offer(saves, `folder ${input.root}`).pipe(Effect.as(folderWork)),
     }),
     Layer.mock(WorkBackup.WorkBackup)({
       save: Effect.fnUntraced(function* (input) {
@@ -93,7 +109,6 @@ describe("WorkBackupWorker", () => {
       const { events, saves, firstPush } = yield* setup();
       yield* Queue.offerAll(events, [
         captured("a", "baseline", { runId: null }),
-        captured("a", "not-a-repository", { status: "missing" }),
         captured("a", "blocked"),
       ]);
       expect(yield* Queue.take(saves)).toBe("/workspace blocked");
@@ -109,6 +124,22 @@ describe("WorkBackupWorker", () => {
       expect([yield* Queue.take(saves), yield* Queue.take(saves)]).toEqual([
         "/workspace third",
         "/worktrees/one other",
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("records a folder thread's repositories only when they changed", () =>
+    Effect.gen(function* () {
+      const { events, saves } = yield* setup();
+      yield* Queue.offerAll(events, [
+        captured("known", "folder", { status: "missing" }),
+        captured("in-worktree", "folder", { status: "missing" }),
+        captured("a", "folder", { status: "missing" }),
+      ]);
+      expect(yield* Queue.takeN(saves, 3)).toEqual([
+        "folder /workspace",
+        "folder /workspace",
+        "thread.metadata.update a",
       ]);
     }).pipe(Effect.scoped),
   );
