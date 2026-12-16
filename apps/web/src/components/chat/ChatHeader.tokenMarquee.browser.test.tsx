@@ -39,19 +39,35 @@ async function mount(width: number) {
 const counter = () => document.querySelector<HTMLElement>("[data-overflow-marquee]")!;
 const track = () => counter().firstElementChild as HTMLElement;
 
-it("scrolls the header token counter like a marquee when it does not fit", async () => {
+const translateX = (element: HTMLElement) =>
+  new DOMMatrixReadOnly(getComputedStyle(element).transform).m41;
+
+it("scrolls the overflowing header token counter right to left as a seamless one-way ticker", async () => {
   await using _view = await mount(330);
   await expect.poll(() => counter().getAttribute("data-overflow-marquee")).toBe("scrolling");
-  expect(getComputedStyle(track()).animationName).toBe("overflow-marquee");
-  expect(track().scrollWidth).toBeGreaterThan(counter().clientWidth);
+  const style = getComputedStyle(track());
+  expect(style.animationName).toBe("overflow-marquee");
+  expect(style.animationTimingFunction).toBe("linear");
+  expect(style.animationIterationCount).toBe("infinite");
+  expect(style.animationDirection).toBe("normal");
+  // The text is rendered twice, the second copy hidden from assistive tech, so the loop has no jump.
+  const copies = [...track().children] as HTMLElement[];
+  expect(copies).toHaveLength(2);
+  expect(copies[1]!.getAttribute("aria-hidden")).toBe("true");
+  expect(copies[1]!.textContent).toBe(copies[0]!.textContent);
+  expect(copies[0]!.getBoundingClientRect().width).toBeGreaterThan(counter().clientWidth);
+  // The loop distance is one copy plus the gap, so the second copy lands where the first started.
+  const gap = copies[1]!.getBoundingClientRect().left - copies[0]!.getBoundingClientRect().right;
+  const distance = Number.parseFloat(track().style.getPropertyValue("--overflow-marquee-distance"));
+  expect(distance).toBeCloseTo(copies[0]!.getBoundingClientRect().width + gap, 0);
   // The counter stays inside the breadcrumb and never runs under the split button.
   const split = document.querySelector<HTMLElement>('button[aria-label="Split screen"]')!;
   expect(counter().getBoundingClientRect().right).toBeLessThanOrEqual(
     split.getBoundingClientRect().left + 0.5,
   );
-  // The text moves over time.
-  const first = getComputedStyle(track()).transform;
-  await expect.poll(() => getComputedStyle(track()).transform).not.toBe(first);
+  // The text keeps moving left.
+  const first = translateX(track());
+  await expect.poll(() => translateX(track())).toBeLessThan(first - 0.5);
 });
 
 it("shows the header token counter static when it fits", async () => {
@@ -60,6 +76,7 @@ it("shows the header token counter static when it fits", async () => {
   expect(counter().getAttribute("data-overflow-marquee")).toBe("static");
   expect(getComputedStyle(track()).animationName).toBe("none");
   expect(track().scrollWidth).toBeLessThanOrEqual(counter().clientWidth + 1);
+  expect(track().children).toHaveLength(1);
 });
 
 it("falls back to an ellipsis with reduced motion", async () => {

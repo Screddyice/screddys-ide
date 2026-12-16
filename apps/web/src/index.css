@@ -3337,24 +3337,19 @@ code {
   outline-offset: -2px;
 }
 
-/* Header text that scrolls like a marquee only while it overflows (OverflowMarquee). */
+/* Header text that scrolls right to left as a seamless ticker only while it overflows (OverflowMarquee). */
 @keyframes overflow-marquee {
-  0%,
-  15% {
+  from {
     transform: translateX(0);
   }
-  45%,
-  60% {
+  to {
     transform: translateX(calc(-1 * var(--overflow-marquee-distance, 0px)));
-  }
-  90%,
-  100% {
-    transform: translateX(0);
   }
 }
 
 .overflow-marquee-track {
-  animation: overflow-marquee var(--overflow-marquee-duration, 8s) ease-in-out infinite;
+  display: inline-flex;
+  animation: overflow-marquee var(--overflow-marquee-duration, 8s) linear infinite;
   will-change: transform;
 }
 
