@@ -4,6 +4,8 @@ A macOS coding-agent workspace based on [T3 Code v0.1.9](https://github.com/ping
 
 Choosing a project follows the `projects` folder. The main folders under it are TMN, SRC, and R2H, and a main folder that is not registered yet can still be opened from the chooser. Scratch session directories, observer sessions, and temporary workspaces stay out of that list. In a split pane, the chooser covers the draft, so the names stay readable while you pick one.
 
+The chat title bar adapts to a narrow window. **Split screen** first shrinks to its icon, then the light/dark switch and the hide-toolbar eye move into a **…** menu, and at phone width Split screen joins them and the project name shrinks to its icon. Everything in the menu works the same as the button it replaces, and the thread details, terminal and right panel buttons always stay visible.
+
 ## Download for Apple Silicon
 
 Get the DMG or ZIP from [Screddy Releases](https://github.com/Screddyice/screddys-ide/releases/latest). Download new versions from the same page.
