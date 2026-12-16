@@ -23,12 +23,12 @@ import * as WorkBackup from "./WorkBackup.ts";
 
 const MAX_REPOSITORIES = 10;
 
-interface FolderCheckout {
+export interface FolderCheckout {
   readonly path: string;
   /** Null when the checkout has no GitHub origin, so nobody can say who owns it. */
   readonly repository: { readonly owner: string; readonly name: string } | null;
 }
-const repositoryName = (repository: { readonly owner: string; readonly name: string }) =>
+export const repositoryName = (repository: { readonly owner: string; readonly name: string }) =>
   `${repository.owner}/${repository.name}`;
 
 type TurnItem = OrchestrationV2ThreadProjection["turnItems"][number];
