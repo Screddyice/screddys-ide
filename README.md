@@ -292,6 +292,12 @@ For any other loopback OpenAI-compatible server, choose **Add local model** and 
 
 For titles, commit messages, and similar text tasks, choose **Settings → Providers → Text generators → Add generator → Custom (OpenAI-compatible)**. Enter the base URL of a running local model server, such as `http://127.0.0.1:11434/v1` for Ollama.
 
+## Scrolling with Page Up and Page Down
+
+Page Up and Page Down glide one page and settle softly, in chat, the sidebar, Settings, Mission Control, diffs and open files. Press again mid-glide and Screddy adds another page without slowing down. Hold the key to keep scrolling, and let go to coast to a stop. A scroll, a click or a touch takes over at once. The keys move the area that has focus, or the one you last clicked. If neither can scroll, they move the main page, so they work in a chat before you click into it.
+
+Paging up in a chat stops it from following the newest message. Page back down to the end, or press **Scroll to end**, and it follows again. If your system asks for reduced motion, pages jump instead. Text fields, lists and the terminal keep their own page keys. Trackpad, mouse wheel and touch scrolling are unchanged.
+
 ## Split workspace
 
 Use **Split workspace** in a thread header to add a side-by-side pane. Each pane can show another existing thread. A diff opened from a split pane appears as a sheet on the right.

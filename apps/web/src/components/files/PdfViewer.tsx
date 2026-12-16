@@ -266,7 +266,14 @@ export default function PdfViewer(props: {
     if (pdf) restoreView();
   }, [pdf]);
   const showPage = (index: number) => {
-    scroll.current?.scrollTo({ top: pdfPageScrollTop(offsets, index) });
+    // A glide over many pages would draw every page it passes.
+    const glides =
+      Math.abs(index - current) === 1 &&
+      !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    scroll.current?.scrollTo({
+      top: pdfPageScrollTop(offsets, index),
+      behavior: glides ? "smooth" : "auto",
+    });
   };
   const changeZoom = (value: number | null) => {
     zoomAnchor.current = {
