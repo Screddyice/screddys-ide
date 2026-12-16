@@ -1,3 +1,6 @@
+import type { ThreadPullRequestLink } from "@t3tools/contracts";
+import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
+
 import { sourceControlClients, type ReferenceAutolink } from "./sourceControlClients.ts";
 
 export const CLAUDE_MEM_URL = "https://cmem.ai/";
@@ -73,9 +76,12 @@ const finders = new Map<string, ThreadMentionFinder>();
  */
 export function threadMentionFinder(
   messages: ReadonlyArray<{ readonly text: string }>,
-  linkedUrls: ReadonlyArray<string> = [],
+  links: ReadonlyArray<Pick<ThreadPullRequestLink, "url" | "source">> = [],
 ): ThreadMentionFinder {
-  const references = pullRequestReferences([...linkedUrls, ...messages.flatMap(pullRequestUrls)]);
+  const references = pullRequestReferences([
+    ...visibleThreadPullRequests(links).map((link) => link.url),
+    ...messages.flatMap(pullRequestUrls),
+  ]);
   const key = [...references.values()].sort().join("\n");
   const finder = finders.get(key) ?? ((text) => findMentions(text, references));
   finders.delete(key);

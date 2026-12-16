@@ -17,7 +17,7 @@ export function threadMentionPlugins(
 ): PluggableList {
   const autolinks = threadMentionFinder(
     entries.flatMap((entry) => (entry.kind === "message" ? [entry.message] : [])),
-    pullRequests.map(({ url }) => url),
+    pullRequests,
   );
   let plugins = pluginLists.get(autolinks);
   if (plugins === undefined) {

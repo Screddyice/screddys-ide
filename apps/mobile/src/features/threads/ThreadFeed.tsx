@@ -3340,7 +3340,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
   const findMentions = threadMentionFinder(
     props.feed.flatMap((entry) => (entry.type === "message" ? [entry.message] : [])),
-    props.linkedPullRequests?.map(({ url }) => url),
+    props.linkedPullRequests,
   );
   const failedRunIds = failedFeedRunIds(props.feed, props.latestRun);
   const terminalAssistantMessageIds = (() => {
