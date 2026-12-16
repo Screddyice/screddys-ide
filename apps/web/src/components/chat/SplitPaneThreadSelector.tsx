@@ -10,11 +10,11 @@ export const splitPaneHeaderClass =
 const titlebarHeightWideClass = "@min-[36rem]/split-workspace:h-[var(--workspace-topbar-height)]";
 
 /** Height for a split pane header. Leading/trailing insets are data attributes. */
-export function splitPaneChromeClass(index: number, paneCount: number): string {
+export function splitPaneChromeClass(index: number, paneCount: number, stacked = false): string {
   const titlebar =
     index === 0
       ? "h-[var(--workspace-topbar-height)]"
-      : paneCount !== 3 && index === 1
+      : paneCount !== 3 && index === 1 && !stacked
         ? titlebarHeightWideClass
         : "";
   return titlebar || "h-8";
@@ -24,14 +24,15 @@ export function splitPaneChromeClass(index: number, paneCount: number): string {
 export function splitPaneChromeAttrs(
   index: number,
   paneCount: number,
-  options: { readonly leadingControls?: boolean } = {},
+  options: { readonly leadingControls?: boolean; readonly stacked?: boolean } = {},
 ): { "data-split-pane-leading"?: ""; "data-split-pane-trailing"?: "" | "stacked" | "wide" } {
   const attrs: {
     "data-split-pane-leading"?: "";
     "data-split-pane-trailing"?: "" | "stacked" | "wide";
   } = {};
   if (options.leadingControls && index === 0) attrs["data-split-pane-leading"] = "";
-  if (paneCount === 3) {
+  if (paneCount === 3 || (paneCount === 2 && options.stacked)) {
+    // The first pane owns the window's top-right corner at every width.
     if (index === 0) attrs["data-split-pane-trailing"] = "";
   } else if (index === 0) {
     attrs["data-split-pane-trailing"] = "stacked";
@@ -83,7 +84,7 @@ export function SplitPaneThreadSelector({
       title={title ?? undefined}
       variant="outline"
       size="xs"
-      className="min-w-0 flex-1 justify-between"
+      className="min-w-12 flex-1 justify-between"
       onClick={onToggle}
     >
       <span className="min-w-0 truncate" dir="auto">

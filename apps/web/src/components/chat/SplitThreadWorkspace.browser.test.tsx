@@ -91,7 +91,8 @@ vi.mock("../../state/environments", () => ({
     environments: [{ environmentId: projectRef.environmentId, connection: { phase: "connected" } }],
   }),
 }));
-vi.mock("../../state/session", () => ({
+vi.mock("../../state/session", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../state/session")>()),
   useEnvironmentsWithScope: () => new Set([projectRef.environmentId]),
 }));
 vi.mock("../../hooks/useEnsureProjectFolder", () => ({
@@ -721,4 +722,329 @@ it("keeps both threads in place when the route changes to the already open pane"
   await expect.element(review).toBeVisible();
   expect(build.element().getBoundingClientRect().left).toBeCloseTo(firstLeft, 0);
   expect(review.element().getBoundingClientRect().left).toBeCloseTo(secondLeft, 0);
+});
+
+const orientationStorageKey = "screddy:split-orientation:v1";
+
+async function withViewport(width: number, height: number) {
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(width, height);
+  return { [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height) };
+}
+
+function clearOrientation() {
+  return { [Symbol.dispose]: () => window.localStorage.removeItem(orientationStorageKey) };
+}
+
+/** Presses a pane's move handle, drags it to a point in the viewport, and optionally releases. */
+async function dragPaneHandle(handle: Element, to: { x: number; y: number }, release: boolean) {
+  const rect = handle.getBoundingClientRect();
+  const from = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+  const pointer = { bubbles: true, cancelable: true, isPrimary: true, pointerId: 7 };
+  // Synthetic pointers are not active in the browser, so capture is requested but not granted.
+  using _capture = vi.spyOn(handle, "setPointerCapture").mockImplementation(() => {});
+  await act(() => {
+    handle.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        ...pointer,
+        button: 0,
+        buttons: 1,
+        clientX: from.x,
+        clientY: from.y,
+      }),
+    );
+    handle.dispatchEvent(
+      new PointerEvent("pointermove", {
+        ...pointer,
+        buttons: 1,
+        clientX: from.x + 12,
+        clientY: from.y + 12,
+      }),
+    );
+    handle.dispatchEvent(
+      new PointerEvent("pointermove", { ...pointer, buttons: 1, clientX: to.x, clientY: to.y }),
+    );
+    if (release) {
+      handle.dispatchEvent(
+        new PointerEvent("pointerup", { ...pointer, buttons: 0, clientX: to.x, clientY: to.y }),
+      );
+    }
+  });
+}
+
+/** Layout changes run inside a view transition whose overlay swallows hit testing until it ends. */
+async function settleLayoutTransition() {
+  await expect
+    .poll(() => document.getAnimations().filter((a) => a.playState === "running").length)
+    .toBe(0);
+}
+
+async function renderBuildAndReview() {
+  const build = { environmentId: projectRef.environmentId, threadId: ThreadId.make("Build") };
+  const screen = await render(
+    <div className="flex h-dvh min-w-0 flex-col">
+      <SplitThreadWorkspace currentThread={build} initialPaneCount={2}>
+        <PrimaryChatForMoveTest />
+      </SplitThreadWorkspace>
+    </div>,
+  );
+  await screen.getByRole("button", { name: "Choose a thread for pane 2" }).click();
+  await screen.getByRole("button", { name: "Review", exact: true }).click();
+  const pane = (title: string) =>
+    screen
+      .getByRole("textbox", { name: `Message ${title}` })
+      .element()
+      .closest<HTMLElement>("[data-split-layout-pane]")!;
+  return { screen, pane, [Symbol.asyncDispose]: () => screen[Symbol.asyncDispose]() };
+}
+
+it("stacks two panes by dragging a pane to the top or bottom edge and back to side by side at the left or right edge", async () => {
+  using _clear = clearOrientation();
+  await using _viewport = await withViewport(1000, 720);
+  await using view = await renderBuildAndReview();
+  const { screen, pane } = view;
+  const layout = document.querySelector<HTMLElement>("[data-split-layout-active]")!;
+  const build = pane("Build");
+  const review = pane("Review");
+  const grip = screen.getByRole("button", { name: "Move pane 2", exact: true }).element();
+  const rect = (element: Element) => element.getBoundingClientRect();
+
+  expect(layout.dataset.splitOrientation).toBe("columns");
+  expect(rect(review).left).toBeGreaterThan(rect(build).left);
+  expect(rect(review).top).toBeCloseTo(rect(build).top, 0);
+
+  // A middle drop still swaps the panes without changing the layout.
+  await dragPaneHandle(
+    grip,
+    { x: rect(build).left + rect(build).width / 2, y: rect(build).top + rect(build).height / 2 },
+    true,
+  );
+  await expect.poll(() => rect(review).left < rect(build).left).toBe(true);
+  await settleLayoutTransition();
+  expect(layout.dataset.splitOrientation).toBe("columns");
+
+  // Hovering the bottom edge highlights that drop zone only.
+  const bottomPoint = {
+    x: rect(build).left + rect(build).width / 2,
+    y: rect(build).bottom - 24,
+  };
+  await dragPaneHandle(
+    screen.getByRole("button", { name: "Move pane 1", exact: true }).element(),
+    bottomPoint,
+    false,
+  );
+  const active = document.querySelectorAll("[data-split-drop-active]");
+  expect(active).toHaveLength(1);
+  expect(active[0]).toHaveAttribute("data-split-drop-zone", "bottom");
+  expect(active[0]!.closest("[data-split-layout-pane]")).toBe(build);
+  await act(() => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  });
+  expect(document.querySelectorAll("[data-split-drop-active]")).toHaveLength(0);
+
+  // Dropping on an edge stacks the panes: Review (pane 1) goes underneath Build.
+  await dragPaneHandle(
+    screen.getByRole("button", { name: "Move pane 1", exact: true }).element(),
+    bottomPoint,
+    true,
+  );
+  await expect.poll(() => layout.dataset.splitOrientation).toBe("rows");
+  await settleLayoutTransition();
+  expect(window.localStorage.getItem(orientationStorageKey)).toBe('"rows"');
+  expect(rect(review).top).toBeGreaterThanOrEqual(rect(build).bottom - 1);
+  expect(rect(review).width).toBeCloseTo(rect(build).width, 0);
+  expect(pane("Build")).toBe(build);
+  expect(pane("Review")).toBe(review);
+
+  // The divider resizes the stacked panes.
+  const divider = screen.getByRole("separator", { name: "Resize pane rows 1 and 2" });
+  await expect.element(divider).toBeVisible();
+  expect(
+    getComputedStyle(
+      document.querySelector<HTMLElement>('[role="separator"][aria-label="Resize pane widths"]')!,
+    ).display,
+  ).toBe("none");
+  const buildHeight = rect(build).height;
+  {
+    const handle = divider.element();
+    using _capture = vi.spyOn(handle, "setPointerCapture").mockImplementation(() => {});
+    const box = rect(handle);
+    const x = box.x + 40;
+    const y = box.y + box.height / 2;
+    const pointer = { bubbles: true, cancelable: true, isPrimary: true, pointerId: 3 };
+    await act(() => {
+      handle.dispatchEvent(
+        new PointerEvent("pointerdown", {
+          ...pointer,
+          button: 0,
+          buttons: 1,
+          clientX: x,
+          clientY: y,
+        }),
+      );
+      handle.dispatchEvent(
+        new PointerEvent("pointermove", { ...pointer, buttons: 1, clientX: x, clientY: y + 60 }),
+      );
+      handle.dispatchEvent(
+        new PointerEvent("pointerup", { ...pointer, buttons: 0, clientX: x, clientY: y + 60 }),
+      );
+    });
+  }
+  expect(rect(build).height).toBeGreaterThan(buildHeight + 20);
+
+  // Dropping on the top edge puts the dragged pane above the other one.
+  await dragPaneHandle(
+    screen.getByRole("button", { name: "Move pane 2", exact: true }).element(),
+    { x: rect(build).left + rect(build).width / 2, y: rect(build).top + 24 },
+    true,
+  );
+  await expect.poll(() => rect(review).top >= rect(build).bottom - 1).toBe(false);
+  await settleLayoutTransition();
+  expect(layout.dataset.splitOrientation).toBe("rows");
+  expect(rect(review).bottom).toBeLessThanOrEqual(rect(build).top + 1);
+
+  // A left or right edge drop returns to side by side.
+  await dragPaneHandle(
+    screen.getByRole("button", { name: "Move pane 1", exact: true }).element(),
+    { x: rect(build).right - 24, y: rect(build).top + rect(build).height / 2 },
+    true,
+  );
+  await expect.poll(() => layout.dataset.splitOrientation).toBe("columns");
+  expect(window.localStorage.getItem(orientationStorageKey)).toBe('"columns"');
+  expect(rect(review).left).toBeGreaterThanOrEqual(rect(build).right - 1);
+  expect(rect(review).top).toBeCloseTo(rect(build).top, 0);
+  await expect.element(screen.getByRole("separator", { name: "Resize pane widths" })).toBeVisible();
+});
+
+it("restores the chosen layout after a restart and flips it from the move menu", async () => {
+  using _clear = clearOrientation();
+  await using _viewport = await withViewport(1000, 720);
+  window.localStorage.setItem(orientationStorageKey, '"rows"');
+  await using view = await renderBuildAndReview();
+  const { screen, pane } = view;
+  const layout = document.querySelector<HTMLElement>("[data-split-layout-active]")!;
+  expect(layout.dataset.splitOrientation).toBe("rows");
+  expect(pane("Review").getBoundingClientRect().top).toBeGreaterThanOrEqual(
+    pane("Build").getBoundingClientRect().bottom - 1,
+  );
+
+  await screen.getByRole("button", { name: "Move pane 2", exact: true }).click();
+  await page.getByRole("button", { name: "Place panes side by side" }).click();
+  await expect.poll(() => layout.dataset.splitOrientation).toBe("columns");
+  expect(window.localStorage.getItem(orientationStorageKey)).toBe('"columns"');
+});
+
+it("keeps pane order and focus for threads opened while panes are stacked", async () => {
+  using _clear = clearOrientation();
+  await using _viewport = await withViewport(1000, 720);
+  window.localStorage.setItem(orientationStorageKey, '"rows"');
+  await using view = await renderBuildAndReview();
+  const { pane } = view;
+  const build = pane("Build");
+  const top = build.getBoundingClientRect().top;
+  await act(() => {
+    expect(tryOpenThreadInSplitWorkspace(splitThreadRef("Review"))).toBe(true);
+  });
+  expect(pane("Build")).toBe(build);
+  expect(build.getBoundingClientRect().top).toBeCloseTo(top, 0);
+  await act(() => {
+    expect(tryOpenThreadInSplitWorkspace(splitThreadRef("Design"))).toBe(true);
+  });
+  await expect.poll(() => document.querySelector("[aria-label='Message Design']")).not.toBeNull();
+  expect(pane("Build")).toBe(build);
+  expect(build.getBoundingClientRect().top).toBeCloseTo(top, 0);
+});
+
+const overlaps = (a: DOMRect, b: DOMRect) =>
+  a.left < b.right - 0.5 && a.right > b.left + 0.5 && a.top < b.bottom && a.bottom > b.top;
+
+it.each([
+  { viewport: 1300, folded: false, splitVisible: true },
+  { viewport: 900, folded: true, splitVisible: true },
+  { viewport: 640, folded: true, splitVisible: false },
+] as const)(
+  "adapts the first pane header at a $viewport px window without overlaps",
+  async ({ viewport, folded, splitVisible }) => {
+    await using _viewport = await withViewport(viewport, 600);
+    await using screen = await render(
+      <div
+        className="relative flex h-dvh min-w-0 flex-col"
+        data-sidebar-state="collapsed"
+        style={{ "--workspace-titlebar-content-left": "7rem" } as React.CSSProperties}
+      >
+        <div
+          data-testid="sidebar-toggle"
+          className="absolute top-2 left-[5rem] z-50 h-7 w-7"
+          aria-hidden
+        />
+        <SplitThreadWorkspace standalone initialPaneCount={2} />
+      </div>,
+    );
+    const pane = screen.getByRole("region", { name: "Pane 1", exact: true });
+    const header = pane.element().querySelector<HTMLElement>("[data-split-pane-header]")!;
+    const chooser = pane.getByRole("button", { name: "Choose a thread for pane 1" });
+    const overflow = pane.getByRole("button", { name: "More pane actions", includeHidden: true });
+    const hide = pane.getByRole("button", { name: "Hide toolbar", includeHidden: true });
+    const split = pane.getByRole("button", { name: "Split screen", includeHidden: true });
+    const sidebar = document.querySelector("[data-testid=sidebar-toggle]")!.getBoundingClientRect();
+    const paneWidth = pane.element().getBoundingClientRect().width;
+    expect(paneWidth < 30 * 16).toBe(folded);
+
+    const shown = (locator: typeof chooser) => {
+      const el = locator.element();
+      return getComputedStyle(el).display !== "none" && el.getBoundingClientRect().width > 0;
+    };
+    expect(shown(overflow)).toBe(folded);
+    expect(shown(hide)).toBe(!folded);
+    expect(shown(split)).toBe(splitVisible);
+
+    // Every visible control stays inside the header and clear of its neighbours.
+    const headerBox = header.getBoundingClientRect();
+    const visible = [chooser, overflow, hide, split]
+      .filter(shown)
+      .map((locator) => locator.element().getBoundingClientRect());
+    for (const box of visible) {
+      expect(box.left).toBeGreaterThanOrEqual(headerBox.left - 0.5);
+      expect(box.right).toBeLessThanOrEqual(headerBox.right + 0.5);
+    }
+    for (const [index, box] of visible.entries()) {
+      for (const other of visible.slice(index + 1)) expect(overlaps(box, other)).toBe(false);
+    }
+    // The title keeps real room, and the sidebar toggle never covers it.
+    const title = chooser.element().getBoundingClientRect();
+    expect(title.width).toBeGreaterThanOrEqual(48);
+    expect(overlaps(title, sidebar)).toBe(false);
+    if (splitVisible) {
+      expect(overlaps(split.element().getBoundingClientRect(), sidebar)).toBe(false);
+    }
+  },
+);
+
+it("keeps the folded header controls clear of each other when two panes are stacked", async () => {
+  using _clear = clearOrientation();
+  await using _viewport = await withViewport(420, 700);
+  window.localStorage.setItem(orientationStorageKey, '"rows"');
+  await using screen = await render(
+    <div className="relative flex h-dvh min-w-0 flex-col">
+      <SplitThreadWorkspace standalone initialPaneCount={2} />
+    </div>,
+  );
+  const first = screen.getByRole("region", { name: "Pane 1", exact: true });
+  const second = screen.getByRole("region", { name: "Pane 2", exact: true });
+  expect(second.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(
+    first.element().getBoundingClientRect().bottom - 1,
+  );
+  for (const pane of [first, second]) {
+    const header = pane.element().querySelector<HTMLElement>("[data-split-pane-header]")!;
+    const chooser = pane.getByRole("button", { name: /Choose a thread for pane/ }).element();
+    expect(chooser.getBoundingClientRect().width).toBeGreaterThanOrEqual(48);
+    expect(chooser.getBoundingClientRect().right).toBeLessThanOrEqual(
+      header.getBoundingClientRect().right + 0.5,
+    );
+  }
+  await expect.element(first.getByRole("button", { name: "More pane actions" })).toBeVisible();
+  await expect
+    .element(second.getByRole("button", { name: "More pane actions" }))
+    .not.toBeInTheDocument();
 });

@@ -23,6 +23,8 @@ export type SplitPaneCount = (typeof layouts)[number]["count"];
 interface LayoutControl {
   readonly paneCount: SplitPaneCount;
   readonly setPaneCount: (count: SplitPaneCount) => void;
+  /** Two panes stacked top over bottom instead of side by side. */
+  readonly stacked?: boolean;
 }
 
 export const SplitContext = createContext<LayoutControl | null>(null);
