@@ -64,6 +64,8 @@ export class FolderWork extends Context.Service<
       },
       ProjectionStore.ProjectionStoreV2Error
     >;
+    /** Every clone below the folder, nearest first, without the worktrees made from them. */
+    readonly findClones: (root: string) => Effect.Effect<ReadonlyArray<FolderCheckout>>;
     readonly save: (
       input: CrossMachinePolicy & {
         readonly threadId: ThreadId;
@@ -154,6 +156,36 @@ export const make = Effect.gen(function* () {
     for (const base of besides) yield* look(base, climbs);
     return yield* Effect.forEach(checkouts, identify);
   });
+
+  const findClones: FolderWork["Service"]["findClones"] = Effect.fn("FolderWork.findClones")(
+    function* (root) {
+      const clones: string[] = [];
+      let folders = [root];
+      for (let depth = 0; depth < 4 && folders.length > 0; depth++) {
+        const below = yield* Effect.forEach(
+          folders,
+          Effect.fnUntraced(function* (folder) {
+            // A worktree has a file there, and belongs to a clone that is found on its own.
+            const kind = yield* fileSystem.stat(path.join(folder, ".git")).pipe(
+              Effect.map((info) => info.type),
+              Effect.orElseSucceed(() => null),
+            );
+            if (kind === "Directory") clones.push(folder);
+            if (kind !== null) return [];
+            const names = yield* fileSystem
+              .readDirectory(folder)
+              .pipe(Effect.orElseSucceed((): string[] => []));
+            return names
+              .filter((name) => !name.startsWith(".") && name !== "node_modules")
+              .map((name) => path.join(folder, name));
+          }),
+          { concurrency: 16 },
+        );
+        folders = below.flat();
+      }
+      return yield* Effect.forEach(clones, identify, { concurrency: 8 });
+    },
+  );
 
   const inspect: FolderWork["Service"]["inspect"] = Effect.fn("FolderWork.inspect")(function* ({
     threadId,
@@ -255,7 +287,7 @@ export const make = Effect.gen(function* () {
     return { stays: null, saved, left };
   });
 
-  return FolderWork.of({ inspect, save });
+  return FolderWork.of({ inspect, findClones, save });
 });
 
 export const layer = Layer.effect(FolderWork, make);

@@ -99,6 +99,8 @@ It needs the `gh` command signed in, and only runs for private repositories. An 
 
 A thread can also sit in a folder that holds many repositories, such as `~/projects`. After each turn the machine then looks at what the thread's commands and edits named, helper agents included, and backs up each of those repositories that has unfinished work. The thread stays where it is when an excluded name appears in its messages or commands, when it used a repository from an account that is not allowed, or when it used more than ten. If a repository has unfinished work in two checkouts, neither is backed up, because one would replace the other.
 
+Before a machine takes such a thread over, it can find the clones it already has in that folder and check each repository without changing it.
+
 The server can also take a backup over. On a machine that has not seen the thread, it opens the work in a new worktree; on one that has, it moves that checkout forward, commits and uncommitted changes included. It only does so when the checkout still holds work both machines already had. If both changed, or a file is in the way, even an ignored one, it stops and changes nothing. Secret files that stayed on a machine are left as they are. It also waits for other threads: a folder is never moved while one is working in it. Apps can ask for this with the `git.takeOverWork` request, which says why when it stops.
 
 ### Let the phone switch between your Mac and the cloud

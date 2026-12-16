@@ -236,6 +236,7 @@ it.layer(layerGit)("WorkBackup", (it) => {
         ...mac,
         read: (name: string) => read(mac.cwd, name),
         send: mac.capture.pipe(Effect.andThen(mac.save())),
+        check: mac.backup.check({ ...policy, cwd: mac.cwd, from: cloudThread, threadId }),
         receive: mac.backup.receive({ ...policy, cwd: mac.cwd, from: cloudThread, threadId }),
       },
       cloud,
@@ -264,6 +265,8 @@ it.layer(layerGit)("WorkBackup", (it) => {
       yield* cloud.write("file.txt", "cloud edit\n");
       yield* cloud.save;
 
+      assert.strictEqual((yield* mac.check).status, "received");
+      assert.strictEqual(yield* mac.read("file.txt"), "mac edit\n");
       assert.strictEqual((yield* mac.receive).status, "received");
       assert.strictEqual(yield* mac.read("file.txt"), "cloud edit\n");
       assert.isNull(yield* mac.read("new.txt"));
@@ -354,6 +357,7 @@ it.layer(layerGit)("WorkBackup", (it) => {
       yield* cloud.save;
       const before = yield* mac.git(["status", "--porcelain=v2", "--branch"]);
 
+      assert.strictEqual((yield* mac.check).status, "diverged");
       assert.strictEqual((yield* mac.receive).status, "diverged");
       assert.strictEqual(yield* mac.read("notes.txt"), "only on the mac\n");
       assert.strictEqual(yield* mac.git(["status", "--porcelain=v2", "--branch"]), before);

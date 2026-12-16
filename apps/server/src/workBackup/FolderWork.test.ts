@@ -86,7 +86,18 @@ const fixture = Effect.fn("test.folderWorkFixture")(function* (
     });
     return { result, uploads };
   });
-  return { root, git: gitIn, edit, save };
+  const findClones = FolderWork.make.pipe(
+    Effect.flatMap((service) => service.findClones(root)),
+    Effect.map((found) => found.map((clone) => path.relative(root, clone.path)).toSorted()),
+    Effect.provide(
+      Layer.mergeAll(
+        Layer.mock(CheckpointStore.CheckpointStore)({}),
+        Layer.mock(WorkBackup.WorkBackup)({}),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
+      ),
+    ),
+  );
+  return { root, git: gitIn, edit, save, findClones };
 });
 
 it.layer(layerGit)("FolderWork", (it) => {
@@ -144,6 +155,14 @@ it.layer(layerGit)("FolderWork", (it) => {
       yield* f.git("taken", "switch", "-c", WorkBackup.workBranch(threadId));
       const { uploads } = yield* f.save({ items, previous: { stays: null, saved, left: [] } });
       assert.deepEqual(uploads, ["copy", "taken"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("finds the clones in a folder, but not the worktrees made from them", () =>
+    Effect.gen(function* () {
+      const f = yield* fixture({ "org/ide": "acme/ide", site: "acme/site" });
+      yield* f.git("org/ide", "worktree", "add", "-b", "copy", `${f.root}/copies/ide`);
+      assert.deepEqual(yield* f.findClones, ["org/ide", "site"]);
     }).pipe(Effect.scoped),
   );
 
