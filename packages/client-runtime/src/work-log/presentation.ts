@@ -651,6 +651,20 @@ export function summarizeToolGroup(entries: ReadonlyArray<WorkLogPresentationEnt
   return { summary, hasFailure: summaries.some((group) => group.failedCount > 0) };
 }
 
+/** The logo a collapsed group shows: its first tool's, or else the next one it has. */
+export function toolGroupIcon(
+  entries: ReadonlyArray<WorkLogPresentationEntry>,
+): ToolActivityIcon | undefined {
+  const primary = entries.find((entry) => entry.toolSource !== undefined)?.toolSource;
+  return (
+    entries.find((entry) => primary && entry.toolSource?.key === primary.key && entry.toolIcon)
+      ?.toolIcon ??
+    primary?.icon ??
+    entries.find((entry) => entry.toolSource?.icon)?.toolSource?.icon ??
+    entries.findLast((entry) => entry.toolIcon !== undefined)?.toolIcon
+  );
+}
+
 export function toolGroupSummaryKind(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
 ): ToolGroupSummaryKind {

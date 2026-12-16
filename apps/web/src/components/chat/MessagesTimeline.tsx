@@ -6,6 +6,7 @@ import { ThreadFindTimelineContext } from "./ThreadFindProvider";
 import { MarkdownFindContext } from "./markdownFindContext";
 import { useChatCanvas } from "./ChatCanvasContext";
 import { WorkLogBlock } from "./WorkLog";
+import { threadMentionPlugins } from "./threadMentionMarkdown.logic";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
 import { deriveTimelineMinimapItems } from "./timelineMinimapItems";
@@ -18,6 +19,7 @@ import {
   type ServerProviderSkill,
   type RunId,
   ThreadId,
+  type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/scroll-anchor";
@@ -189,6 +191,7 @@ function TimelineListFooter({
   );
 }
 
+const NO_PULL_REQUESTS: ReadonlyArray<ThreadPullRequestLink> = [];
 const EMPTY_TIMELINE_SKILLS: ReadonlyArray<ServerProviderSkill> = [];
 const TIMELINE_MAINTAIN_SCROLL_AT_END = {
   animated: false,
@@ -245,6 +248,8 @@ interface MessagesTimelineProps {
 
   listRef: React.RefObject<LegendListRef | null>;
   timelineEntries: ReadonlyArray<TimelineEntry>;
+  /** Pull requests attached to the thread, which replies may name by number alone. */
+  linkedPullRequests?: ReadonlyArray<ThreadPullRequestLink>;
   latestRun: TimelineLatestRun | null;
   /** The run the screen reader announcer follows; see announcedRun. */
   announcedRun?: { readonly runId: RunId; readonly status: TimelineLatestRun["status"] } | null;
@@ -356,6 +361,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   awaitingRequestId = null,
   listRef,
   timelineEntries,
+  linkedPullRequests = NO_PULL_REQUESTS,
   findOpen = false,
   findExpanded = false,
   findQuery = "",
@@ -1014,6 +1020,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     routeThreadKey,
     threadRef: citationThreadRef,
     markdownCwd,
+    mentionPlugins: threadMentionPlugins(timelineEntries, linkedPullRequests),
     resolvedTheme,
     workspaceRoot,
     skills,
