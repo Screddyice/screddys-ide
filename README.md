@@ -321,6 +321,10 @@ A thread that is truly done settles on its own. That means its latest run comple
 
 A project whose folder has been deleted or moved shows the default project icon. Screddy no longer logs a "Failed to normalize the workspace root" error for it each time the app loads.
 
+## Suggested next prompt
+
+After a turn finishes, the empty composer can show a suggested next prompt in grey. Press `Tab` to accept it; nothing is sent until you send it. When Screddy takes the suggestion from a list in the agent's reply, it only uses an item written as an instruction, such as "Deploy the fix once its checks pass". Status lines such as "**Live commit:** …" or "Test results: 12 passed" are never offered, and bold markers are removed. If nothing in the reply reads as a next step, the composer may show no suggestion.
+
 ## Appearance
 
 The sun or moon button in the sidebar footer switches between light and dark mode. The same button sits beside **Split workspace** in the thread header. A theme that has only one mode disables the button and says so in its tooltip.
