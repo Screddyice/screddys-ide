@@ -618,6 +618,7 @@ const layerWorkBackupWorker = Layer.effectDiscard(
 );
 
 const layerWorkTakeover = WorkTakeover.layer.pipe(
+  Layer.provide(FolderWork.layer),
   Layer.provide(WorkBackup.layer),
   Layer.provide(ProcessRunner.layer),
   Layer.provide(ProjectionStoreV2.layer),
