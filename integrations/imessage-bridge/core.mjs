@@ -737,6 +737,29 @@ export function autopilotChanges(threads, seen, skip) {
 }
 
 /**
+ * One run can stop to wait more than once, and only its first stop changes `latestRunId`.
+ * Adds the chats the task list saw start waiting, so the assistant reads each new question.
+ */
+export function withWaitingChats(triggers, threadIds, threads) {
+  const listed = new Set(triggers.map((trigger) => trigger.threadId));
+  const again = threads
+    .filter(
+      (thread) =>
+        threadIds.has(thread.threadId) &&
+        !listed.has(thread.threadId) &&
+        AUTOPILOT_STATUSES.has(thread.status),
+    )
+    .map(({ threadId, title, status, latestRunId }) => ({
+      threadId,
+      title,
+      status,
+      latestRunId,
+      again: true,
+    }));
+  return [...triggers, ...again];
+}
+
+/**
  * What belongs in a text. operator-brief.md repeats it word for word (a test checks that);
  * existing chats never re-read the brief, so replies and autopilot steps carry it too.
  */

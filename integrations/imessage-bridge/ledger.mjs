@@ -175,6 +175,8 @@ export function isOwnTrackerText(text) {
   if (/^Sample status check, not a real update\b/iu.test(trimmed)) return true;
   if (/^I'll keep track of /iu.test(trimmed)) return true;
   if (/^Just a reminder:/iu.test(trimmed)) return true;
+  if (/\bneeds you(?:\.$|: )/iu.test(trimmed) || /\bfailed its last run\.$/iu.test(trimmed))
+    return true;
   if (
     /\b(?:one|two|three|four|five|six|seven|eight|nine|\d+) things are waiting on you\b/iu.test(
       trimmed,
@@ -380,6 +382,19 @@ export function threadTimestamp(thread) {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+const FAILED_NEED = "check on it; the last run failed";
+const VAGUE_NEEDS = new Set([
+  FAILED_NEED,
+  "answer a question or approve a prompt",
+  "step in — it's waiting for you",
+  "step in",
+]);
+
+/** True when the task list knows a chat stopped but not what it is asking. */
+export function isVagueNeed(task) {
+  return VAGUE_NEEDS.has(task?.blockerNote || "step in");
+}
+
 export function needFromThread(thread) {
   const pending =
     thread?.pendingPrompt || thread?.pendingRequest || thread?.waitingOn || thread?.need;
@@ -387,7 +402,7 @@ export function needFromThread(thread) {
   if ((thread?.pendingRequestCount ?? 0) > 0) return "answer a question or approve a prompt";
   if (thread?.needsYou === true) return "step in — it's waiting for you";
   if (thread?.status === "waiting") return "step in — it's waiting for you";
-  if (thread?.status === "failed") return "check on it; the last run failed";
+  if (thread?.status === "failed") return FAILED_NEED;
   return "step in";
 }
 
@@ -820,19 +835,19 @@ export function formatWaiting(tasks, { reminder = false } = {}) {
   if (list.length === 0) return "";
   const prefix = reminder ? "Just a reminder: " : "";
   const line = (task) => {
-    const title = theTitle(task.title);
-    const need = sanitizePlainText(task.blockerNote || "step in").replace(/\.$/u, "");
-    const cleaned = need.replace(/^(i need you to|please)\s+/iu, "");
-    return `I need you to ${cleaned} for ${title}`;
+    const title = cap(humanizeTitle(task.title));
+    if (isVagueNeed(task))
+      return task.blockerNote === FAILED_NEED
+        ? `${title} failed its last run.`
+        : `${title} needs you.`;
+    const need = sanitizePlainText(task.blockerNote).replace(/^(i need you to|please)\s+/iu, "");
+    return `${title} needs you: ${need}${/[.?!]$/u.test(need) ? "" : "."}`;
   };
-  if (list.length === 1) {
-    const task = list[0];
-    const title = theTitle(task.title);
-    const kind = task.status === "blocked" ? "is stuck" : "is waiting on you";
-    return sanitizePlainText(`${prefix}${cap(title)} work ${kind}. ${line(task)}.`);
-  }
+  const lines = list.map(line).join(" ");
   return sanitizePlainText(
-    `${prefix}${cap(countWord(list.length))} things are waiting on you. ${list.map((task) => `${line(task)}.`).join(" ")}`,
+    list.length === 1
+      ? `${prefix}${lines}`
+      : `${prefix}${cap(countWord(list.length))} things need you. ${lines}`,
   );
 }
 

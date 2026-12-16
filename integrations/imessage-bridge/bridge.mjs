@@ -27,6 +27,7 @@ import {
   autopilotChanges,
   SHORT_TEXT_RULE,
   autopilotNote,
+  withWaitingChats,
   autopilotText,
   assistantWakeReports,
   settledAssistantRun,
@@ -71,6 +72,8 @@ import {
   addTasks,
   formatIdleNudge,
   formatWaiting,
+  isVagueNeed,
+  needFromThread,
   ledgerPath,
   ledgerStatusState,
   ledgerTick,
@@ -727,6 +730,8 @@ async function switchModel(context, key, entry, { userText } = {}) {
     : { ok: true, text: switchedText(entry, carried) };
 }
 
+const textId = (text) => NodeCrypto.createHash("sha256").update(text).digest("hex").slice(0, 16);
+
 const lastAssistantText = (memory) => {
   const turns = memory?.turns ?? [];
   for (let index = turns.length - 1; index >= 0; index -= 1) {
@@ -994,8 +999,9 @@ async function sendLedgerTexts(context, chatGuid, texts) {
   }
 }
 
+/** Returns the chats that stopped without saying why; autopilot reads those and asks for them. */
 async function trackLedger(context, chatGuid, list) {
-  if (!context.ledger) return;
+  if (!context.ledger) return [];
   const { config } = context;
   const operatorIds = context.threads.operatorIds?.() ?? [];
   const tick = ledgerTick({
@@ -1007,8 +1013,10 @@ async function trackLedger(context, chatGuid, list) {
   let next = tick.ledger;
   // Everything this check has to say goes out as one text, not one text per kind.
   const updates = [];
+  const unread = tick.waiting.filter((task) => task.threadId && isVagueNeed(task));
+  const known = tick.waiting.filter((task) => !unread.includes(task));
+  if (known.length) updates.push(formatWaiting(known));
   if (tick.waiting.length) {
-    updates.push(formatWaiting(tick.waiting));
     next = recordWaitingNotified(next, tick.waiting);
   }
   if (tick.reminders.length) {
@@ -1045,6 +1053,7 @@ async function trackLedger(context, chatGuid, list) {
     next = recordResume(next, item.task.id);
   }
   context.ledger.write(next);
+  return unread.map((task) => task.threadId);
 }
 
 export function startAutopilot(context, enqueue) {
@@ -1061,6 +1070,8 @@ export function startAutopilot(context, enqueue) {
   let lastAssistantRun;
   // Assistant runs already texted, or there before the bridge started; null until first read.
   let reported = null;
+  // Chats that stopped to wait and that the assistant has not read yet.
+  const unread = new Set();
 
   const persistProactive = (patch) => {
     if (!threads.setProactive) return;
@@ -1214,7 +1225,7 @@ export function startAutopilot(context, enqueue) {
     if (!currentTurn()) return;
     list = list.filter((thread) => !threads.dismissed(thread));
     await flushQueued(list);
-    await trackLedger(context, chatGuid, list);
+    for (const id of await trackLedger(context, chatGuid, list)) unread.add(id);
     const assistant = threads.get(chatGuid);
     const assistantThread = list.find((thread) => thread.threadId === assistant);
     if (
@@ -1234,8 +1245,12 @@ export function startAutopilot(context, enqueue) {
     if (!currentTurn()) return;
     if (!seen) seen = next.seen;
     const memory = threads.conversation?.(chatGuid);
-    const topics = next.triggers.length ? await bridgeIo.readMemory(next.triggers) : [];
-    for (const trigger of next.triggers) {
+    const triggers = withWaitingChats(next.triggers, unread, list);
+    // A chat that went back to work answered its own question.
+    for (const id of unread)
+      if (!triggers.some((trigger) => trigger.threadId === id)) unread.delete(id);
+    const topics = triggers.length ? await bridgeIo.readMemory(triggers) : [];
+    for (const trigger of triggers) {
       if (!currentTurn()) break;
       const action = routeText(
         config,
@@ -1264,8 +1279,14 @@ export function startAutopilot(context, enqueue) {
       if (result.failure) {
         // Your next text gets the plain-words error and the switch offer; autopilot stays quiet.
         log(`autopilot's assistant run failed (${result.failure}): ${result.detail ?? ""}`);
+        // Nobody read the question, so at least say which chat has one.
+        if (unread.delete(trigger.threadId) && config.proactive)
+          await sendLedgerTexts(context, chatGuid, [
+            formatWaiting([{ ...trigger, blockerNote: needFromThread(trigger) }]),
+          ]);
         continue;
       }
+      unread.delete(trigger.threadId);
       const text = autopilotText(result.text);
       if (context.ledger && trigger.title) {
         const isDone = typeof result.text === "string" && /^DONE:/i.test(result.text.trim());
@@ -1282,6 +1303,10 @@ export function startAutopilot(context, enqueue) {
             latestRunId: trigger.latestRunId,
             kind: trigger.status,
             needsYou: trigger.status === "waiting",
+            // Events are deduped per run, so a later question in the same run needs its own id.
+            ...(trigger.again && {
+              id: `${trigger.threadId}:${trigger.latestRunId}:${textId(text)}`,
+            }),
           },
           text,
         );
