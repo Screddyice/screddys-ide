@@ -97,6 +97,8 @@ Three settings in a machine's server settings control it: `workBackup` turns it 
 
 It needs the `gh` command signed in, and only runs for private repositories. An excluded name counts wherever it appears: the repository, the folder, the project or the thread title. Capitals, spaces, dashes and underscores make no difference. New or changed files that usually hold secrets, such as `.env`, `.npmrc` and key files, stay on the machine, and a commit you never pushed that has one of those files stops the backup. Other files are not scanned for secrets, but the repository's own pre-push checks run and can refuse a backup. A backup that fails is written to the server log and never holds up a turn. Anyone with access to the repository can fetch the hidden ref. Nothing picks a backup up by itself yet; to read one, run `git ls-remote origin 'refs/screddy/backup/*'` and fetch it.
 
+The server can also take a backup over. On a machine that has not seen the thread, it opens the work in a new worktree; on one that has, it moves that checkout forward, commits and uncommitted changes included. It only does so when the checkout still holds work both machines already had. If both changed, or a file is in the way, even an ignored one, it stops and changes nothing. Secret files that stayed on a machine are left as they are. No button or setting uses this yet.
+
 It does not yet move a thread when the first machine is switched off. The history is read from the first machine when you send, so that machine has to be reachable at that moment.
 
 ## Remember which threads were open (ClaudeMem)
