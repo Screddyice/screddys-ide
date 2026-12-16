@@ -15,6 +15,7 @@ import {
   routeText,
   threadKey,
   autopilotChanges,
+  SHORT_TEXT_RULE,
   autopilotNote,
   autopilotText,
   assistantWakeReports,
@@ -812,6 +813,8 @@ describe("autopilot", () => {
     expect(note).toContain("NONE");
     expect(note).toContain("ASK");
     expect(note).toContain("DONE");
+    expect(note).toContain(SHORT_TEXT_RULE);
+    expect(note).not.toMatch(/three short sentences/i);
   });
 
   it("needs the assistant on, since the assistant decides each next step", () => {
@@ -1599,6 +1602,11 @@ describe("operator brief voice", () => {
     expect(brief).toContain("every model is unavailable");
     expect(brief).toContain("agent-desktop");
     expect(brief).toContain("screddy-computer-use");
+  });
+
+  it("carries the same length rule as every reply and autopilot step", () => {
+    expect(brief.replace(/\s+/g, " ")).toContain(SHORT_TEXT_RULE);
+    expect(brief).not.toMatch(/three short sentences/i);
   });
 });
 
