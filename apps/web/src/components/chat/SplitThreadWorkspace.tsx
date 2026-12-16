@@ -81,7 +81,21 @@ import { buildProjectPickerChoices, type ProjectPickerChoice } from "./projectPi
 import { SplitContext, SplitThreadButton, type SplitPaneCount } from "./SplitThreadButton";
 import { groupSplitPickerThreads, splitPickerWorkingLabel } from "./splitThreadPicker";
 import { PRIMARY_PANE_ID, planSplitThreadOpen, type SplitSlotModel } from "./splitPaneSelection";
+import {
+  dropZonePlacesSourceFirst,
+  orientationForDropZone,
+  readSplitPaneOrientation,
+  saveSplitPaneOrientation,
+  splitDropZoneAt,
+  type SplitPaneDropZone,
+  type SplitPaneOrientation,
+} from "./splitPaneOrientation";
 import { registerSplitWorkspaceOpenHandler } from "./splitWorkspaceOpen";
+import {
+  FOLD_HIDE_BELOW_APPEARANCE_CLASS,
+  FOLD_HIDE_BELOW_SPLIT_CLASS,
+} from "./splitPaneChromeFold";
+import { SplitPaneChromeOverflowButton } from "./SplitPaneChromeOverflowButton";
 import {
   threadContextDropTargetProps,
   threadContextSnapAreaProps,
@@ -98,6 +112,11 @@ const gridClasses = {
 } satisfies Record<SplitPaneCount, string>;
 const stackedRowBoundaries = [0, 1, 2];
 
+/**
+ * Split and light/dark controls at the top-left of the first pane. They live inside that pane so
+ * they follow its width: the light/dark toggle folds into the pane's "..." menu below
+ * `PANE_FOLD_APPEARANCE_REM`, and the split picker below `PANE_FOLD_SPLIT_REM`.
+ */
 function SplitWorkspaceLeadingControls() {
   const [chromeHidden] = useWorkspaceChromeHidden();
   if (chromeHidden) return null;
@@ -110,8 +129,12 @@ function SplitWorkspaceLeadingControls() {
       )}
     >
       <div className="pointer-events-auto flex items-center gap-0.5 [-webkit-app-region:no-drag]">
-        <SplitThreadButton compact />
-        <AppearanceToggleButton />
+        <span className={cn("flex", FOLD_HIDE_BELOW_SPLIT_CLASS)}>
+          <SplitThreadButton compact />
+        </span>
+        <span className={cn("flex", FOLD_HIDE_BELOW_APPEARANCE_CLASS)}>
+          <AppearanceToggleButton />
+        </span>
       </div>
     </div>
   );
@@ -201,6 +224,15 @@ export function SplitThreadWorkspace({
   const navigate = useNavigate();
   const layoutRef = useRef<SplitLayoutElement>(null);
   const paneCount = slots.length as SplitPaneCount;
+  const [orientation, setOrientationState] =
+    useState<SplitPaneOrientation>(readSplitPaneOrientation);
+  const setOrientation = (next: SplitPaneOrientation) => {
+    saveSplitPaneOrientation(next);
+    if (next !== orientation) transitionLayout(() => setOrientationState(next));
+  };
+  // Stacking by drag applies to the two-pane split; other counts keep their fixed grids.
+  const stackable = paneCount === 2;
+  const stackedByChoice = stackable && orientation === "rows";
   const stackedTracks = `--split-stack-${paneCount}` as const;
   const primaryKey = currentThread ? scopedThreadKey(currentThread) : null;
   const primaryPickerOpen = visiblePickerId === primarySlot.id;
@@ -390,27 +422,45 @@ export function SplitThreadWorkspace({
           ?.closest<HTMLElement>("[data-split-move-target]");
         if (!pane || pane.parentElement !== layoutRef.current) return null;
         const targetId = pane.dataset.splitMoveTarget;
-        const preview = pane.querySelector<HTMLElement>(":scope > [data-split-move-preview]");
-        return preview &&
-          destinations.some((destination) => destination.id === targetId) &&
-          targetId
-          ? { id: targetId, preview }
-          : null;
+        if (!targetId || !destinations.some((destination) => destination.id === targetId)) {
+          return null;
+        }
+        const zone: SplitPaneDropZone = stackable
+          ? splitDropZoneAt(pane.getBoundingClientRect(), { x, y })
+          : "center";
+        const preview =
+          zone === "center"
+            ? pane.querySelector<HTMLElement>(":scope > [data-split-move-preview]")
+            : pane.querySelector<HTMLElement>(`:scope > [data-split-drop-zone="${zone}"]`);
+        return preview ? { id: targetId, preview, zone } : null;
       },
-      moveTo: (targetId) => {
+      moveTo: (targetId, zone = "center") => {
         if (!destinations.some((destination) => destination.id === targetId)) return;
+        const nextOrientation =
+          stackable && zone !== "center" ? orientationForDropZone(zone, orientation) : orientation;
+        if (nextOrientation !== orientation) saveSplitPaneOrientation(nextOrientation);
         transitionLayout(() => {
+          if (nextOrientation !== orientation) setOrientationState(nextOrientation);
           setSlots((previous) => {
-            const source = previous.find((slot) => slot.id === id);
-            const target = previous.find((slot) => slot.id === targetId);
-            if (!source || !target) return previous;
-            return previous.map((slot) =>
-              slot === source ? target : slot === target ? source : slot,
-            );
+            const sourceIndex = previous.findIndex((slot) => slot.id === id);
+            const targetIndex = previous.findIndex((slot) => slot.id === targetId);
+            if (sourceIndex < 0 || targetIndex < 0) return previous;
+            const source = previous[sourceIndex]!;
+            const target = previous[targetIndex]!;
+            if (zone === "center" || !stackable) {
+              return previous.map((slot) =>
+                slot === source ? target : slot === target ? source : slot,
+              );
+            }
+            const rest = previous.filter((slot) => slot !== source);
+            const at = rest.indexOf(target);
+            const insertAt = dropZonePlacesSourceFirst(zone) ? at : at + 1;
+            return [...rest.slice(0, insertAt), source, ...rest.slice(insertAt)];
           });
           setOpenPickerId(null);
         });
       },
+      ...(stackable ? { orientation, setOrientation } : {}),
     };
   }
 
@@ -446,12 +496,13 @@ export function SplitThreadWorkspace({
                     onToggle: () => setOpenPickerId(primaryPickerOpen ? null : primarySlot.id),
                   },
                   headerClassName: cn(
-                    splitPaneChromeClass(index, paneCount),
+                    splitPaneChromeClass(index, paneCount, stackedByChoice),
                     isElectron && "drag-region",
                     index === 0 && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
                   ),
                   headerAttrs: splitPaneChromeAttrs(index, paneCount, {
                     leadingControls: index === 0,
+                    stacked: stackedByChoice,
                   }),
                   picker: primaryPickerOpen && (
                     <SplitThreadPicker
@@ -485,7 +536,9 @@ export function SplitThreadWorkspace({
           {children}
         </PrimarySplitPaneSelectorContext>
       </PrimarySplitPaneMoveContext>
+      {paneCount > 1 && index === 0 ? <SplitWorkspaceLeadingControls /> : null}
       {paneCount > 1 && primaryKey && <SplitMovePreview />}
+      {stackable && primaryKey && <SplitDropZones />}
       {snapEnabled && (
         <>
           <SplitSnapPreview edge="left" onDrop={snapThread} />
@@ -496,13 +549,14 @@ export function SplitThreadWorkspace({
   );
 
   return (
-    <SplitContext value={{ paneCount, setPaneCount }}>
+    <SplitContext value={{ paneCount, setPaneCount, stacked: stackedByChoice }}>
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-        {standalone || paneCount > 1 ? <SplitWorkspaceLeadingControls /> : null}
         <div className="@container/split-workspace min-h-0 min-w-0 flex-1 overflow-auto">
           <div
             ref={layoutRef}
             data-split-layout-active={paneCount > 1 || undefined}
+            data-split-pane-count={paneCount}
+            data-split-orientation={stackable ? orientation : undefined}
             className={cn(
               "split-thread-layout relative grid h-full grid-cols-[minmax(0,1fr)]",
               gridClasses[paneCount],
@@ -602,7 +656,10 @@ export function SplitThreadWorkspace({
                 axis="columns"
                 index={0}
                 trackProperty="--split-columns"
-                className="hidden @min-[36rem]/split-workspace:block"
+                className={cn(
+                  "hidden @min-[36rem]/split-workspace:block",
+                  stackedByChoice && "@min-[36rem]/split-workspace:hidden",
+                )}
                 style={{ gridColumn: "1 / 2", gridRow: paneCount === 3 ? "2 / 3" : "1 / -1" }}
               />
             )}
@@ -621,7 +678,10 @@ export function SplitThreadWorkspace({
                 axis="rows"
                 index={index}
                 trackProperty={stackedTracks}
-                className="@min-[36rem]/split-workspace:hidden"
+                className={cn(
+                  "@min-[36rem]/split-workspace:hidden",
+                  stackedByChoice && "@min-[36rem]/split-workspace:block",
+                )}
                 style={{ gridColumn: "1 / 2", gridRow: `${index + 1} / ${index + 2}` }}
               />
             ))}
@@ -634,6 +694,39 @@ export function SplitThreadWorkspace({
 
 const splitDropPreviewClass =
   "split-thread-drop-preview pointer-events-none absolute z-30 grid place-items-center rounded-lg bg-primary/15 opacity-0 ring-2 ring-primary/60 ring-inset data-[thread-context-over=true]:opacity-100";
+
+const dropZoneLabels: Record<Exclude<SplitPaneDropZone, "center">, string> = {
+  top: "Stack on top",
+  bottom: "Stack underneath",
+  left: "Place on the left",
+  right: "Place on the right",
+};
+
+/** Edge highlights shown while a pane is dragged over another pane in a two-pane split. */
+function SplitDropZones() {
+  return (
+    <>
+      {(["top", "bottom", "left", "right"] as const).map((zone) => (
+        <div
+          key={zone}
+          data-split-drop-zone={zone}
+          aria-hidden="true"
+          className={cn(
+            "pointer-events-none absolute z-30 grid place-items-center rounded-lg bg-primary/15 opacity-0 ring-2 ring-primary/60 ring-inset data-[split-drop-active=true]:opacity-100",
+            zone === "top" && "inset-x-0 top-0 h-[30%]",
+            zone === "bottom" && "inset-x-0 bottom-0 h-[30%]",
+            zone === "left" && "inset-y-0 left-0 w-[30%]",
+            zone === "right" && "inset-y-0 right-0 w-[30%]",
+          )}
+        >
+          <span className="rounded-md bg-background px-3 py-2 text-sm font-medium shadow">
+            {dropZoneLabels[zone]}
+          </span>
+        </div>
+      ))}
+    </>
+  );
+}
 
 function SplitMovePreview({ blank = false }: { blank?: boolean }) {
   return (
@@ -711,7 +804,9 @@ function SplitPane({
   readonly close: (() => void) | undefined;
   readonly standalone: boolean;
 }) {
-  const paneCount = use(SplitContext)?.paneCount ?? 1;
+  const split = use(SplitContext);
+  const paneCount = split?.paneCount ?? 1;
+  const stacked = split?.stacked ?? false;
   const paneNumber = index + 1;
   const pickerId = useId();
   const selectorRef = useRef<HTMLButtonElement>(null);
@@ -804,10 +899,11 @@ function SplitPane({
           data-split-pane-header
           {...splitPaneChromeAttrs(index, paneCount, {
             leadingControls: (standalone || paneCount > 1) && index === 0,
+            stacked,
           })}
           className={cn(
             splitPaneHeaderClass,
-            splitPaneChromeClass(index, paneCount),
+            splitPaneChromeClass(index, paneCount, stacked),
             (standalone || isElectron) && "drag-region",
             index === 0 && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
           )}
@@ -857,7 +953,12 @@ function SplitPane({
               <XIcon />
             </Button>
           ) : null}
-          {standalone && index === 0 ? <WorkspaceChromeHideButton /> : null}
+          {standalone && index === 0 ? (
+            <span className={cn("flex shrink-0", FOLD_HIDE_BELOW_APPEARANCE_CLASS)}>
+              <WorkspaceChromeHideButton />
+            </span>
+          ) : null}
+          {index === 0 && (standalone || paneCount > 1) ? <SplitPaneChromeOverflowButton /> : null}
         </div>
       )}
       <div className="relative flex min-h-0 flex-1 flex-col">
@@ -922,7 +1023,11 @@ function SplitPane({
           />
         ) : null}
       </div>
+      {(standalone || paneCount > 1) && index === 0 && !chromeHidden ? (
+        <SplitWorkspaceLeadingControls />
+      ) : null}
       {move && <SplitMovePreview blank={blank} />}
+      {move?.orientation !== undefined && <SplitDropZones />}
     </section>
   );
 }

@@ -10,6 +10,7 @@ import {
 import { canSnooze, effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import {
   AuthOrchestrationOperateScope,
+  type ContextMenuItem,
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -71,8 +72,13 @@ export function useThreadActionMenu(input: {
   readonly onStartRename: () => void;
   readonly onFind?: ((threadRef: ScopedThreadRef) => void) | undefined;
   readonly canShareWithGuest: boolean;
+  /** Entries listed before the thread actions, with the handler that runs them. */
+  readonly extraMenu?: {
+    readonly items: (anchor: HTMLElement | null) => ReadonlyArray<ContextMenuItem<string>>;
+    readonly run: (id: string) => boolean;
+  };
 }) {
-  const { threadRef, projectCwd, onStartRename, onFind, canShareWithGuest } = input;
+  const { threadRef, projectCwd, onStartRename, onFind, canShareWithGuest, extraMenu } = input;
   const router = useRouter();
   const projects = useProjects();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -126,7 +132,7 @@ export function useThreadActionMenu(input: {
     onError: (error) => failureToast("Failed to copy thread ID", error),
   });
 
-  const openMenu = (position: { x: number; y: number }) => {
+  const openMenu = (position: { x: number; y: number }, anchor: HTMLElement | null = null) => {
     if (threadRef === null) return;
     void (async () => {
       const api = readLocalApi();
@@ -189,9 +195,23 @@ export function useThreadActionMenu(input: {
         canTurnIntoProject: canTurnThreadIntoProject(threadRef),
         ...(threadProject ? { transfer: { targets: transferTargets, setupTargets } } : {}),
       });
-      const clicked = await settlePromise(() => api.contextMenu.show(items, position));
+      const extraItems = extraMenu?.items(anchor) ?? [];
+      const clicked = await settlePromise(() =>
+        api.contextMenu.show<string>(
+          extraItems.length > 0
+            ? [
+                ...extraItems,
+                ...items.map((item, index) =>
+                  index === 0 ? { ...item, separatorBefore: true } : item,
+                ),
+              ]
+            : items,
+          position,
+        ),
+      );
       if (clicked._tag === "Failure" || clicked.value === null) return;
-      const action: ThreadActionMenuId = clicked.value;
+      if (extraMenu?.run(clicked.value)) return;
+      const action = clicked.value as ThreadActionMenuId;
       if (
         threadActionRequiresOperate(action) &&
         !readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)

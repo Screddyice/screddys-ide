@@ -49,6 +49,9 @@ import { WorkspaceChromeHideButton } from "../WorkspaceChromeHideButton";
 import { AppearanceToggleButton } from "./AppearanceToggleButton";
 import { SplitContext, SplitThreadButton } from "./SplitThreadButton";
 import { PrimarySplitPaneMoveContext, SplitPaneMoveHandle } from "./SplitPaneMoveHandle";
+import { SplitPaneChromeOverflowButton } from "./SplitPaneChromeOverflowButton";
+import { FOLD_HIDE_BELOW_APPEARANCE_CLASS } from "./splitPaneChromeFold";
+import { useSplitPaneChromeMenu } from "~/hooks/useSplitPaneChromeMenu";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { useQuietThreadProjection } from "../../state/entities";
 import { runningAgents, runningAgentsLabel } from "./runningAgents";
@@ -261,7 +264,9 @@ export const ChatHeader = memo(function ChatHeader({
       }
     });
   };
+  const foldedChromeMenu = useSplitPaneChromeMenu();
   const { openMenu, closeMenu } = useThreadActionMenu({
+    extraMenu: foldedChromeMenu,
     threadRef: isServerThread ? activeThreadRef : null,
     projectCwd: activeProjectCwd,
     onStartRename: startRename,
@@ -271,7 +276,7 @@ export const ChatHeader = memo(function ChatHeader({
   const openMenuFromTitle = (event: ReactMouseEvent<HTMLButtonElement>) => {
     if (isTrailingDoubleClick(event.detail)) return;
     const rect = event.currentTarget.getBoundingClientRect();
-    openMenu({ x: rect.left, y: rect.bottom + 4 });
+    openMenu({ x: rect.left, y: rect.bottom + 4 }, event.currentTarget);
   };
   // A native menu takes the second click, so only the in-page menu lets a double-click reach here.
   const handleTitleDoubleClick = (event: ReactMouseEvent) => {
@@ -336,7 +341,9 @@ export const ChatHeader = memo(function ChatHeader({
       >
         {movePane && <SplitPaneMoveHandle move={movePane} title={activeThreadTitle} />}
         {titleEditor || splitPaneControls}
-        <WorkspaceChromeHideButton />
+        <span className={cn("flex shrink-0", FOLD_HIDE_BELOW_APPEARANCE_CLASS)}>
+          <WorkspaceChromeHideButton />
+        </span>
         {parentThreadLink ? (
           <Button
             variant="ghost"
@@ -360,7 +367,9 @@ export const ChatHeader = memo(function ChatHeader({
             </Button>
             <GuestShareIndicator threadRef={activeThreadRef} />
           </>
-        ) : null}
+        ) : (
+          <SplitPaneChromeOverflowButton />
+        )}
       </div>
     );
   }
