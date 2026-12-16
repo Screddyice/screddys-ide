@@ -18,6 +18,7 @@ import {
 
 import { isModelSelectionUnavailable } from "../lib/modelOptions";
 import { scopedThreadKey } from "../lib/scopedEntities";
+import type { ComposerDraft } from "./use-composer-drafts";
 import { uuidv4 } from "../lib/uuid";
 import type { QueuedThreadCreation } from "./thread-outbox-model";
 
@@ -42,6 +43,12 @@ type PreparedMove =
 
 // A retry must name the same new thread, or every lost answer would leave a worktree behind.
 const newThreadIds = new Map<string, ThreadId>();
+
+/** Files, picked context and commands belong to one machine, so only words can move. */
+export const isPlainText = (draft: Pick<ComposerDraft, "attachments" | "context" | "text">) =>
+  draft.attachments.length === 0 &&
+  (draft.context?.records.length ?? 0) === 0 &&
+  !draft.text.trimStart().startsWith("/");
 
 /** Brings the work over first, so a message is only ever sent to a machine that is ready for it. */
 export async function prepareMachineMove(input: {
@@ -103,7 +110,10 @@ export async function prepareMachineMove(input: {
     }
     work = result;
   }
-  if (work.status === "stopped") return { stop: work.reason };
+  if (work.status === "stopped") {
+    const here = label === "Mac" ? "Cloud" : "Mac";
+    return { stop: `${work.reason} To go on where you are, choose Always ${here}.` };
+  }
   const filesMoved = work.status === "received" || work.status === "current";
   const text = carry(filesMoved)!;
   const filesStayed =

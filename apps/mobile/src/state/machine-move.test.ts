@@ -14,7 +14,7 @@ import {
   v2Project,
   v2ThreadShell,
 } from "../../../../packages/client-runtime/src/state/orchestrationV2TestFixtures";
-import { prepareMachineMove } from "./machine-move";
+import { isPlainText, prepareMachineMove } from "./machine-move";
 
 let nextId = 0;
 vi.mock("../lib/uuid", () => ({ uuidv4: () => `new-${++nextId}` }));
@@ -124,7 +124,7 @@ describe("prepareMachineMove", () => {
       name: "both machines changed the files",
       work: { status: "stopped" as const, reason: "both changed" },
       change: {},
-      stop: "both changed",
+      stop: "both changed To go on where you are, choose Always Mac.",
     },
     {
       name: "the model is missing there",
@@ -153,4 +153,12 @@ describe("prepareMachineMove", () => {
   ])("sends nothing when $name", async ({ work, change, stop }) => {
     expect(await prepare(work, change).result).toEqual({ stop: expect.stringContaining(stop) });
   });
+});
+
+it.each([
+  { name: "words with an emptied context list", context: { version: 1, records: [] }, plain: true },
+  { name: "a picked file", context: { version: 1, records: [{}] }, plain: false },
+  { name: "a command", text: " /compact", plain: false },
+] as const)("moves only plain text: $name", ({ plain, ...draft }) => {
+  expect(isPlainText({ text: "Go on", attachments: [], ...draft } as never)).toBe(plain);
 });

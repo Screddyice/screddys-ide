@@ -132,7 +132,10 @@ export function chooseRoute(input: {
   // While the Mac is still connecting, wait for it instead of jumping to the cloud and back.
   const wanted =
     mode !== "auto" ? mode : isReachable(mac) ? "mac" : isAway(mac) ? "cloud" : current;
-  if (wanted === current) return { kind: "stay", machine: current, note: offline };
+  if (wanted === current) {
+    const note = offline ?? (mode === "auto" && isAway(mac) ? "Mac offline" : null);
+    return { kind: "stay", machine: current, note };
+  }
 
   const because = (): string | EnvironmentProject => {
     const host = hosts[wanted];
