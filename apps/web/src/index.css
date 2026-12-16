@@ -3336,3 +3336,31 @@ code {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
 }
+
+/* Header text that scrolls like a marquee only while it overflows (OverflowMarquee). */
+@keyframes overflow-marquee {
+  0%,
+  15% {
+    transform: translateX(0);
+  }
+  45%,
+  60% {
+    transform: translateX(calc(-1 * var(--overflow-marquee-distance, 0px)));
+  }
+  90%,
+  100% {
+    transform: translateX(0);
+  }
+}
+
+.overflow-marquee-track {
+  animation: overflow-marquee var(--overflow-marquee-duration, 8s) ease-in-out infinite;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .overflow-marquee-track {
+    animation: none;
+    transform: none;
+  }
+}
