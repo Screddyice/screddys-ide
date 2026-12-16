@@ -37,8 +37,6 @@ import {
   loadConversation,
   recordTurn,
   ideStateFromThreads,
-  naturalStatusTexts,
-  applyProactiveEvent,
   isInternalWork,
   isMeaningfulProactiveEvent,
   humanizeTitle,
@@ -73,7 +71,7 @@ import {
   formatIdleNudge,
   formatWaiting,
   ledgerPath,
-  ledgerStatusTexts,
+  ledgerStatusState,
   ledgerTick,
   markDone,
   markStepFinished,
@@ -83,6 +81,7 @@ import {
   recordResume,
   recordWaitingNotified,
 } from "./ledger.mjs";
+import { readMemory, reportThread, subject, statusDigest, summarizeUpdate } from "./status.mjs";
 import { replyBook } from "./replies.mjs";
 
 const MAX_BODY_BYTES = 1024 * 1024;
@@ -106,6 +105,7 @@ const held = heldTexts();
 const FLUSH_HELD_MS = 2_000;
 
 export const bridgeIo = {
+  readMemory: async (_threads) => [],
   runT3: (...args) => spawnT3(...args),
   sendText: (...args) => guardedSend(...args),
 };
@@ -441,6 +441,9 @@ async function collectIdeState(config, operatorThreadIds, ledger, stateStore) {
       const at = threadTimestamp(thread);
       if (at && now - at <= windowMs) {
         finished.push({
+          threadId: thread.threadId,
+          project: thread.projectName,
+          status: thread.status,
           title,
           outcome:
             thread.status === "failed"
@@ -458,6 +461,10 @@ async function collectIdeState(config, operatorThreadIds, ledger, stateStore) {
     finished,
   });
   state.allThreads = threads;
+  state.waiting = state.waiting.map((item) => {
+    const thread = state.work.find((row) => row.status === "waiting" && row.title === item.title);
+    return { ...item, threadId: thread?.threadId, project: thread?.project };
+  });
   if (!ledger) return state;
   const tasks = ledger.read?.().tasks ?? ledger.tasks ?? [];
   for (const thread of state.work ?? []) {
@@ -795,7 +802,7 @@ export async function handle(context, incoming) {
   const command = parseCommand(incoming.text);
   const key = threadKey(config, incoming.chatGuid);
   const reply = (text, options) => replyParts(context, incoming.chatGuid, key, text, options);
-  const memory = threads.conversation ? threads.conversation(key) : { summary: "", turns: [] };
+  let memory = threads.conversation ? threads.conversation(key) : { summary: "", turns: [] };
 
   const offer = threads.offer?.(key);
   if (offer) threads.setOffer(key, undefined);
@@ -848,6 +855,7 @@ export async function handle(context, incoming) {
 
   if (command.kind === "status") {
     rememberUser(threads, key, memory, incoming.text);
+    let summary = ideState;
     if (context.ledger) {
       const tick = ledgerTick({
         ledger: context.ledger.read(),
@@ -856,11 +864,22 @@ export async function handle(context, incoming) {
         now: Date.now(),
       });
       context.ledger.write(tick.ledger);
-      return reply(ledgerStatusTexts(tick.ledger, ideState).join("\n\n"));
+      summary = ledgerStatusState(tick.ledger, ideState);
+      summary.waiting.push(
+        ...ideState.waiting.filter(
+          (row) => !summary.waiting.some((other) => other.title === row.title),
+        ),
+      );
     }
-    return reply(naturalStatusTexts(ideState).join("\n\n"));
+    const records = await bridgeIo.readMemory([
+      ...summary.waiting,
+      ...summary.work,
+      ...summary.finished,
+    ]);
+    return reply(statusDigest(summary, records));
   }
 
+  memory = threads.conversation?.(key) ?? memory;
   const routed = routeText(
     config,
     command,
@@ -1038,7 +1057,11 @@ function startAutopilot(context, enqueue) {
   };
 
   const deliver = async (event, text) => {
-    const packed = { ...event, text, title: event.title };
+    const packed = {
+      ...event,
+      text,
+      title: event.title,
+    };
     const id = proactiveEventId(packed);
     const state = threads.proactive ? threads.proactive() : { sent: [], queue: [], seen };
     const decision = proactiveDecision({
@@ -1066,9 +1089,13 @@ function startAutopilot(context, enqueue) {
       )
     )
       return;
-    const parts = outgoingParts(
-      naturalStatusTexts(applyProactiveEvent(snapshot, packed, text)).join("\n\n"),
-    );
+    let topic = event;
+    if (!event.title) {
+      const state = snapshot;
+      topic = reportThread(text, [...state.work, ...state.finished]) ?? event;
+    }
+    const records = topic.title ? await bridgeIo.readMemory([topic]) : [];
+    const parts = outgoingParts(summarizeUpdate(topic, text, records));
     if (!currentTurn() || parts.length === 0) return;
     for (const part of parts) {
       const memoryKey = threadKey(config, chatGuid);
@@ -1186,18 +1213,19 @@ function startAutopilot(context, enqueue) {
     );
     if (!currentTurn()) return;
     if (!seen) seen = next.seen;
-    const memory = threads.conversation
-      ? threads.conversation(chatGuid)
-      : { summary: "", turns: [] };
-    const ideState = await collectIdeState(config, operatorIds, context.ledger, context.threads);
+    const memory = threads.conversation?.(chatGuid);
+    const topics = next.triggers.length ? await bridgeIo.readMemory(next.triggers) : [];
     for (const trigger of next.triggers) {
       if (!currentTurn()) break;
       const action = routeText(
         config,
-        { kind: "send", message: autopilotNote(trigger) },
+        {
+          kind: "send",
+          message: autopilotNote(trigger, subject({ ...trigger, title: "" }, topics)),
+        },
         threads.get(chatGuid),
         brief,
-        { summary: memory.summary, turns: memory.turns, ideState },
+        { summary: memory?.summary, turns: memory?.turns },
       );
       seen[trigger.threadId] = trigger.latestRunId;
       const isStart = action.kind === "new";
@@ -1280,6 +1308,7 @@ const sameToken = (a, b) => {
 };
 
 function serve() {
+  bridgeIo.readMemory = readMemory;
   const { config, password, statePath, brief } = readConfig();
   const outbound = sentMessageLog();
   const recentTexts = recentTextLog();
