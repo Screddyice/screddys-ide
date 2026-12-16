@@ -99,6 +99,8 @@ It needs the `gh` command signed in, and only runs for private repositories. An 
 
 The server can also take a backup over. On a machine that has not seen the thread, it opens the work in a new worktree; on one that has, it moves that checkout forward, commits and uncommitted changes included. It only does so when the checkout still holds work both machines already had. If both changed, or a file is in the way, even an ignored one, it stops and changes nothing. Secret files that stayed on a machine are left as they are. It also waits for other threads: a folder is never moved while one is working in it. Apps can ask for this with the `git.takeOverWork` request, which says why when it stops. No button uses it yet.
 
+The rule for which machine takes the next message is in place for the apps to use: the Mac whenever it is reachable, the cloud when it is away, or the machine you pick. A thread that is still working never moves, a machine's own allowed and excluded lists apply on both ends, and when a thread can't move there is a reason to show. A thread goes back to the one it came from, unless that one went on by itself in the meantime.
+
 It does not yet move a thread when the first machine is switched off. The history is read from the first machine when you send, so that machine has to be reachable at that moment.
 
 ## Remember which threads were open (ClaudeMem)

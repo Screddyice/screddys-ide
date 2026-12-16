@@ -1,4 +1,5 @@
 import { CheckpointRef, type GitCommandError, type ThreadId } from "@t3tools/contracts";
+import { type CrossMachinePolicy, whyWorkStays } from "@t3tools/shared/crossMachineWork";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -49,11 +50,9 @@ export type WorkOpenResult =
   | Exclude<WorkReceiveResult, { status: "received" | "current" }>;
 
 /** Which work may cross between machines, and the names that decide it. */
-interface WorkPolicy {
+interface WorkPolicy extends CrossMachinePolicy {
   /** Where the work belongs: titles and folders that may hold an excluded name. */
   readonly names: ReadonlyArray<string>;
-  readonly owners: ReadonlyArray<string>;
-  readonly excluded: ReadonlyArray<string> | null;
 }
 
 const backupKey = (threadId: ThreadId) => Base64Url.encode(threadId);
@@ -63,9 +62,6 @@ export const workBackupRef = (threadId: ThreadId) => `refs/screddy/backup/${back
 const receivedRef = (threadId: ThreadId) => `refs/screddy/received/${backupKey(threadId)}`;
 const snapshotRef = (threadId: ThreadId) =>
   CheckpointRef.make(`refs/screddy/snapshot/${backupKey(threadId)}`);
-
-/** "Acme-1", "acme 1" and "ACME_1" are the same name. */
-const comparable = (value: string) => value.toLowerCase().replace(/[-_\s]/g, "");
 
 type WorkBackupError =
   | CheckpointStoreError
@@ -142,9 +138,6 @@ export const make = Effect.gen(function* () {
     run: Run,
     input: WorkPolicy & { readonly cwd: string },
   ) {
-    if (input.excluded === null) {
-      return skipped("This machine's settings do not say which work must stay on it.");
-    }
     const read = (key: string) =>
       run(["config", "--get-all", key], { allowNonZeroExit: true }).pipe(
         Effect.map((result) => result.stdout.split("\n").filter((line) => line !== "")),
@@ -153,15 +146,13 @@ export const make = Effect.gen(function* () {
     const pushUrls = yield* read("remote.origin.pushurl");
     const urls = pushUrls.length > 0 ? pushUrls : yield* read("remote.origin.url");
     const repository = urls.length === 1 ? githubRepository(urls[0]!) : null;
-    const owner = repository?.owner.toLowerCase();
-    if (!repository || !input.owners.some((allowed) => allowed.toLowerCase() === owner)) {
-      return skipped("The repository's owner is not on this machine's allowed list.");
-    }
     const root = (yield* run(["rev-parse", "--show-toplevel"])).stdout.trim();
-    const names = [repository.name, root, input.cwd, ...input.names].map(comparable);
-    const excluded = input.excluded.map(comparable).filter((name) => name !== "");
-    if (excluded.some((name) => names.some((value) => value.includes(name)))) {
-      return skipped("This work is on the machine's excluded list.");
+    const stays = whyWorkStays(input, {
+      owner: repository?.owner ?? null,
+      names: [repository?.name ?? "", root, input.cwd, ...input.names],
+    });
+    if (repository === null || stays !== null) {
+      return skipped(stays ?? "The repository is not on GitHub.");
     }
     return { status: "allowed", repository, root } as const;
   });

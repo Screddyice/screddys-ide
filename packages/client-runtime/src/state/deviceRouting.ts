@@ -1,0 +1,277 @@
+import {
+  type EnvironmentId,
+  type OrchestrationV2ThreadProjection,
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+  repositoryGroupingKeyOf,
+  type ScopedThreadRef,
+  type ThreadId,
+} from "@t3tools/contracts";
+import { type CrossMachinePolicy, whyWorkStays } from "@t3tools/shared/crossMachineWork";
+
+import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
+import {
+  type EnvironmentProject,
+  type EnvironmentThreadShell,
+  threadRuntimeIsActive,
+} from "./models.ts";
+
+export type Machine = "mac" | "cloud";
+/** Auto uses the Mac whenever it is reachable; the others are the user's own choice. */
+export type RoutingMode = "auto" | Machine;
+/** The two machines that share work, by authenticated id and never by display name. */
+export type MachinePair = { readonly [machine in Machine]?: EnvironmentId | undefined };
+const machineLabel = { mac: "Mac", cloud: "Cloud" } as const;
+
+export interface RoutingHost {
+  readonly environmentId: EnvironmentId;
+  readonly connectionState: EnvironmentConnectionPhase;
+  readonly isEnabled: boolean;
+  /** Null until the machine's settings are known, which keeps its work where it is. */
+  readonly policy: CrossMachinePolicy | null;
+}
+
+type RoutingThread = Pick<
+  EnvironmentThreadShell,
+  | "title"
+  | "hasPendingApprovals"
+  | "hasPendingUserInput"
+  | "pendingSubagentRequest"
+  | "pendingBackgroundTasks"
+  | "delegatedFrom"
+  | "linkOrigin"
+  | "lineage"
+  | "runtime"
+>;
+
+/** Where the next message goes. `note` is the reason to show the user, when there is one. */
+export type Route =
+  | { readonly kind: "stay"; readonly machine: Machine; readonly note: string | null }
+  | {
+      readonly kind: "move";
+      readonly machine: Machine;
+      readonly target: EnvironmentProject;
+      readonly note: string | null;
+    }
+  /** The user chose a machine the thread cannot reach, so nothing may be sent elsewhere. */
+  | { readonly kind: "blocked"; readonly machine: Machine; readonly note: string };
+
+const isReachable = (host: RoutingHost) => host.isEnabled && host.connectionState === "connected";
+const isAway = (host: RoutingHost) =>
+  !host.isEnabled ||
+  host.connectionState === "offline" ||
+  host.connectionState === "reconnecting" ||
+  host.connectionState === "error";
+
+const isBusy = (thread: RoutingThread) =>
+  threadRuntimeIsActive(thread.runtime) ||
+  thread.hasPendingApprovals ||
+  thread.hasPendingUserInput ||
+  Boolean(thread.pendingSubagentRequest) ||
+  thread.pendingBackgroundTasks.length > 0;
+
+function repositoryOf(
+  project: EnvironmentProject,
+): { key: string; owner: string; name: string } | null {
+  if (!project.repositoryIdentity || project.archivedAt || project.isScratch) return null;
+  // A fork's own copy is where its work is saved, not the project it was forked from.
+  const key = repositoryGroupingKeyOf(project.repositoryIdentity).toLowerCase();
+  const [host, owner, name, ...rest] = key.split("/");
+  return host === "github.com" && owner && name && rest.length === 0 ? { key, owner, name } : null;
+}
+
+const whyProjectStays = (host: RoutingHost, project: EnvironmentProject, title: string) => {
+  const repository = repositoryOf(project);
+  if (repository === null) return "Only a GitHub project can move.";
+  if (host.policy === null) return "This machine's settings have not loaded yet.";
+  return whyWorkStays(host.policy, {
+    owner: repository.owner,
+    names: [repository.name, project.workspaceRoot, project.title, title],
+  });
+};
+
+/** Decides from what is known right now; it never sends, starts or moves anything itself. */
+export function chooseRoute(input: {
+  readonly pair: MachinePair | undefined;
+  readonly mode: RoutingMode;
+  readonly project: EnvironmentProject | null;
+  readonly projects: readonly EnvironmentProject[];
+  readonly hosts: readonly RoutingHost[];
+  /** Null while composing a new thread. */
+  readonly thread: RoutingThread | null;
+}): Route | null {
+  const { pair, project, thread, mode } = input;
+  if (!pair?.mac || !pair.cloud || pair.mac === pair.cloud || project === null) return null;
+  const current: Machine | null =
+    project.environmentId === pair.mac
+      ? "mac"
+      : project.environmentId === pair.cloud
+        ? "cloud"
+        : null;
+  const mac = input.hosts.find((host) => host.environmentId === pair.mac);
+  const cloud = input.hosts.find((host) => host.environmentId === pair.cloud);
+  if (current === null || !mac || !cloud) return null;
+  if (thread?.lineage.sideChat || thread?.lineage.relationshipToParent === "subagent") return null;
+  if (thread?.delegatedFrom || thread?.linkOrigin) return null;
+
+  const hosts = { mac, cloud };
+  const offline = isAway(hosts[current]) ? `${machineLabel[current]} offline` : null;
+  // While the Mac is still connecting, wait for it instead of jumping to the cloud and back.
+  const wanted =
+    mode !== "auto" ? mode : isReachable(mac) ? "mac" : isAway(mac) ? "cloud" : current;
+  if (wanted === current) return { kind: "stay", machine: current, note: offline };
+
+  const because = (): string | EnvironmentProject => {
+    const host = hosts[wanted];
+    if (!isReachable(host)) return `${machineLabel[wanted]} is not connected.`;
+    if (thread !== null && isBusy(thread)) {
+      return offline === null
+        ? "This thread is still working."
+        : `This thread was still working when the ${machineLabel[current]} went offline.`;
+    }
+    const title = thread?.title ?? "";
+    const stays = whyProjectStays(hosts[current], project, title);
+    if (stays !== null) return stays;
+    const key = repositoryOf(project)?.key;
+    const matches = input.projects.filter(
+      (candidate) =>
+        candidate.environmentId === host.environmentId && repositoryOf(candidate)?.key === key,
+    );
+    if (matches.length === 0)
+      return `This repository is not set up on the ${machineLabel[wanted]}.`;
+    if (matches.length > 1) {
+      return `This repository is set up more than once on the ${machineLabel[wanted]}.`;
+    }
+    return whyProjectStays(host, matches[0]!, title) ?? matches[0]!;
+  };
+  const target = because();
+  if (typeof target !== "string") {
+    return { kind: "move", machine: wanted, target, note: mode === "auto" ? offline : null };
+  }
+  if (mode !== "auto") return { kind: "blocked", machine: wanted, note: target };
+  return {
+    kind: "stay",
+    machine: current,
+    note: offline === null ? target : `${offline}. ${target}`,
+  };
+}
+
+/** Remembers that `to` continues `from`, and how far `from` had got at that moment. */
+export interface MachineLink {
+  readonly from: ScopedThreadRef;
+  readonly to: ScopedThreadRef;
+  readonly mark: string;
+}
+
+type LinkedThread = Pick<
+  EnvironmentThreadShell,
+  "environmentId" | "id" | "latestUserMessageAt" | "latestRun"
+>;
+const sameThread = (left: ScopedThreadRef, right: ScopedThreadRef) =>
+  left.environmentId === right.environmentId && left.threadId === right.threadId;
+const refOf = (thread: LinkedThread): ScopedThreadRef => ({
+  environmentId: thread.environmentId,
+  threadId: thread.id,
+});
+const markOf = (thread: LinkedThread) =>
+  `${thread.latestUserMessageAt ?? ""}|${thread.latestRun?.runId ?? ""}`;
+
+export function linkThreads(
+  from: LinkedThread,
+  to: ScopedThreadRef,
+  links: readonly MachineLink[] = [],
+): MachineLink[] {
+  const ends = [refOf(from), to];
+  return [
+    { from: ends[0]!, to, mark: markOf(from) },
+    ...links.filter(
+      (link) => !ends.some((end) => sameThread(link.from, end) || sameThread(link.to, end)),
+    ),
+  ].slice(0, 100);
+}
+
+/** The thread to go back to on the other machine, null for a new one, or why it must stop. */
+export function returnThread(
+  thread: LinkedThread,
+  target: EnvironmentProject,
+  links: readonly MachineLink[],
+  threads: readonly EnvironmentThreadShell[],
+): { readonly threadId: ThreadId | null } | { readonly stop: string } {
+  const link = links.find(
+    (candidate) =>
+      sameThread(candidate.to, refOf(thread)) &&
+      candidate.from.environmentId === target.environmentId,
+  );
+  const original = threads.find((candidate) => link && sameThread(link.from, refOf(candidate)));
+  if (!link || !original || original.archivedAt || original.deletedAt) return { threadId: null };
+  if (isBusy(original)) return { stop: "The original thread is still working. Try again later." };
+  if (markOf(original) !== link.mark || original.projectId !== target.id) {
+    return {
+      stop: "The original thread also went on after this one left it. Open it to compare the two.",
+    };
+  }
+  return { threadId: original.id };
+}
+
+type Turn = Pick<
+  OrchestrationV2ThreadProjection["messages"][number],
+  "role" | "text" | "streaming"
+>;
+
+const CONTINUED = "Screddy continued this conversation from another machine.";
+const REQUEST = "\nCurrent request:\n";
+const historyHeader = (filesMoved: boolean) =>
+  filesMoved
+    ? "Its commits and unfinished changes are in this folder, except files that usually hold secrets. The conversation so far follows as history only."
+    : "Its unpushed files did not move, so check the folder and branch before editing. The conversation so far follows as history only.";
+
+/** Splits a message built by `carryConversation`; null for any other text. */
+export function readCarriedConversation(
+  text: string,
+): { readonly history: string; readonly request: string } | null {
+  const boundary = text.indexOf(REQUEST);
+  if (boundary < 0 || !text.startsWith(`${CONTINUED}\n`)) return null;
+  const [, header, ...history] = text.slice(0, boundary).split("\n");
+  if (header !== historyHeader(true) && header !== historyHeader(false)) return null;
+  if (history.length === 0 || !history.every((line) => line.startsWith("> "))) return null;
+  return {
+    history: history.map((line) => line.slice(2)).join("\n"),
+    request: text.slice(boundary + REQUEST.length),
+  };
+}
+
+/**
+ * The request with the newest turns before it, or null when no history is loaded to carry.
+ * `returning` stops at the message that brought the conversation here, since the original
+ * thread already has everything before it.
+ */
+export function carryConversation(input: {
+  readonly messages: readonly Turn[];
+  readonly request: string;
+  readonly filesMoved: boolean;
+  readonly returning: boolean;
+}): string | null {
+  const lines: string[] = [];
+  let remaining = Math.min(
+    40_000,
+    PROVIDER_SEND_TURN_MAX_INPUT_CHARS - input.request.length - 1500,
+  );
+  // Quoting adds two characters to every line, so count them as they are added.
+  const add = (text: string) => {
+    for (const line of text.split("\n").reverse()) {
+      if (line.length + 3 > remaining) return false;
+      lines.push(`> ${line}`);
+      remaining -= line.length + 3;
+    }
+    return true;
+  };
+  for (const message of [...input.messages].reverse()) {
+    if (message.streaming || message.role === "system" || message.text.trim() === "") continue;
+    const carried = message.role === "user" ? readCarriedConversation(message.text) : null;
+    const speaker = message.role === "user" ? "User" : "Assistant";
+    const complete = add(`${speaker}: ${carried?.request ?? message.text}`);
+    if (complete && carried && !input.returning) add(carried.history);
+    if (!complete || carried) break;
+  }
+  if (lines.length === 0) return null;
+  return `${[CONTINUED, historyHeader(input.filesMoved), ...lines.reverse()].join("\n")}${REQUEST}${input.request}`;
+}

@@ -1,3 +1,4 @@
+import { readCarriedConversation } from "./state/deviceRouting.ts";
 import {
   type ChatAttachment,
   type ChatFileAttachment,
@@ -105,8 +106,11 @@ export function resolveUserMessagePresentation(message: {
     };
   }
   return {
-    // The agent needs words to start a turn; people sent only the attachments.
-    text: isAttachmentOnlyBootstrapPrompt(message.text) ? "" : message.text,
+    // The agent needs words to start a turn; people sent only the attachments. It also needs the
+    // history of a thread that changed machines, which people can read in the original thread.
+    text: isAttachmentOnlyBootstrapPrompt(message.text)
+      ? ""
+      : (readCarriedConversation(message.text)?.request ?? message.text),
     attribution:
       message.createdBy !== "agent"
         ? null
