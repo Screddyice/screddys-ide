@@ -603,7 +603,7 @@ export function useThreadComposerState(input: {
     input.onMoved?.(destination);
     if (filesStayed !== null) {
       Dialog.alert(
-        `Continued on the ${move.label} without unfinished files`,
+        `Continued on the ${move.label}, but some files stayed`,
         `${filesStayed} Work that was never pushed is still on the other machine.`,
       );
     }

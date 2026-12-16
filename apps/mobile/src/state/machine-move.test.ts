@@ -22,7 +22,22 @@ vi.mock("../lib/uuid", () => ({ uuidv4: () => `new-${++nextId}` }));
 const mac = EnvironmentId.make("mac");
 const cloud = EnvironmentId.make("cloud");
 const thread = presentThreadShell(mac, v2ThreadShell);
-const target = { ...v2Project, environmentId: cloud, id: ProjectId.make("cloud-project") };
+const folder = { ...v2Project, environmentId: cloud, id: ProjectId.make("cloud-project") };
+const target = {
+  ...folder,
+  repositoryIdentity: {
+    canonicalKey: "github.com/acme/ide",
+    locator: { source: "git-remote" as const, remoteName: "origin", remoteUrl: "unused" },
+  },
+};
+const base = {
+  target,
+  label: "Cloud",
+  config: null,
+  excluded: ["client9"],
+  links: [],
+  threads: [],
+};
 const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt" };
 const provider = {
   instanceId: "codex",
@@ -50,7 +65,7 @@ const prepare = (
   return {
     takeOver,
     result: prepareMachineMove({
-      move: { target, label: "Cloud", config, links: [], threads: [] },
+      move: { ...base, config },
       thread,
       messages: [{ role: "assistant", text: "earlier", streaming: false }],
       text: "go on",
@@ -93,7 +108,7 @@ describe("prepareMachineMove", () => {
     const links = linkThreads(original, { environmentId: mac, threadId: thread.id });
     const { result, takeOver } = prepare(
       { status: "current", commit: "abc" },
-      { move: { target, label: "Cloud", config, links, threads: [original] } },
+      { move: { ...base, config, links, threads: [original] } },
     );
     const move = await result;
     expect(move).toMatchObject({ destination: { threadId: original.id }, filesStayed: null });
@@ -102,6 +117,49 @@ describe("prepareMachineMove", () => {
       projectId: target.id,
       from: thread.id,
       threadId: original.id,
+    });
+  });
+
+  describe("in a folder of repositories", () => {
+    const saved = [{ repository: "acme/ide", path: "/mac/ide" }];
+    const folderThread = { ...thread, folderWork: { stays: null, saved, left: ["acme/public"] } };
+    const move = { ...base, target: folder, config };
+
+    it("says where each repository continues and which one did not move", async () => {
+      const opened = [{ repository: "acme/ide", path: "/worktrees/ide" }];
+      const { result, takeOver } = prepare(
+        { status: "folder", opened, stayed: [] },
+        { move, thread: folderThread },
+      );
+      const ready = await result;
+      expect(takeOver).toHaveBeenCalledWith(
+        expect.objectContaining({ repositories: ["acme/ide"] }),
+      );
+      expect(ready).toMatchObject({
+        text: expect.stringMatching(/acme\/ide in \/worktrees\/ide.*did not move for acme\/public/),
+        filesStayed: "Files in acme/public did not move.",
+        creation: { worktreePath: null, branch: null },
+      });
+      expect("text" in ready && readCarriedConversation(ready.text)?.request).toBe("go on");
+    });
+
+    it("moves only the conversation when no repository has unfinished work", async () => {
+      const { result, takeOver } = prepare(null, {
+        move,
+        thread: { ...thread, folderWork: { stays: null, saved: [], left: [] } },
+      });
+      expect(await result).toMatchObject({ filesStayed: null });
+      expect(takeOver).not.toHaveBeenCalled();
+    });
+
+    it("sends nothing when the new message names excluded work", async () => {
+      const { result, takeOver } = prepare(null, {
+        move,
+        thread: folderThread,
+        text: "now do Client-9",
+      });
+      expect(await result).toHaveProperty("stop");
+      expect(takeOver).not.toHaveBeenCalled();
     });
   });
 
@@ -135,7 +193,7 @@ describe("prepareMachineMove", () => {
     {
       name: "the agent is signed out there",
       work: null,
-      change: { move: { target, label: "Cloud", config: signedOut, links: [], threads: [] } },
+      change: { move: { ...base, config: signedOut } },
       stop: "not installed or signed in on the Cloud",
     },
     {

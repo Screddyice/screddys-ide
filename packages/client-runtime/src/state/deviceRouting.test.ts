@@ -2,6 +2,7 @@ import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  type CarriedFiles,
   carryConversation,
   chooseRoute,
   linkThreads,
@@ -42,6 +43,16 @@ const base = {
   hosts: macAway,
   thread: macThread,
 };
+
+const macFolder = { ...macProject, repositoryIdentity: null, workspaceRoot: "/Users/me/work" };
+const cloudFolder = {
+  ...macFolder,
+  environmentId: cloud,
+  id: cloudProject.id,
+  workspaceRoot: "/home/me/Work/",
+};
+const folders = { project: macFolder, projects: [macFolder, cloudFolder, cloudProject] };
+const checkedThread = { ...macThread, folderWork: { stays: null, saved: [], left: [] } };
 
 describe("chooseRoute", () => {
   it.each([
@@ -100,6 +111,16 @@ describe("chooseRoute", () => {
       },
       route: "move cloud",
     },
+    {
+      name: "moves a checked folder thread to the folder of the same name",
+      change: { ...folders, thread: checkedThread },
+      route: "move cloud",
+    },
+    {
+      name: "starts a new thread in the folder of the same name",
+      change: { ...folders, thread: null },
+      route: "move cloud",
+    },
   ])("$name", ({ change, route }) => {
     const result = chooseRoute({ ...base, ...change });
     expect(`${result?.kind} ${result?.machine}`).toBe(route);
@@ -149,9 +170,33 @@ describe("chooseRoute", () => {
       note: "The Mac's settings have not loaded",
     },
     {
-      name: "a folder is not a repository",
-      change: { project: { ...macProject, repositoryIdentity: null } },
+      name: "a repository is not on GitHub",
+      change: {
+        project: { ...macProject, repositoryIdentity: identity("gitlab.com/acme/ide") },
+      },
       note: "Only a GitHub project can move",
+    },
+    {
+      name: "a folder thread was never checked",
+      change: folders,
+      note: "has not checked this thread's files yet",
+    },
+    {
+      name: "a folder thread used work that stays",
+      change: {
+        ...folders,
+        thread: { ...macThread, folderWork: { stays: "It used other/ide.", saved: [], left: [] } },
+      },
+      note: "It used other/ide.",
+    },
+    {
+      name: "the other machine has no folder of that name",
+      change: {
+        ...folders,
+        thread: checkedThread,
+        projects: [macFolder, { ...cloudFolder, workspaceRoot: "/home/me/other" }],
+      },
+      note: "This folder is not set up on the Cloud",
     },
     {
       name: "the cloud has no copy",
@@ -227,8 +272,8 @@ describe("carryConversation", () => {
   const carry = (
     messages: ReadonlyArray<ReturnType<typeof turn>>,
     request: string,
-    options: { filesMoved?: boolean; returning?: boolean } = {},
-  ) => carryConversation({ messages, request, filesMoved: true, returning: false, ...options });
+    options: { files?: CarriedFiles; returning?: boolean } = {},
+  ) => carryConversation({ messages, request, files: true, returning: false, ...options });
 
   it("carries finished turns only, and gives the user's own words back", () => {
     const text = carry(
