@@ -16,7 +16,15 @@ struct ReadingsTests {
     try JSONEncoder().encode(RatePoint(at: when.timeIntervalSince1970,rate: 45)).write(to:fallback)
     precondition(combinedOutput(0, at: when, directory: folder) == 65)
     precondition(combinedOutput(10, at: when, directory: folder) == 30)
-    precondition(combinedOutput(0, at: when.addingTimeInterval(9), directory: folder) == 0)
+    // A reading covers 30 s, so a late sampler must not turn it into zero.
+    precondition(combinedOutput(0, at: when.addingTimeInterval(16), directory: folder) == 45)
+    // With no current reading the archive's zero is not evidence that agents are idle.
+    precondition(combinedOutput(0, at: when.addingTimeInterval(31), directory: folder) == nil)
+    let quiet = when.addingTimeInterval(40)
+    try JSONEncoder().encode(RatePoint(at: quiet.timeIntervalSince1970, rate: 0)).write(to: fallback)
+    precondition(combinedOutput(0, at: quiet, directory: folder) == 0)
+    precondition(combinedOutput(nil, at: quiet, directory: folder) == 0)
+    try JSONEncoder().encode(RatePoint(at: when.timeIntervalSince1970, rate: 45)).write(to: fallback)
     let statusURL = folder.appendingPathComponent(".grok-cloud-personal")
     try JSONEncoder().encode(["active": 1.0, "checked": when.timeIntervalSince1970]).write(to: statusURL)
     precondition(grokEstimates(at: when, directory: folder).first?.label == "Personal running")

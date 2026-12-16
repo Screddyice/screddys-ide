@@ -22,3 +22,13 @@ The service uses grok cloud transcript --format json, which returns the conversa
 While replies are unavailable the indicator says running. A change in visible output between active observations can produce an approximate rate. When Grok only exposes messages on completion, last is the visible token estimate divided by the entire step duration, including pauses and tools. Last samples clear after 22 seconds. A short run can be missed while the Mac sleeps or the CLI is unavailable. The latest estimates are never added to exact account counts or measured tok/s.
 
 When the local archive reports zero or is unavailable, the menu helper uses a rolling 30-second output rate from recent local Codex and Claude sessions discovered by Agent Sync. The reader baselines existing counters, ignores repeated records, and publishes only a timestamp and aggregate rate. A positive archive sample takes precedence to avoid double counting. A working agent waiting on a tool can still have no measured output.
+
+The reader also follows the transcripts of a Claude session's subagents, including workflow agents, because the parent session writes nothing while it waits for them. A reading stays valid for the 30 seconds it covers. When there is no current reading the menu shows a dash, so `0 tok/s` means that no reply finished in the last 30 seconds.
+
+Run `com.screddy.account-usage.live-output` with `ProcessType` set to `Standard`. As a `Background` job it was held back for up to 40 seconds on a busy Mac, and the menu showed zero while agents were working. To change an installed job:
+
+```bash
+plutil -replace ProcessType -string Standard ~/Library/LaunchAgents/com.screddy.account-usage.live-output.plist
+launchctl bootout gui/$(id -u)/com.screddy.account-usage.live-output
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.screddy.account-usage.live-output.plist
+```

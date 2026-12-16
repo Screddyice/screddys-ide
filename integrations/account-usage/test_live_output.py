@@ -1,4 +1,4 @@
-import unittest, runpy, json
+import unittest, runpy, json, os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -59,3 +59,45 @@ class TestOutput(unittest.TestCase):
                     )
             self.assertEqual(reader.sample([p], 113), 15)
             self.assertEqual(reader.sample([p], 136), 0)
+
+    def test_stall_keeps_counting(self):
+        """A busy Mac can hold the sampler for over 30 s. Its next reading still counts."""
+        with TemporaryDirectory() as d:
+            p = Path(d) / "sample.jsonl"
+            p.write_text("{}\n")
+            reader = api["LocalOutput"]()
+            reader.sample([p], 100)
+            with p.open("a") as f:
+                print(
+                    json.dumps(
+                        dict(
+                            timestamp="1970-01-01T00:02:15Z",
+                            type="assistant",
+                            message=dict(id="one", usage=dict(output_tokens=600)),
+                        )
+                    ),
+                    file=f,
+                )
+            self.assertEqual(reader.sample([p], 140), 20)
+
+    def test_subagents_count_while_parent_waits(self):
+        with TemporaryDirectory() as d:
+            parent = Path(d) / "session.jsonl"
+            parent.write_text("{}\n")
+            nested = Path(d) / "session/subagents/workflows/wf_1"
+            nested.mkdir(parents=True)
+            fresh = [nested.parent.parent / "agent-a.jsonl", nested / "agent-b.jsonl"]
+            for p in fresh:
+                p.write_text("{}\n")
+                os.utime(p, (1000, 1000))
+            old = nested / "agent-old.jsonl"
+            old.write_text("{}\n")
+            os.utime(old, (800, 800))
+            (nested / "journal.jsonl").write_text("{}\n")
+            found = api["subagent_files"](parent, 1010)
+            self.assertEqual(sorted(found), sorted(fresh))
+            self.assertEqual(api["subagent_files"](Path(d) / "none.jsonl", 1010), {})
+
+
+if __name__ == "__main__":
+    unittest.main()

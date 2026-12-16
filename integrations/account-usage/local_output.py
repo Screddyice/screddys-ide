@@ -14,6 +14,19 @@ ROOTS = [
 ]
 
 
+def subagent_files(parent, now):
+    """Subagents write beside their session, which stays silent while it waits for them."""
+    found = {}
+    for path in parent.with_suffix("").glob("subagents/**/agent-*.jsonl"):
+        try:
+            stat = path.stat()
+            if now - 90 <= stat.st_mtime <= now + 2 and path.is_file():
+                found[path] = stat.st_mtime
+        except OSError:
+            continue
+    return found
+
+
 def recent_files(now):
     recent = {}
     seen = set()
@@ -38,6 +51,8 @@ def recent_files(now):
                 seen.add(path)
                 if path.resolve() != path:
                     continue
+                if row["provider"] == "claude":
+                    recent.update(subagent_files(path, now))
                 stat = path.stat()
                 if now - 90 <= stat.st_mtime <= now + 2 and path.is_file():
                     recent[path] = stat.st_mtime
@@ -63,7 +78,8 @@ class LocalOutput:
         self.previous = None
 
     def sample(self, paths, now):
-        if self.previous is not None and not 0 <= now - self.previous <= 30:
+        # Keep the offsets through a long gap. Each record's own timestamp limits the window.
+        if self.previous is not None and now < self.previous:
             self.__init__()
         self.previous = now
         paths = set(paths)
