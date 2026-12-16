@@ -664,6 +664,34 @@ describe("texting yourself from more than one address", () => {
     },
   });
 
+  it("checks direct operator identity before accepting desktop requests", () => {
+    const operator = { ...config, operator: true };
+    const body = message("me@icloud.com", "fixture");
+    const chat = body.data.chats[0]!;
+    const receive = (changes: object) =>
+      incomingFromWebhook({ ...body, data: { ...body.data, ...changes } }, operator);
+    expect(receive({})?.guid).toBe("fixture");
+    expect(
+      receive({
+        isFromMe: true,
+        handle: null,
+        chats: [{ ...chat, lastAddressedHandle: "+15555550123" }],
+      })?.guid,
+    ).toBe("fixture");
+    for (const changes of [
+      { chats: [] },
+      { chats: [chat, chat] },
+      { service: "SMS" },
+      { chats: [{ ...chat, guid: "any;+;me@icloud.com" }] },
+      { chats: [{ ...chat, guid: "any;-;someone@else.com" }] },
+      { chats: [{ ...chat, participants: ["me@icloud.com", "someone@else.com"] }] },
+      { handle: { address: "someone@else.com" } },
+      { isFromMe: "true" },
+      { chats: [{ ...chat, participants: ["someone@else.com"] }] },
+    ])
+      expect(receive(changes)).toBeUndefined();
+  });
+
   it("listens to the chat with each of your addresses", () => {
     expect(config.botHandles).toEqual(["+15555550123", "me@icloud.com"]);
     expect(incomingFromWebhook(message("+15555550123", "a"), config)?.chatGuid).toBe(
@@ -1569,6 +1597,8 @@ describe("operator brief voice", () => {
     expect(brief).toContain("that text is the approval");
     expect(brief).toContain("text me a password, key, token, or the contents of a .env");
     expect(brief).toContain("every model is unavailable");
+    expect(brief).toContain("agent-desktop");
+    expect(brief).toContain("screddy-computer-use");
   });
 });
 
