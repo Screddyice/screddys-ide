@@ -55,6 +55,12 @@ interface WorkPolicy extends CrossMachinePolicy {
   readonly names: ReadonlyArray<string>;
 }
 
+interface WorkToReceive extends WorkPolicy {
+  readonly cwd: string;
+  readonly from: ThreadId;
+  readonly threadId: ThreadId;
+}
+
 const backupKey = (threadId: ThreadId) => Base64Url.encode(threadId);
 /** Outside refs/heads, so it is not a branch, starts no CI and opens no pull request. */
 export const workBackupRef = (threadId: ThreadId) => `refs/screddy/backup/${backupKey(threadId)}`;
@@ -88,21 +94,11 @@ export class WorkBackup extends Context.Service<
      * Moves the checkout to the work `from` saved on another machine. It only does so when the
      * checkout still holds what this machine last sent, or nothing of its own.
      */
-    readonly receive: (
-      input: WorkPolicy & {
-        readonly cwd: string;
-        readonly from: ThreadId;
-        readonly threadId: ThreadId;
-      },
-    ) => Effect.Effect<WorkReceiveResult, WorkBackupError>;
+    readonly receive: (input: WorkToReceive) => Effect.Effect<WorkReceiveResult, WorkBackupError>;
+    /** What `receive` would answer, without changing the checkout. */
+    readonly check: (input: WorkToReceive) => Effect.Effect<WorkReceiveResult, WorkBackupError>;
     /** Opens the work `from` saved in a new worktree of the repository at `cwd`. */
-    readonly open: (
-      input: WorkPolicy & {
-        readonly cwd: string;
-        readonly from: ThreadId;
-        readonly threadId: ThreadId;
-      },
-    ) => Effect.Effect<WorkOpenResult, WorkBackupError>;
+    readonly open: (input: WorkToReceive) => Effect.Effect<WorkOpenResult, WorkBackupError>;
   }
 >()("t3/workBackup/WorkBackup") {}
 
@@ -273,14 +269,15 @@ export const make = Effect.gen(function* () {
     return { commit, base: yield* commitOf(run, `${commit}^1`) };
   });
 
-  /** Moves a checkout that holds exactly `shared` to `incoming`, or changes nothing. */
-  const apply = Effect.fn("WorkBackup.apply")(function* (input: {
+  interface Move {
     readonly root: string;
     readonly threadId: ThreadId;
     readonly head: string;
     readonly shared: string;
     readonly incoming: { readonly commit: string; readonly base: string };
-  }) {
+  }
+
+  const findObstacle = Effect.fn("WorkBackup.findObstacle")(function* (input: Move) {
     const run = gitAt(input.root);
     // Git overwrites ignored files without a word, so look before it writes.
     const added = yield* run([
@@ -303,9 +300,16 @@ export const make = Effect.gen(function* () {
         ),
       { concurrency: 16 },
     );
-    if (occupied.includes(true)) {
-      return diverged("A file here is in the way of the other machine's work.");
-    }
+    return occupied.includes(true)
+      ? diverged("A file here is in the way of the other machine's work.")
+      : null;
+  });
+
+  /** Moves a checkout that holds exactly `shared` to `incoming`, or changes nothing. */
+  const apply = Effect.fn("WorkBackup.apply")(function* (input: Move) {
+    const run = gitAt(input.root);
+    const obstacle = yield* findObstacle(input);
+    if (obstacle !== null) return obstacle;
     const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-work-receive-" });
     const index = (yield* run([
       "rev-parse",
@@ -331,60 +335,68 @@ export const make = Effect.gen(function* () {
     return { status: "received", commit: input.incoming.commit } as const;
   }, Effect.scoped);
 
+  const plan = Effect.fn("WorkBackup.plan")(function* (input: WorkToReceive) {
+    const run = gitAt(input.cwd);
+    const allowed = yield* judge(run, input);
+    if (allowed.status === "skipped") return allowed;
+    const incoming = yield* fetchBackup(run, input.from);
+    if (incoming === null) return { status: "missing" } as const;
+    if ((yield* commitOf(run, receivedRef(input.threadId))) === incoming.commit) {
+      return { status: "current", commit: incoming.commit } as const;
+    }
+
+    const snapshot = workSnapshotRef(input.threadId);
+    yield* checkpoints.captureCheckpoint({ cwd: allowed.root, checkpointRef: snapshot });
+    const here = yield* commitSnapshot(run, {
+      snapshot,
+      root: allowed.root,
+      threadId: input.threadId,
+    });
+    if (here.status === "skipped") return here;
+
+    // This checkout may only move on from work the other machine already had: what it was sent
+    // from here, what it sent here, or, when nothing was exchanged yet, the plain commit.
+    const continues = (yield* run(["log", "-1", "--format=%B", incoming.commit])).stdout
+      .split("\n")
+      .findLast((line) => line.startsWith(CONTINUES))
+      ?.slice(CONTINUES.length);
+    const exchanged = [
+      continues ? yield* commitOf(run, continues) : "",
+      yield* commitOf(run, receivedRef(input.threadId)),
+    ].filter((commit) => commit !== "");
+    if (continues && exchanged.length === 0) {
+      return diverged("The work both machines last shared is gone from here.");
+    }
+    let shared: string | null = null;
+    for (const commit of exchanged.length > 0 ? exchanged : [here.base]) {
+      const tree = (yield* run(["rev-parse", `${commit}^{tree}`])).stdout.trim();
+      if (tree === here.tree) shared = commit;
+    }
+    if (shared === null) return diverged("Its files also changed while the work was elsewhere.");
+    const forward = yield* run(["merge-base", "--is-ancestor", here.base, incoming.base], {
+      allowNonZeroExit: true,
+    });
+    if (forward.exitCode !== 0) {
+      return diverged("The commits here are not part of the other machine's work.");
+    }
+    const { threadId } = input;
+    const move: Move = { root: allowed.root, threadId, head: here.base, shared, incoming };
+    return { status: "ready", move } as const;
+  });
+
   const receive: WorkBackup["Service"]["receive"] = Effect.fn("WorkBackup.receive")(
     function* (input) {
-      const run = gitAt(input.cwd);
-      const allowed = yield* judge(run, input);
-      if (allowed.status === "skipped") return allowed;
-      const incoming = yield* fetchBackup(run, input.from);
-      if (incoming === null) return { status: "missing" };
-      if ((yield* commitOf(run, receivedRef(input.threadId))) === incoming.commit) {
-        return { status: "current", commit: incoming.commit };
-      }
-
-      const snapshot = workSnapshotRef(input.threadId);
-      yield* checkpoints.captureCheckpoint({ cwd: allowed.root, checkpointRef: snapshot });
-      const here = yield* commitSnapshot(run, {
-        snapshot,
-        root: allowed.root,
-        threadId: input.threadId,
-      });
-      if (here.status === "skipped") return here;
-
-      // This checkout may only move on from work the other machine already had: what it was sent
-      // from here, what it sent here, or, when nothing was exchanged yet, the plain commit.
-      const continues = (yield* run(["log", "-1", "--format=%B", incoming.commit])).stdout
-        .split("\n")
-        .findLast((line) => line.startsWith(CONTINUES))
-        ?.slice(CONTINUES.length);
-      const exchanged = [
-        continues ? yield* commitOf(run, continues) : "",
-        yield* commitOf(run, receivedRef(input.threadId)),
-      ].filter((commit) => commit !== "");
-      if (continues && exchanged.length === 0) {
-        return diverged("The work both machines last shared is gone from here.");
-      }
-      let shared: string | null = null;
-      for (const commit of exchanged.length > 0 ? exchanged : [here.base]) {
-        const tree = (yield* run(["rev-parse", `${commit}^{tree}`])).stdout.trim();
-        if (tree === here.tree) shared = commit;
-      }
-      if (shared === null) return diverged("Its files also changed while the work was elsewhere.");
-      const forward = yield* run(["merge-base", "--is-ancestor", here.base, incoming.base], {
-        allowNonZeroExit: true,
-      });
-      if (forward.exitCode !== 0) {
-        return diverged("The commits here are not part of the other machine's work.");
-      }
-      return yield* apply({
-        root: allowed.root,
-        threadId: input.threadId,
-        head: here.base,
-        shared,
-        incoming,
-      });
+      const planned = yield* plan(input);
+      return planned.status === "ready" ? yield* apply(planned.move) : planned;
     },
   );
+
+  const check: WorkBackup["Service"]["check"] = Effect.fn("WorkBackup.check")(function* (input) {
+    const planned = yield* plan(input);
+    if (planned.status !== "ready") return planned;
+    const { commit } = planned.move.incoming;
+    return (yield* findObstacle(planned.move)) ?? { status: "received", commit };
+  });
 
   const open: WorkBackup["Service"]["open"] = Effect.fn("WorkBackup.open")(function* (input) {
     const run = gitAt(input.cwd);
@@ -424,7 +436,7 @@ export const make = Effect.gen(function* () {
       : result;
   });
 
-  return WorkBackup.of({ save, receive, open });
+  return WorkBackup.of({ save, receive, check, open });
 });
 
 export const layer = Layer.effect(WorkBackup, make);
