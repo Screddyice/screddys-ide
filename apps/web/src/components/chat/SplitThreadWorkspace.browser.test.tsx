@@ -777,6 +777,16 @@ async function settleLayoutTransition() {
   await expect
     .poll(() => document.getAnimations().filter((a) => a.playState === "running").length)
     .toBe(0);
+  // The overlay can outlive the animations it reports, so also wait until hit testing reaches the page.
+  await expect
+    .poll(() => {
+      const pane = document.querySelector<HTMLElement>("[data-split-layout-pane]");
+      if (!pane) return true;
+      const box = pane.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      return hit !== null && pane.contains(hit);
+    })
+    .toBe(true);
 }
 
 async function renderBuildAndReview() {
