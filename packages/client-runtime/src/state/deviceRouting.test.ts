@@ -178,6 +178,11 @@ describe("chooseRoute", () => {
     });
   });
 
+  it("says the Mac is offline while a cloud thread waits for it", () => {
+    const route = chooseRoute({ ...base, project: cloudProject, thread: cloudThread });
+    expect(route).toEqual({ kind: "stay", machine: "cloud", note: "Mac offline" });
+  });
+
   it("offers nothing until two different machines are chosen", () => {
     expect(chooseRoute({ ...base, pair: undefined })).toBeNull();
     expect(chooseRoute({ ...base, pair: { mac } })).toBeNull();

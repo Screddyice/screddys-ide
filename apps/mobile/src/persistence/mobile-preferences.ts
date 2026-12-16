@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import {
   EnvironmentId,
+  ThreadId,
   PullRequestInvolvement,
   PullRequestListFilters,
   PullRequestListState,
@@ -87,6 +88,36 @@ const ThreadProject = Schema.Struct({
   projectId: Schema.NonEmptyString,
 });
 const isThreadProject = Schema.is(ThreadProject);
+const ThreadRef = { environmentId: EnvironmentId, threadId: ThreadId };
+const MachineSwitch = Schema.Struct({
+  mac: Schema.optional(EnvironmentId),
+  cloud: Schema.optional(EnvironmentId),
+  /** Each machine's last known lists, for while it is off. */
+  policies: Schema.optional(
+    Schema.Record(
+      Schema.String,
+      Schema.Struct({
+        owners: Schema.Array(Schema.String),
+        excluded: Schema.NullOr(Schema.Array(Schema.String)),
+      }),
+    ),
+  ),
+  /** Threads the user pinned to one machine. */
+  modes: Schema.optional(
+    Schema.Array(Schema.Struct({ ...ThreadRef, mode: Schema.Literals(["mac", "cloud"]) })),
+  ),
+  /** Which thread continues which, newest first. */
+  links: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        from: Schema.Struct(ThreadRef),
+        to: Schema.Struct(ThreadRef),
+        mark: Schema.String,
+      }),
+    ),
+  ),
+});
+const isMachineSwitch = Schema.is(MachineSwitch);
 
 export interface Preferences {
   readonly navigationTabOrder?: readonly string[];
@@ -120,6 +151,7 @@ export interface Preferences {
   readonly workingShelfEnabled?: boolean;
   readonly useLastProjectForNewThreads?: boolean;
   readonly lastThreadProject?: typeof ThreadProject.Type;
+  readonly machineSwitch?: typeof MachineSwitch.Type;
   readonly modelFavorites?: ReadonlyArray<{
     readonly provider: ProviderInstanceId;
     readonly model: string;
@@ -204,6 +236,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     workingShelfEnabled?: boolean;
     useLastProjectForNewThreads?: boolean;
     lastThreadProject?: typeof ThreadProject.Type;
+    machineSwitch?: typeof MachineSwitch.Type;
     modelFavorites?: Preferences["modelFavorites"];
     threadListSettledShelfExpanded?: boolean;
     threadListSnoozedShelfExpanded?: boolean;
@@ -332,6 +365,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.useLastProjectForNewThreads === "boolean") {
     preferences.useLastProjectForNewThreads = parsed.useLastProjectForNewThreads;
+  }
+  if (isMachineSwitch(parsed.machineSwitch)) {
+    preferences.machineSwitch = parsed.machineSwitch;
   }
   if (isThreadProject(parsed.lastThreadProject)) {
     preferences.lastThreadProject = parsed.lastThreadProject;
