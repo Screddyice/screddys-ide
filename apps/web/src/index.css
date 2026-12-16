@@ -695,6 +695,11 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   padding-right: calc(var(--workspace-native-controls-inset) + var(--workspace-chrome-hide-inset));
 }
 
+/* Clears the floating buttons, and the macOS window controls, that remain while the toolbar is hidden. */
+@utility pt-workspace-chrome-hidden {
+  padding-top: calc(var(--workspace-controls-top) + var(--workspace-topbar-height) + 0.25rem);
+}
+
 @utility chrome-glass-button {
   background: color-mix(in srgb, var(--background) 58%, transparent);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
