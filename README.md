@@ -91,6 +91,12 @@ The original thread then shows **Continued on <machine>** above its composer, wi
 
 If the branch on the first machine has commits that are not pushed yet, they are pushed first. That only happens while the first machine's checkout is still on the thread's branch; if it has moved to another branch, nothing is pushed and the message says the branch could not be checked. Uncommitted changes come too: they are committed as one work-in-progress commit on a new branch, which is pushed, and the thread continues on that branch. This moves the first machine's checkout onto the new branch. It only happens while that checkout is still on the thread's branch and has a remote, and the machine doing the push checks the branch again itself before changing anything; otherwise the changes stay behind and the message says so.
 
+### Back up unfinished work
+
+Three settings in a machine's server settings control it: `workBackup` turns it on, `crossMachineOwners` lists the GitHub accounts whose work may leave the machine, and `crossMachineExcluded` lists names whose work never may. Nothing is saved until all three are set; use an empty list when nothing is excluded. After every turn, that machine saves the thread's commits and uncommitted changes to a hidden ref in the same GitHub repository (`refs/screddy/backup/…`), so the work is there even if a laptop closes suddenly. Your checkout, branch and staged files are not touched, no branch appears on GitHub, and no CI starts. Each thread keeps only its newest backup.
+
+It needs the `gh` command signed in, and only runs for private repositories. An excluded name counts wherever it appears: the repository, the folder, the project or the thread title. Capitals, spaces, dashes and underscores make no difference. New or changed files that usually hold secrets, such as `.env`, `.npmrc` and key files, stay on the machine, and a commit you never pushed that has one of those files stops the backup. Other files are not scanned for secrets, but the repository's own pre-push checks run and can refuse a backup. A backup that fails is written to the server log and never holds up a turn. Anyone with access to the repository can fetch the hidden ref. Nothing picks a backup up by itself yet; to read one, run `git ls-remote origin 'refs/screddy/backup/*'` and fetch it.
+
 It does not yet move a thread when the first machine is switched off. The history is read from the first machine when you send, so that machine has to be reachable at that moment.
 
 ## Remember which threads were open (ClaudeMem)
