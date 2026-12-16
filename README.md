@@ -327,6 +327,12 @@ A thread that is truly done settles on its own. That means its latest run comple
 
 A project whose folder has been deleted or moved shows the default project icon. Screddy no longer logs a "Failed to normalize the workspace root" error for it each time the app loads.
 
+## Links and logos in a thread
+
+When a reply mentions a pull request by number, such as `#1972` or `PR #1972`, Screddy turns it into a link with the GitHub logo. It does this only when the thread already says which pull request that is: one linked to the thread, or one whose full link appears in an earlier or later message. If the thread never gives the link, or uses the same number for two repositories, the number stays plain text. Claude-Mem mentions link to cmem.ai with its logo. Code, existing links and commands such as `claude-mem:search` are left alone, and links appear once the reply has finished streaming.
+
+Tool steps show the logo of the tool they used. Claude-Mem steps all read **Claude-Mem** with its orange logo, whichever of its servers ran them. Composio, Clean, HyperScale, HyperCrawl, NEBOS, Team Nebula and Apollo steps get their logos too. A collapsed row that mixes tools shows the first logo it has. This applies to threads you already have, on the desktop, the web and the phone app. Logos come from Google's favicon service, so a step shows a plain icon when the app is offline. To add a tool, edit `packages/client-runtime/src/work-log/toolBrands.ts`.
+
 ## Suggested next prompt
 
 After a turn finishes, the empty composer can show a suggested next prompt in grey. Press `Tab` to accept it; nothing is sent until you send it. When Screddy takes the suggestion from a list in the agent's reply, it only uses an item written as an instruction, such as "Deploy the fix once its checks pass". Status lines such as "**Live commit:** …" or "Test results: 12 passed" are never offered, and bold markers are removed. If nothing in the reply reads as a next step, the composer may show no suggestion.
