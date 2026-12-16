@@ -61,4 +61,7 @@ if __name__=='__main__':
     os.umask(0o077)
     for d,n in [(home/'.grok','team'),(home/'.grok/profiles/personal','personal')]:
         threading.Thread(target=grok,args=(d/'agent-host/daemon-logs','grok-'+n),daemon=True).start()
+    import runpy
+    follow=runpy.run_path(str(Path(__file__).with_name("local_output.py")))["follow"]
+    threading.Thread(target=follow,args=(save,),daemon=True).start()
     claude()

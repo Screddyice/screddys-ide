@@ -123,7 +123,8 @@ struct RatePoint: Codable {
 func combinedOutput(_ local: Int?, at now: Date, directory: URL = folder) -> Int? {
   var sum = Double(local ?? 0)
   var available = local != nil
-  for source in ["codex", "claude", "grok-team", "grok-personal"] {
+  for source in ["transcripts", "codex", "claude", "grok-team", "grok-personal"] {
+    if source == "transcripts" && (local ?? 0) > 0 { continue }
     let file = directory.appendingPathComponent(".rate-" + source)
     guard let data = try? Data(contentsOf: file), data.count < 65536 else { continue }
     let decoder = JSONDecoder()

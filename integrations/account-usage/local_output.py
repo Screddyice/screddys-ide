@@ -1,0 +1,147 @@
+"""Numeric fallback for a stalled Token Monitor archive. No message content is retained."""
+
+from collections import deque
+from datetime import datetime, timezone, timedelta
+import json
+from pathlib import Path
+import time
+
+HOME = Path.home()
+SYNC = HOME / ".screddys-ide/userdata/agent-sync"
+ROOTS = [
+    HOME / p
+    for p in (".codex/sessions", ".claude/projects", "TeamNebula/team-context/projects")
+]
+
+
+def recent_files(now):
+    recent = {}
+    seen = set()
+    for age in (0, 1):
+        date = datetime.fromtimestamp(now, timezone.utc) - timedelta(days=age)
+        try:
+            with (SYNC / (date.strftime("%Y-%m-%d") + ".jsonl")).open("rb") as f:
+                f.seek(max(0, f.seek(0, 2) - 524288))
+                lines = f.read(524288).splitlines()
+        except OSError:
+            continue
+        for line in reversed(lines):
+            try:
+                row = json.loads(line)
+                if row.get("provider") not in ("codex", "claude"):
+                    continue
+                path = Path(row["transcriptPath"])
+                if path.suffix != ".jsonl" or not any(p in path.parents for p in ROOTS):
+                    continue
+                if path in seen:
+                    continue
+                seen.add(path)
+                if path.resolve() != path:
+                    continue
+                stat = path.stat()
+                if now - 90 <= stat.st_mtime <= now + 2 and path.is_file():
+                    recent[path] = stat.st_mtime
+                if len(recent) >= 32:
+                    break
+            except (
+                OSError,
+                ValueError,
+                TypeError,
+                KeyError,
+                AttributeError,
+                RuntimeError,
+            ):
+                continue
+    return sorted(recent, key=recent.get, reverse=True)[:32]
+
+
+class LocalOutput:
+    def __init__(self):
+        self.offsets = {}
+        self.totals = {}
+        self.window = deque()
+        self.previous = None
+
+    def sample(self, paths, now):
+        if self.previous is not None and not 0 <= now - self.previous <= 30:
+            self.__init__()
+        self.previous = now
+        paths = set(paths)
+        self.offsets = {p: v for p, v in self.offsets.items() if p in paths}
+        self.totals = {p: v for p, v in self.totals.items() if p in paths}
+        for path in paths:
+            try:
+                st = path.stat()
+                inode, pos = self.offsets.get(path, (None, 0))
+                initial = (
+                    inode != st.st_ino or pos > st.st_size or st.st_size - pos > 4194304
+                )
+                if initial:
+                    pos = max(0, st.st_size - 524288)
+                    self.totals.pop(path, None)
+                if pos == st.st_size:
+                    continue
+                with path.open("rb") as f:
+                    f.seek(pos)
+                    raw = f.read(4194304)
+                end = raw.rfind(b"\n") + 1
+                self.offsets[path] = (st.st_ino, pos + end)
+                for line in raw[:end].splitlines():
+                    if b'"token_count"' not in line and b'"assistant"' not in line:
+                        continue
+                    try:
+                        row = json.loads(line)
+                        stamp = datetime.fromisoformat(
+                            row["timestamp"].replace("Z", "+00:00")
+                        ).timestamp()
+                        payload = row.get("payload", {})
+                        if payload.get("type") == "token_count":
+                            key = "codex"
+                            n = payload["info"]["total_token_usage"]["output_tokens"]
+                        elif row.get("type") == "assistant":
+                            key = row["message"]["id"]
+                            n = row["message"]["usage"]["output_tokens"]
+                        else:
+                            continue
+                        if type(n) != int or n < 0 or not isinstance(key, str):
+                            continue
+                        counters = self.totals.setdefault(path, {})
+                        before = counters.get(key, n if key == "codex" else 0)
+                        counters[key] = n
+                        if len(counters) > 512:
+                            counters.pop(next(iter(counters)))
+                        if (
+                            not initial
+                            and 0 < n - before <= 1000000
+                            and -1 <= now - stamp < 30
+                        ):
+                            self.window.append((stamp, n - before))
+                    except (
+                        TypeError,
+                        KeyError,
+                        ValueError,
+                        AttributeError,
+                        OverflowError,
+                    ):
+                        continue
+            except OSError:
+                continue
+        self.window = deque((t, n) for t, n in self.window if now - t < 30)
+        return sum(n for _, n in self.window) / 30
+
+
+def follow(save):
+    reader = LocalOutput()
+    paths = []
+    checked = 0
+    while True:
+        now = time.time()
+        try:
+            if not 0 <= now - checked < 8:
+                paths = recent_files(now)
+                checked = now
+            rate = reader.sample(paths, time.time())
+            save("transcripts", time.time(), rate)
+        except OSError:
+            pass
+        time.sleep(2)
