@@ -129,6 +129,7 @@ export function loadConfig(raw, home) {
 function normalizeHandle(handle) {
   const value = handle.trim().toLowerCase();
   if (value.includes("@")) return value;
+  if (!/^[+() .0-9-]+$/u.test(value)) return "";
   const digits = value.replace(/[^\d]/g, "");
   return digits.length >= 7 ? `+${digits}` : "";
 }
@@ -203,7 +204,7 @@ export function threadKey(config, incomingChatGuid) {
 
 /** Who typed the message. In a same-account self-chat, handle is often empty and isFromMe is true. */
 export function senderFromMessage(data) {
-  if (data?.isFromMe) {
+  if (data?.isFromMe === true) {
     const addressed = data.chats?.[0]?.lastAddressedHandle;
     if (typeof addressed === "string" && normalizeHandle(addressed)) return addressed;
   }
@@ -240,6 +241,38 @@ export function incomingFromWebhook(body, config = {}) {
   if (isReactionMessage(data, body.type)) return undefined;
   const botHandles = config.botHandles ?? (config.botHandle ? [config.botHandle] : []);
   const chat = data.chats?.[0];
+  // A participant or display identifier must never override a group GUID.
+  if (config.operator) {
+    if (!Array.isArray(data.chats) || data.chats.length !== 1 || typeof chat?.guid !== "string")
+      return undefined;
+    const direct = /^(?:any|iMessage);-;([^;]+)$/iu.exec(chat.guid);
+    if (
+      !direct ||
+      chat.isGroup === true ||
+      chat.participants?.length > 1 ||
+      (data.service && data.service !== "iMessage")
+    )
+      return undefined;
+    const peer = normalizeHandle(direct[1]);
+    if (
+      !peer ||
+      (chat.chatIdentifier &&
+        (typeof chat.chatIdentifier !== "string" || normalizeHandle(chat.chatIdentifier) !== peer))
+    )
+      return undefined;
+    if (botHandles.length && !botHandles.includes(peer)) return undefined;
+    if (chat.participants?.length === 1) {
+      const participant = chat.participants[0];
+      const address = typeof participant === "string" ? participant : participant?.address;
+      if (!isAllowedSender(address, [peer])) return undefined;
+    }
+    if (!isAllowedSender(senderFromMessage(data), config.allowedSenders)) return undefined;
+    if (
+      data.isFromMe !== true &&
+      (!isAllowedSender(data.handle?.address, [peer]) || data.isFromMe !== false)
+    )
+      return undefined;
+  }
   if (data.isFromMe && botHandles.length === 0) return undefined;
   if (botHandles.length > 0 && !botHandles.some((handle) => isDirectChatWithHandle(chat, handle))) {
     return undefined;
