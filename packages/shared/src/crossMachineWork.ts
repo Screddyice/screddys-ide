@@ -6,6 +6,9 @@ export interface CrossMachinePolicy {
   readonly excluded: ReadonlyArray<string> | null;
 }
 
+/** Nobody said what must stay, the account is not allowed, or an excluded name was found. */
+export type WorkStaysReason = "undecided" | "owner" | "excluded";
+
 /** "Acme-1", "acme 1" and "ACME_1" are the same name. */
 const comparable = (value: string) => value.toLowerCase().replace(/[-_\s]/g, "");
 
@@ -16,17 +19,13 @@ const comparable = (value: string) => value.toLowerCase().replace(/[-_\s]/g, "")
 export function whyWorkStays(
   policy: CrossMachinePolicy,
   work: { readonly owner: string | null; readonly names: ReadonlyArray<string> },
-): string | null {
-  if (policy.excluded === null) {
-    return "This machine's settings do not say which work must stay on it.";
-  }
+): WorkStaysReason | null {
+  if (policy.excluded === null) return "undecided";
   const owner = work.owner?.toLowerCase();
   if (!owner || !policy.owners.some((allowed) => allowed.toLowerCase() === owner)) {
-    return "The repository's owner is not on this machine's allowed list.";
+    return "owner";
   }
   const names = work.names.map(comparable);
   const excluded = policy.excluded.map(comparable).filter((name) => name !== "");
-  return excluded.some((name) => names.some((value) => value.includes(name)))
-    ? "This work is on the machine's excluded list."
-    : null;
+  return excluded.some((name) => names.some((value) => value.includes(name))) ? "excluded" : null;
 }

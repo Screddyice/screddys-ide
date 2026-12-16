@@ -121,17 +121,17 @@ describe("chooseRoute", () => {
       change: {
         project: { ...macProject, repositoryIdentity: identity("github.com/other/ide") },
       },
-      note: "not on this machine's allowed list",
+      note: "not on the Mac's list of allowed accounts",
     },
     {
       name: "the folder has an excluded name",
       change: { project: { ...macProject, workspaceRoot: "/code/Client9 copy" } },
-      note: "excluded list",
+      note: "list of names that never leave",
     },
     {
       name: "the thread title has an excluded name",
       change: { thread: { ...macThread, title: "Fix CLIENT_9 export" } },
-      note: "excluded list",
+      note: "list of names that never leave",
     },
     {
       name: "the other machine excludes it",
@@ -141,12 +141,12 @@ describe("chooseRoute", () => {
           host(cloud, "connected", { policy: { owners: ["acme"], excluded: ["ide"] } }),
         ],
       },
-      note: "excluded list",
+      note: "list of names that never leave",
     },
     {
       name: "the Mac's settings are unknown",
       change: { hosts: [host(mac, "offline", { policy: null }), host(cloud, "connected")] },
-      note: "have not loaded",
+      note: "The Mac's settings have not loaded",
     },
     {
       name: "a folder is not a repository",

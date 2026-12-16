@@ -102,6 +102,12 @@ export class WorkBackup extends Context.Service<
   }
 >()("t3/workBackup/WorkBackup") {}
 
+const STAYS = {
+  undecided: "This machine's settings do not say which work must stay on it.",
+  owner: "The repository's owner is not on this machine's allowed list.",
+  excluded: "This work is on the machine's excluded list.",
+};
+
 const skipped = (reason: string) => ({ status: "skipped", reason }) as const;
 const diverged = (reason: string) => ({ status: "diverged", reason }) as const;
 
@@ -152,7 +158,7 @@ export const make = Effect.gen(function* () {
       names: [repository?.name ?? "", root, input.cwd, ...input.names],
     });
     if (repository === null || stays !== null) {
-      return skipped(stays ?? "The repository is not on GitHub.");
+      return skipped(STAYS[stays ?? "owner"]);
     }
     return { status: "allowed", repository, root } as const;
   });

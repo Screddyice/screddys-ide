@@ -79,14 +79,28 @@ function repositoryOf(
   return host === "github.com" && owner && name && rest.length === 0 ? { key, owner, name } : null;
 }
 
-const whyProjectStays = (host: RoutingHost, project: EnvironmentProject, title: string) => {
+const whyProjectStays = (
+  machine: Machine,
+  host: RoutingHost,
+  project: EnvironmentProject,
+  title: string,
+) => {
+  const label = machineLabel[machine];
   const repository = repositoryOf(project);
   if (repository === null) return "Only a GitHub project can move.";
-  if (host.policy === null) return "This machine's settings have not loaded yet.";
-  return whyWorkStays(host.policy, {
+  if (host.policy === null) {
+    return `The ${label}'s settings have not loaded, or it needs a newer version of Screddy.`;
+  }
+  const stays = whyWorkStays(host.policy, {
     owner: repository.owner,
     names: [repository.name, project.workspaceRoot, project.title, title],
   });
+  if (stays === null) return null;
+  return {
+    undecided: `The ${label}'s settings do not say which work must stay on it.`,
+    owner: `${repository.owner} is not on the ${label}'s list of allowed accounts.`,
+    excluded: `This work is on the ${label}'s list of names that never leave.`,
+  }[stays];
 };
 
 /** Decides from what is known right now; it never sends, starts or moves anything itself. */
@@ -129,7 +143,7 @@ export function chooseRoute(input: {
         : `This thread was still working when the ${machineLabel[current]} went offline.`;
     }
     const title = thread?.title ?? "";
-    const stays = whyProjectStays(hosts[current], project, title);
+    const stays = whyProjectStays(current, hosts[current], project, title);
     if (stays !== null) return stays;
     const key = repositoryOf(project)?.key;
     const matches = input.projects.filter(
@@ -141,7 +155,7 @@ export function chooseRoute(input: {
     if (matches.length > 1) {
       return `This repository is set up more than once on the ${machineLabel[wanted]}.`;
     }
-    return whyProjectStays(host, matches[0]!, title) ?? matches[0]!;
+    return whyProjectStays(wanted, host, matches[0]!, title) ?? matches[0]!;
   };
   const target = because();
   if (typeof target !== "string") {
