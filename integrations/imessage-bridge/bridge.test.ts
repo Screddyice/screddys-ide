@@ -440,3 +440,31 @@ describe("conversation-owned work", () => {
     }
   });
 });
+
+it("preserves the unsent tail and new arrivals during delivery", async () => {
+  const bridge = setup({ threads: [] });
+  const box = heldTexts();
+  box.add(chat, "(2/3) details", chat);
+  box.add(chat, "(3/3) conclusion", chat);
+  const check = { check: () => ({ ok: true }), record: () => {} };
+  const sent: string[] = [];
+  const send = async (_c: unknown, _p: unknown, _chat: unknown, text: string) => {
+    sent.push(text);
+    if (sent.length === 1) box.add(chat, "Next answer", chat);
+    return true;
+  };
+  for (let i = 0; i < 3; i++) await flushHeldTexts(bridge.context, { box, check, send });
+  expect(sent).toEqual(["(2/3) details", "(3/3) conclusion", "Next answer"]);
+  expect(bridge.state.conversation(chat).turns.map((m: { text: string }) => m.text)).toEqual(sent);
+});
+it("answers a direct text without leaking silent control markers", async () => {
+  const bridge = setup({ threads: [grokChat] });
+  bridge.state.set(chat, "op-grok");
+  const fake = bridgeIo.runT3;
+  bridgeIo.runT3 = async (config, args, stdin) =>
+    args[1] === "send"
+      ? { code: 0, stdout: JSON.stringify({ status: "completed", reply: "NONE" }), stderr: "" }
+      : fake(config, args, stdin);
+  await bridge.text("How did it go?");
+  expect(bridge.texts).toEqual([expect.stringContaining("can’t confirm")]);
+});

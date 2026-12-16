@@ -2,11 +2,8 @@
 // bridge.mjs does the I/O.
 import * as NodePath from "node:path";
 
-import { packParts } from "./guard.mjs";
+import { MAX_TEXT_CHARS, packParts } from "./guard.mjs";
 import { isProviderSessionFailure } from "./providers.mjs";
-
-const MAX_REPLY_CHARS = 4000;
-const MORE = "\n\n… Open Screddy for the rest.";
 
 export const HELP_TEXT = [
   "Text me to drive Screddy:",
@@ -445,9 +442,6 @@ export function threadArgs(config, action) {
   return ["thread", "start", project, ...title, ...model, ...tail];
 }
 
-const shorten = (text) =>
-  text.length <= MAX_REPLY_CHARS ? text : text.slice(0, MAX_REPLY_CHARS - MORE.length) + MORE;
-
 /**
  * Turns a finished `t3 thread … --wait --json` into the text to send back.
  * Exit 2 means the agent is waiting for an answer; exit 1 with no JSON means the CLI itself failed.
@@ -472,7 +466,7 @@ export function replyFromRun({ code, stdout, stderr }) {
     return { threadId, text: "The agent is waiting for your answer. Open Screddy to respond." };
   }
   if (result.status === "completed") {
-    return { threadId, text: shorten(result.reply?.trim() || "Done, with no reply text.") };
+    return { threadId, text: result.reply?.trim() || "Done, with no reply text." };
   }
   const detail = typeof result.error === "string" ? result.error : "";
   const failure = classifyFailure(detail);
@@ -1030,10 +1024,14 @@ export function isInternalWork(title = "", text = "", project = "") {
 
 /** Outgoing iMessages: sanitized, packed into as few texts as fit, help menu dropped unless asked for. */
 export function outgoingParts(text, { allowHelp = false } = {}) {
-  const parts = splitPlainTexts(text)
+  const parts = splitPlainTexts(assistantReplyParts(text).text ?? "")
     .map((part) => sanitizePlainText(part))
     .filter(Boolean);
-  return packParts(allowHelp ? parts : parts.filter((part) => !looksLikeHelpMenu(part)));
+  const clean = allowHelp ? parts : parts.filter((part) => !looksLikeHelpMenu(part));
+  const packed = packParts(clean);
+  if (packed.length < 2) return packed;
+  const numbered = packParts(clean, MAX_TEXT_CHARS - 24);
+  return numbered.map((part, i) => `(${i + 1}/${numbered.length}) ${part}`);
 }
 
 const NUMBER_WORDS = {
@@ -1388,6 +1386,7 @@ export function formatContext({ summary, turns = [], ideState } = {}) {
   if (hasTurns) {
     lines.push("Recent texts:");
     for (const turn of turns) {
+      if (turn.role === "assistant" && assistantReplyParts(turn.text).kind === "none") continue;
       lines.push(`${turn.role === "user" ? "Shawn" : "You"}: ${turn.text}`);
     }
   }
@@ -1736,8 +1735,7 @@ export function fallbackModel(catalog, provider) {
 export function availableAlternatives(catalog, current) {
   const usable = (catalog ?? []).filter((entry) => entry.usable);
   const rest = usable.filter(
-    (entry) =>
-      !(current && entry.provider === current.provider && entry.model === current.model),
+    (entry) => !(current && entry.provider === current.provider && entry.model === current.model),
   );
   const seen = new Set();
   const otherProviders = [];
