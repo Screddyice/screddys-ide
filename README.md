@@ -296,7 +296,7 @@ For titles, commit messages, and similar text tasks, choose **Settings → Provi
 
 Page Up and Page Down glide one page and settle softly, in chat, the sidebar, Settings, Mission Control, diffs and open files. Press again mid-glide and Screddy adds another page without slowing down. Hold the key to keep scrolling, and let go to coast to a stop. A scroll, a click or a touch takes over at once. The keys move the area that has focus, or the one you last clicked. If neither can scroll, they move the main page, so they work in a chat before you click into it.
 
-Paging up in a chat stops it from following the newest message. Page back down to the end, or press **Scroll to end**, and it follows again. If your system asks for reduced motion, pages jump instead. Text fields, lists and the terminal keep their own page keys. Trackpad, mouse wheel and touch scrolling are unchanged.
+Paging up in a chat stops it from following the newest message. Page back down to the end, or press **Scroll to end**, and it follows again. If your system asks for reduced motion, pages jump instead. Text fields, lists and the terminal keep their own page keys. So does any shortcut you bind to Page Up or Page Down. Trackpad, mouse wheel and touch scrolling are unchanged.
 
 ## Split workspace
 
