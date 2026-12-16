@@ -239,7 +239,7 @@ describe("resolveUserMessagePresentation", () => {
     const text = carryConversation({
       messages: [{ role: "assistant", text: "earlier reply", streaming: false }],
       request: "keep going",
-      filesMoved: true,
+      files: true,
       returning: false,
     })!;
     expect(resolveUserMessagePresentation({ role: "user", text }).text).toBe("keep going");
