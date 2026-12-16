@@ -1,3 +1,4 @@
+import { useRememberMachinePolicies } from "../../state/use-machine-switch";
 import {
   WorkspaceColumnsRendererContext,
   WorkspacePresentationHostContext,
@@ -254,6 +255,7 @@ function AdaptiveWorkspaceLayoutContent(
     readonly savedThreadListFilters?: ThreadListFilters | undefined;
   },
 ) {
+  useRememberMachinePolicies();
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const projectGroupingMode = props.projectGroupingMode;
   const nativeWorkspace = use(NativeWorkspaceModeContext);
