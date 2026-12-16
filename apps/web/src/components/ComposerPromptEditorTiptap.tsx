@@ -1810,6 +1810,9 @@ function ComposerPromptEditorTiptapInner(
             )}
           >
             <EditorContent
+              // Without an explicit cell the grid moves the editor below the placeholder, and a
+              // click on the placeholder misses it.
+              className="col-start-1 row-start-1 min-w-0"
               editor={editor}
               onKeyDown={(event) => {
                 if (

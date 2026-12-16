@@ -311,6 +311,12 @@ Set **Fallback model** in **Settings → Threads** on the Mac that runs your pro
 
 It does not switch when you tapped **Resume at reset** or **Snooze until reset** on that chat, when the chat is already on the fallback model's provider, or when the fallback provider is signed out or out of usage too. A Claude limit that covers one model family only, such as **Weekly · Fable**, does not stop a fallback to another Claude model such as Sonnet. With no fallback model set, nothing changes.
 
+## Send a message while an agent is working
+
+Type while an agent is working and the composer shows two buttons. **Steer** sends your message into the turn that is running. **Queue** holds it until that turn ends. Enter uses the one set in **Settings → Chat → Follow-up behavior**, and that one is the larger button. When the agent can't be steered, such as while it compacts its history, only **Queue** shows.
+
+An agent reads a steer between steps, so it may finish the command it is running first. A queued message waits in the chat with a dashed outline, where you can send it now, edit it or remove it.
+
 ## Thread status in the sidebar
 
 Each thread shows the tokens it has used so far: next to its title in the sidebar (for example `1.2M`) and beside the title at the top of the chat (`1.2M tokens`); hover either for the exact count. The total adds input (including cached input) and output across every turn the thread's agents ran, plus subagent and compaction usage the provider reports, and it counts turns from rolled-back runs because those tokens were spent. It updates as each turn reports usage. Threads with no reported usage show nothing.
@@ -320,6 +326,10 @@ A thread that is setting up or working shows a spinning blue ring in the sidebar
 A thread that is truly done settles on its own. That means its latest run completed without an error or a stop, nothing waits on you (no question, approval, tool call or proposed plan, and its last reply does not end by asking you a question in plain text), and it opened no pull request or every pull request it has is merged with passing checks. A failed, stopped or waiting run, an open pull request, a merge with failing or pending checks, or a GitHub lookup that fails keeps the thread active. The server logs `thread auto-settled` with the thread id and the reason each time. **Un-settle** works the same as after a manual settle, and turns off automatic settling for that thread until new activity. Turn the behavior off with **Auto-settle finished threads** in **Settings → Threads** (`sidebarAutoSettleWhenDone`, on by default).
 
 A project whose folder has been deleted or moved shows the default project icon. Screddy no longer logs a "Failed to normalize the workspace root" error for it each time the app loads.
+
+## Suggested next prompt
+
+After a turn finishes, the empty composer can show a suggested next prompt in grey. Press `Tab` to accept it; nothing is sent until you send it. When Screddy takes the suggestion from a list in the agent's reply, it only uses an item written as an instruction, such as "Deploy the fix once its checks pass". Status lines such as "**Live commit:** …" or "Test results: 12 passed" are never offered, and bold markers are removed. If nothing in the reply reads as a next step, the composer may show no suggestion.
 
 ## Appearance
 
