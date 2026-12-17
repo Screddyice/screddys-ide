@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts";
 import { refreshUsage, usageSummaryInput } from "@t3tools/client-runtime/state/usage";
 import { resolveUsageAccess } from "@t3tools/client-runtime/state/usage-access";
+import { makeWindow } from "@t3tools/shared/usageFormat";
 import { mergeUsage, type EnvironmentUsage, type MergedUsage } from "@t3tools/shared/usageMerge";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useCallback, useMemo } from "react";
@@ -73,6 +74,27 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
     return statuses;
   }).pipe(Atom.withLabel(`mobile-usage:window:${windowKey}`)),
 );
+
+// Share one narrow query across the workspace headers. Never refresh transcript prices here.
+const dashboardInput = { ...makeWindow(1), dashboardOnly: true };
+export const dashboardEnvironmentsAtom = usageByWindowAtom(JSON.stringify(dashboardInput));
+export function refreshDashboards() {
+  for (const e of appAtomRegistry.get(dashboardEnvironmentsAtom)) {
+    if (
+      !e.isConnected ||
+      !e.canReadDiagnostics ||
+      e.isPending ||
+      (!e.summary?.dashboard && !e.summary?.monitor)
+    )
+      continue;
+    const environmentId = e.environmentId;
+    const input = usageSummaryInput(
+      dashboardInput,
+      appAtomRegistry.get(serverEnvironment.usageModelFilterAtom(environmentId)),
+    );
+    appAtomRegistry.refresh(serverEnvironment.usageSummary({ environmentId, input }));
+  }
+}
 
 export interface UsageView {
   readonly merged: MergedUsage;

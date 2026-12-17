@@ -1,3 +1,4 @@
+import { completionState, useMissionControlCompletions } from "./missionControlCompletions";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { MissionControlItem } from "@t3tools/contracts";
 import { useEffect, useRef, useState } from "react";
@@ -309,7 +310,8 @@ function usePriorityItems() {
       active = false;
     };
   }, [bridge]);
-  return items;
+  const completed = useMissionControlCompletions();
+  return items.filter((item) => completionState(completed, item) !== "completed");
 }
 
 /**

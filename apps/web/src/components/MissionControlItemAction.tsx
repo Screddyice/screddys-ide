@@ -6,6 +6,11 @@ import type {
 import { CheckIcon, ReplyIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
+import {
+  completePriority,
+  completionState,
+  useMissionControlCompletions,
+} from "./missionControlCompletions";
 import { Button } from "./ui/button";
 import {
   Dialog,
@@ -59,19 +64,13 @@ export function MissionControlItemAction({
   const [error, setError] = useState("");
   const pending = useRef(false);
 
+  const completion = completionState(useMissionControlCompletions(), item);
   if (!bridge?.runMissionControlAction) return null;
 
   const complete = async () => {
-    if (pending.current) return;
-    pending.current = true;
-    setWorking(true);
     try {
-      const result = await bridge.runMissionControlAction({
-        kind: item.source === "tasks" ? "complete-task" : "complete-linear",
-        itemId: item.id,
-      });
-      if (result.ok) onDone(result);
-      else
+      const result = await completePriority(bridge, item);
+      if (result && !result.ok)
         toastManager.add({
           type: "error",
           title: item.source === "tasks" ? "Could not complete task" : "Could not complete issue",
@@ -86,9 +85,6 @@ export function MissionControlItemAction({
             ? "Check the task in Google Tasks."
             : "Check the issue in Linear.",
       });
-    } finally {
-      pending.current = false;
-      setWorking(false);
     }
   };
 
@@ -97,12 +93,28 @@ export function MissionControlItemAction({
       <Button
         variant="outline"
         size="sm"
-        className="my-2 shrink-0"
-        disabled={working}
+        motion="none"
+        className="my-2 shrink-0 disabled:pointer-events-auto"
+        disabled={!!completion}
+        aria-busy={completion === "pending"}
         onClick={() => void complete()}
       >
         <CheckIcon aria-hidden />
-        {working ? "Completing…" : "Mark complete"}
+        <span className="grid" aria-live="polite">
+          <span className="invisible col-start-1 row-start-1" aria-hidden>
+            Mark complete
+          </span>
+          <span className="invisible col-start-1 row-start-1" aria-hidden>
+            Completing…
+          </span>
+          <span className="col-start-1 row-start-1">
+            {completion === "completed"
+              ? "Completed"
+              : completion === "pending"
+                ? "Completing…"
+                : "Mark complete"}
+          </span>
+        </span>
       </Button>
     );
   }
@@ -126,9 +138,8 @@ export function MissionControlItemAction({
       else setError(result.error);
     } catch {
       setError(copy.loadFailed);
-    } finally {
-      setLoading(false);
     }
+    setLoading(false);
   };
 
   const send = async () => {
@@ -143,19 +154,18 @@ export function MissionControlItemAction({
         revision: preview.revision,
         body,
       });
-      if (!result.ok) {
+      if (result.ok) {
+        setBody("");
+        setOpen(false);
+        onDone(result);
+      } else {
         setError(result.error);
-        return;
       }
-      setBody("");
-      setOpen(false);
-      onDone(result);
     } catch {
       setError(copy.unconfirmed);
-    } finally {
-      pending.current = false;
-      setWorking(false);
     }
+    pending.current = false;
+    setWorking(false);
   };
 
   return (

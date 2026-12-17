@@ -1,3 +1,4 @@
+import { useScreddyHandoff } from "../../state/use-screddy-handoff";
 import * as Dialog from "../../components/ui/Dialog";
 import { useRememberThreadProject } from "./useRememberThreadProject";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
@@ -374,7 +375,22 @@ function ThreadRouteContent(
   const selectedThreadDetail = Option.getOrNull(selectedThreadDetailState.data);
   const { selectedThreadCwd } = useSelectedThreadWorktree();
   const startSideChat = useStartSideChat();
-  const composer = useThreadComposerState({ startSideChat });
+  const handoff = useScreddyHandoff(selectedThreadProject, selectedThread);
+  const navigation = useNavigation();
+  const composer = useThreadComposerState({
+    startSideChat,
+    handoff,
+    onHandoff: ({ environmentId, threadId }) => {
+      handoff?.remember({ environmentId, threadId });
+      if (navigation.isFocused())
+        navigation.dispatch(
+          StackActions.replace("Thread", {
+            environmentId: String(environmentId),
+            threadId: String(threadId),
+          }),
+        );
+    },
+  });
   const gitState = useSelectedThreadGitState();
   const gitActions = useSelectedThreadGitActions();
   const requests = useSelectedThreadRequests();
@@ -425,7 +441,6 @@ function ThreadRouteContent(
       },
     };
   })();
-  const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
   const openPullRequest = useOpenPullRequest();
   const mergeBack = useAtomCommand(threadEnvironment.mergeBack, "merge thread back");
@@ -973,6 +988,7 @@ function ThreadRouteContent(
               />
             )
           }
+          handoffLabel={composer.handoffLabel}
           canOperateThread={canOperateThread}
           selectedThread={selectedThreadWithDraftSettings ?? selectedThread}
           selectedThreadDetailRef={selectedThreadDetailRef}

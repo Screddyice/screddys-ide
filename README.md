@@ -10,7 +10,7 @@ Get the DMG or ZIP from [Screddy Releases](https://github.com/Screddyice/screddy
 
 ## Configure Mission Control
 
-Mission Control reads optional account and workspace bindings from `~/.screddys-ide/mission-control.json` on the Mac running Screddy. Add your own Composio connection selectors for Google Tasks (`tasks`), Linear (`linear`), Slack (`slack`), and NEBOS (`nebos`). To complete issues in Linear, also set `linearEmail` to the connected account's email. **Mark complete** then moves a Linear issue assigned to you to its team's completed status, and marks a Google Tasks item completed through the `tasks` connection. Each one is confirmed with the provider, then the row stays where it is, marked **Completed** (or **Replied** after a reply), so the list doesn't jump; it leaves on the next Refresh; without `linearEmail`, Linear issues show an error instead of completing.
+Mission Control reads optional account and workspace bindings from `~/.screddys-ide/mission-control.json` on the Mac running Screddy. Add your own Composio connection selectors for Google Tasks (`tasks`), Linear (`linear`), Slack (`slack`), and NEBOS (`nebos`). To complete issues in Linear, also set `linearEmail` to the connected account's email. **Mark complete** then moves a Linear issue assigned to you to its team's completed status, and marks a Google Tasks item completed through the `tasks` connection. Screddy reads the item back from its provider before showing **Completed**. The action stays in place while it saves and the row leaves on the next refresh. If verification fails, the row stays open and shows the error. Without `linearEmail`, Screddy cannot complete Linear issues.
 
 When Mission Control can't read a source, it lists it under **Sources · N unavailable** with a short reason. Four causes get their own reason: a sign-in that expired or was revoked (reconnect the account in Composio), an account that isn't allowed to read that data, a provider that is limiting requests, and a Google service turned off for the account. A Google Workspace admin can turn that service back on in the Admin console; a Workspace billing hold can also turn it off. Anything else shows "The existing connection did not return usable data." These reasons are fixed sentences. Screddy never shows the provider's own error text there, because it can quote restricted content.
 
@@ -93,7 +93,7 @@ The original thread then shows **Continued on <machine>** above its composer, wi
 
 If the branch on the first machine has commits that are not pushed yet, they are pushed first. That only happens while the first machine's checkout is still on the thread's branch; if it has moved to another branch, nothing is pushed and the message says the branch could not be checked. Uncommitted changes come too: they are committed as one work-in-progress commit on a new branch, which is pushed, and the thread continues on that branch. This moves the first machine's checkout onto the new branch. It only happens while that checkout is still on the thread's branch and has a remote, and the machine doing the push checks the branch again itself before changing anything; otherwise the changes stay behind and the message says so.
 
-It does not yet move a thread when the first machine is switched off. The history is read from the first machine when you send, so that machine has to be reachable at that moment.
+When the first machine is offline, only the previously synced history is available. New local commits and uncommitted edits stay there.
 
 ## Remember which threads were open (ClaudeMem)
 
@@ -267,6 +267,15 @@ This repository imports the Screddy source snapshot based on `bb564f6e` and reta
 ## Use Xcode
 
 Open a thread in a local project or worktree and choose **Open in → Xcode**. The IDE looks for a top-level `.xcworkspace`, `.xcodeproj`, or `Package.swift`, in that order. You can also use the editor menu on individual files. Use the integrated terminal for `xcodebuild` and `xcrun simctl` with the full Xcode installation selected.
+
+## Screddy mobile
+
+[Build the standalone mobile app](./apps/mobile/README.md). For a personal build configured for automatic T3 Connect setup, sign in once with the account that owns both machines. The phone adds the matching Mac and SRC routes and selects Screddy’s IDE for your first new thread. For direct pairing, add both servers separately over a network the phone can reach. Open **Settings → Environments** and check **Preferred Mac** on the Mac and **SRC fallback** on the Linux server. A personal build can preselect these roles by server ID. Otherwise select them once. Tap either selection again to turn off automatic handoff. Enable this only for machines you trust with the conversation.
+
+- Register the same personal GitHub repository on each host. The destination must have exactly one active project for that `github.com/Screddyice` remote. Scratch projects, other owners and ambiguous matches keep their usual routing.
+- With the Mac online, open its threads directly from the phone. When the Mac disconnects, the composer shows **SRC** for eligible new threads and follow-ups. Send a text message to start the continuation. When the Mac reconnects, the next text message on SRC returns to the original Mac thread if it is still idle and unchanged. Otherwise it starts a separate continuation on the Mac.
+- Screddy quotes up to 40,000 characters of recently synced conversation and includes the previous model and branch. Open the thread on the phone before going offline. If the phone has no history for a follow-up or the selected model is unavailable on the destination, the draft stays on the phone. Choose an available model in thread settings.
+- Handoff does not move a running process, push code or copy files. Check that both checkouts have the commits you need. Attachments, explicit worktrees for new tasks, commands, pending approvals and busy threads stay on their selected machine. A connection change alone never starts an agent.
 
 ## Connect the T3 mobile app
 

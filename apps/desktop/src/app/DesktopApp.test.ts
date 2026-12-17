@@ -23,8 +23,6 @@ vi.mock("../ipc/DesktopIpcHandlers.ts", () => ({
 }));
 vi.mock("../updates/DesktopRemoteUpdates.ts", () => ({ listen: Effect.void }));
 vi.mock("./DesktopStartupRecovery.ts", () => ({ listen: Effect.void }));
-// Startup must not write into a real Token Monitor folder from a test.
-vi.mock("./DesktopTokenMonitorPlugin.ts", () => ({ sync: Effect.void }));
 // Records when startup would stop a background server, instead of probing this machine.
 const staleServer = vi.hoisted(() => ({ onTakeOver: () => {} }));
 vi.mock("../backend/DesktopStaleServer.ts", async (importOriginal) => ({

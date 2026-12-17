@@ -42,6 +42,7 @@ import {
   type TokenMonitorLiveRateMemory,
 } from "@t3tools/shared/tokenMonitorSnapshot";
 import { formatMalformedUsageWarning } from "@t3tools/shared/usageFormat";
+import { readDashboard, readMonitor } from "./readDashboard.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { BUILT_IN_USAGE_DRIVERS, type BuiltInUsageReadersEnv } from "../provider/builtInDrivers.ts";
@@ -202,6 +203,7 @@ export class UsageService extends Context.Service<
 export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const dashboardHome = yield* HostProcess.HomeDirectory;
   const config = yield* ServerConfig.ServerConfig;
   const settingsService = yield* ServerSettings.ServerSettingsService;
   const httpClient = yield* HttpClient.HttpClient;
@@ -1105,6 +1107,22 @@ export const make = Effect.gen(function* () {
   const readSummary = Effect.fn("UsageService.readSummary")(function* (
     requested: UsageSummaryInput,
   ) {
+    if (requested.dashboardOnly) {
+      const monitor = yield* readMonitor(dashboardHome, fileSystem, path);
+      return {
+        contractVersion: USAGE_CONTRACT_VERSION,
+        readAt: DateTime.formatIso(yield* DateTime.now),
+        timeZone: requested.timeZone,
+        sinceDay: requested.sinceDay,
+        untilDay: requested.untilDay,
+        buckets: [],
+        sources: [],
+        pricing: pricing(),
+        scanDurationMs: 0,
+        dashboard: yield* readDashboard(dashboardHome, fileSystem, path),
+        ...(monitor ? { monitor } : {}),
+      } satisfies UsageSummary;
+    }
     const { modelFilter: requestedFilter, ...unfiltered } = requested;
     const modelFilter = canonicalModelFilter(requestedFilter);
     const input = modelFilter === undefined ? unfiltered : { ...unfiltered, modelFilter };

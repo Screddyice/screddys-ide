@@ -15,6 +15,7 @@ import { cn } from "../lib/utils";
 import { MissionControlHandoffButton } from "./MissionControlHandoffButton.tsx";
 import { googleTasksBelow } from "./MissionControl.logic";
 import { useMissionControlHandoffs } from "./useMissionControlHandoffs";
+import { completionState, useMissionControlCompletions } from "./missionControlCompletions";
 import { MissionControlItemAction } from "./MissionControlItemAction.tsx";
 import { MissionControlTaskButton } from "./MissionControlTaskDialog.tsx";
 import { Button } from "./ui/button";
@@ -57,6 +58,7 @@ function ItemRow({
   onDone: (result: Extract<MissionControlActionResult, { ok: true }>) => void;
   onChanged: (result: Extract<MissionControlActionResult, { ok: true }>) => void;
 }) {
+  const completion = completionState(useMissionControlCompletions(), item);
   const detail = [
     labels[item.source],
     item.account,
@@ -69,7 +71,13 @@ function ItemRow({
   const content = (
     <>
       <span className="min-w-0 flex-1">
-        <span className="block text-sm font-medium break-words" dir="auto">
+        <span
+          className={cn(
+            "block text-sm font-medium break-words",
+            completion === "completed" && "text-muted-foreground line-through",
+          )}
+          dir="auto"
+        >
           {item.title}
         </span>
         <span className="mt-1 block text-xs text-muted-foreground" dir="auto">
@@ -105,14 +113,19 @@ function ItemRow({
         <div className={className}>{content}</div>
       )}
       {resolved ? (
-        <span className="text-xs text-muted-foreground">
-          {item.source === "linear" || item.source === "tasks" ? "Completed" : "Replied"}
-        </span>
+        <span className="text-xs text-muted-foreground">Replied</span>
       ) : (
         <>
           <MissionControlItemAction item={item} onDone={onDone} />
-          {item.source === "tasks" && <MissionControlTaskButton item={item} onSaved={onChanged} />}
-          <MissionControlHandoffButton key={item.title} item={item} handoff={handoff} />
+          <div
+            inert={!!completion}
+            className={cn("contents", completion === "completed" && "invisible")}
+          >
+            {item.source === "tasks" && (
+              <MissionControlTaskButton item={item} onSaved={onChanged} />
+            )}
+            <MissionControlHandoffButton key={item.title} item={item} handoff={handoff} />
+          </div>
         </>
       )}
     </li>

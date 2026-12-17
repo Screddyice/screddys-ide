@@ -5,9 +5,12 @@ import {
   UserProfileView,
 } from "@clerk/expo/native-components";
 import { useNavigation } from "@react-navigation/native";
+import Constants from "expo-constants";
 import { useEffect, useState } from "react";
 import { View } from "react-native";
 
+import { personalAccountHash } from "../../state/screddy-handoff-pair";
+import { PersonalEmailSignIn } from "./PersonalEmailSignIn";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { T3ConnectProfilePage } from "../cloud/T3ConnectProfilePage";
 
@@ -51,6 +54,12 @@ function ConfiguredSettingsAuthRouteScreen() {
             customPages={USER_PROFILE_CUSTOM_PAGES}
             isDismissible={false}
             onHostBack={handleHostBack}
+          />
+        ) : Constants.expoConfig?.extra?.iosPersonalTeamBuild === true && personalAccountHash ? (
+          <PersonalEmailSignIn
+            onClose={() => {
+              if (navigation.isFocused()) handleHostBack();
+            }}
           />
         ) : (
           <AuthView isDismissible={false} onHostBack={handleHostBack} />

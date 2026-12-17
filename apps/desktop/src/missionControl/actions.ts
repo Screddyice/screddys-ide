@@ -496,20 +496,12 @@ export async function completeMissionControlIssue(
   }
 
   const target = completionState(obj(obj(issue.team).states));
-  const update = await api.completeLinearIssue(bindings.linear, id, target).catch(() => null);
-  const mutation = obj(update?.issueUpdate);
-  const updated = obj(mutation.issue);
-  const completed = obj(updated.state);
-  if (
-    mutation.success !== true ||
-    updated.id !== id ||
-    completed.type !== "completed" ||
-    completed.id !== target
-  ) {
-    const current = await check().catch(() => null);
-    if (obj(current?.state).type !== "completed") {
-      throw actionError("Linear did not confirm completion. Check the issue in Linear.");
-    }
+  // A response can be lost or the provider may acknowledge a write that did not stick.
+  // Check the same assigned issue again, without ever issuing a second mutation.
+  await api.completeLinearIssue(bindings.linear, id, target).catch(() => null);
+  const current = await check().catch(() => null);
+  if (obj(current?.state).type !== "completed") {
+    throw actionError("Linear did not confirm completion. Check the issue in Linear.");
   }
   return { ok: true as const, message: "Marked complete in Linear." };
 }
@@ -523,18 +515,17 @@ export async function completeMissionControlTask(
   if (!list || !task || !bindings.tasks) {
     throw actionError("This item is not a configured Google Task.");
   }
-  const current = await api.googleTask(bindings.tasks, list, task).catch(() => null);
+  const current = await api.googleTask(bindings.tasks, list, task).catch(() => {
+    throw actionError("Could not check this task. Reconnect Google Tasks or try again.");
+  });
   if (current?.id !== task) throw actionError("This task is no longer in Google Tasks.");
   if (current.status === "completed") {
     return { ok: true as const, message: "Already complete in Google Tasks." };
   }
-  const updated = await api.completeGoogleTask(bindings.tasks, list, task).catch(() => null);
-  if (updated?.id !== task || updated.status !== "completed") {
-    // A lost response must not read as a failure when the task was in fact completed.
-    const check = await api.googleTask(bindings.tasks, list, task).catch(() => null);
-    if (check?.id !== task || check.status !== "completed") {
-      throw actionError("Google Tasks did not confirm completion. Check the task in Google Tasks.");
-    }
+  await api.completeGoogleTask(bindings.tasks, list, task).catch(() => null);
+  const check = await api.googleTask(bindings.tasks, list, task).catch(() => null);
+  if (check?.id !== task || check.status !== "completed") {
+    throw actionError("Google Tasks did not confirm completion. Check the task in Google Tasks.");
   }
   return { ok: true as const, message: "Marked complete in Google Tasks." };
 }

@@ -116,12 +116,13 @@ it("sends the reviewed reply and completes the exact Linear row on its own butto
       snippet: "Could you review this?",
       revision,
     });
+  const completion = deferred<{ ok: true; message: string }>();
   const runMissionControlAction = vi
     .fn<DesktopBridge["runMissionControlAction"]>()
     .mockResolvedValueOnce({ ok: false, error: "Could not confirm the reply." })
     .mockResolvedValueOnce({ ok: true, message: "Reply sent." })
     .mockResolvedValueOnce({ ok: true, message: "Marked complete in Linear." })
-    .mockResolvedValueOnce({ ok: true, message: "Marked complete in Google Tasks." });
+    .mockReturnValueOnce(completion.promise);
   const previousBridge = window.desktopBridge;
   window.desktopBridge = {
     ...previousBridge,
@@ -156,6 +157,12 @@ it("sends the reviewed reply and completes the exact Linear row on its own butto
       body: "I’ll review today.",
     });
 
+    const rowWidth = (name: string) =>
+      screen.getByText(name).element().getBoundingClientRect().width;
+    const issueWidth = rowWidth(issue.title);
+    const action = screen.getByRole("button", { name: "Mark complete" }).first();
+    expect(getComputedStyle(action.element()).transitionDuration).toBe("0s");
+    const taskWidth = rowWidth(task.title);
     await screen.getByRole("button", { name: "Mark complete" }).first().click();
     await expect.element(screen.getByText("Completed")).toBeVisible();
     await expect.element(screen.getByText("Fix checkout test")).toBeVisible();
@@ -165,11 +172,16 @@ it("sends the reviewed reply and completes the exact Linear row on its own butto
     });
 
     await screen.getByRole("button", { name: "Mark complete" }).click();
+    await expect.element(screen.getByRole("button", { name: "Completing…" })).toBeDisabled();
+    expect(rowWidth(task.title)).toBe(taskWidth);
+    completion.resolve({ ok: true, message: "Marked complete in Google Tasks." });
     await expect.element(screen.getByText("Completed").nth(1)).toBeVisible();
     expect(runMissionControlAction).toHaveBeenNthCalledWith(4, {
       kind: "complete-task",
       itemId: task.id,
     });
+    expect(rowWidth(issue.title)).toBe(issueWidth);
+    expect(rowWidth(task.title)).toBe(taskWidth);
     // Nothing re-ranks the list under the cursor: the rows stay where they were.
     expect(getMissionControl).toHaveBeenCalledOnce();
   } finally {

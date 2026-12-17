@@ -168,6 +168,7 @@ export function NewTaskDraftScreen(props: {
   const flowKey = newTaskFlowKey(currentRoute);
   const { getShare, isLoading: isIncomingShareInboxLoading } = useIncomingShare();
   const { projectScopes, selectedProject, selectedProjectKey, setProject } = flow;
+  const handoff = flow.handoff;
   // selectedProject falls back to the environment's first project; remember only a chosen one.
   useRememberThreadProject(
     selectedProject &&
@@ -582,12 +583,12 @@ export function NewTaskDraftScreen(props: {
     }
     const draft = getComposerDraftSnapshot(draftKey);
     if (appAtomRegistry.get(composerContextImportsAtom)[draftKey]) return null;
+    const modelConfig = handoff ? handoff.config : selectedEnvironmentServerConfig;
+    const modelProject = handoff ? handoff.target : selectedProject;
+    const draftSelection = draft.modelSelection ?? null;
     const modelSelection =
-      resolveSelectableModelSelection(
-        selectedEnvironmentServerConfig,
-        draft.modelSelection ?? null,
-        selectedProject.id,
-      ) ?? flow.selectedModel;
+      resolveSelectableModelSelection(modelConfig, draftSelection, modelProject.id) ??
+      flow.selectedModel;
     const workspaceSelection = flow.resolveWorkspaceSelection(draft.workspaceSelection);
     const workspaceMode = workspaceSelection.mode;
     const selectedBranchName = workspaceSelection.branch;
@@ -604,6 +605,7 @@ export function NewTaskDraftScreen(props: {
     }
     if (
       environmentConnected &&
+      !handoff &&
       isModelSelectionUnavailable(
         selectedEnvironmentServerConfig,
         modelSelection,
@@ -972,6 +974,7 @@ export function NewTaskDraftScreen(props: {
           sendBlockedReason: setupBlockReason,
           interactionLocked: isComposerInteractionLocked,
         }}
+        handoffLabel={handoff?.label ?? null}
         canOperateThread={canOperate}
         selectedThread={thread}
         selectedThreadDetailRef={null}
@@ -1008,7 +1011,7 @@ export function NewTaskDraftScreen(props: {
         selectedThreadQueueCount={0}
         queuedMessages={[]}
         dispatchingMessageId={null}
-        serverConfig={selectedEnvironmentServerConfig}
+        serverConfig={handoff?.config ?? selectedEnvironmentServerConfig}
         usesAutomaticContentInsets
         onOpenConnectionEditor={() => navigation.navigate("Connections")}
         onChangeDraftMessage={flow.setPrompt}

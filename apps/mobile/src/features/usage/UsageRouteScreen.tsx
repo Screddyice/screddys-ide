@@ -1,8 +1,15 @@
+import { useAtomValue } from "@effect/atom-react";
+import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
+import { personalAccountHash } from "../../state/screddy-handoff-pair";
+import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { Menu } from "../../components/ui/Menu";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { DashboardTitle } from "./DashboardTitle";
 import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { EnvironmentId, USAGE_CONTRACT_VERSION, type UsageProviderKind } from "@t3tools/contracts";
-import { type RouteProp, useIsFocused, useRoute } from "@react-navigation/native";
+import { type RouteProp, useIsFocused, useNavigation, useRoute } from "@react-navigation/native";
 import {
   updatingProvidersLabel,
   usageEnvironmentProgress,
@@ -28,7 +35,7 @@ import {
   usageSourceMessages,
 } from "@t3tools/shared/usageFormat";
 import { useRef, useState, type ReactNode } from "react";
-import { RefreshControl, View } from "react-native";
+import { Pressable, RefreshControl, View } from "react-native";
 import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -37,6 +44,7 @@ import { useReduceMotionEnabled } from "../../lib/appState";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import { cn } from "../../lib/cn";
+import { openSettings } from "../settings/settings-navigation";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
 import { agentSessionCounts, agentSessionList } from "@t3tools/shared/usageAgentSessions";
@@ -55,12 +63,49 @@ const VIEW_OPTIONS = [
   { value: "limits", label: "Limits" },
 ] as const satisfies readonly { value: UsageView; label: string }[];
 
-const WINDOW_OPTIONS = [
-  { value: 1, label: "24h", accessibilityLabel: "Past 24 hours" },
-  { value: 7, label: "7d", accessibilityLabel: "Past 7 days" },
-  { value: 30, label: "30d", accessibilityLabel: "Past 30 days" },
-  { value: 90, label: "90d", accessibilityLabel: "Past 90 days" },
+const WINDOWS = [
+  { days: 1, label: "24 hours" },
+  { days: 7, label: "7 days" },
+  { days: 30, label: "30 days" },
+  { days: 90, label: "90 days" },
 ] as const;
+
+function UsageWindowMenu({
+  days,
+  select,
+}: {
+  readonly days: number;
+  readonly select: (days: number) => void;
+}) {
+  const label = WINDOWS.find((w) => w.days === days)?.label;
+  return (
+    <Menu
+      accessible
+      accessibilityRole="button"
+      accessibilityLabel={`Time range, past ${label}`}
+      title="Time range"
+      actions={WINDOWS.map((w) => ({
+        id: String(w.days),
+        title: "Past " + w.label,
+        state: days === w.days ? "on" : undefined,
+      }))}
+      onPressAction={({ nativeEvent }) => {
+        const option = WINDOWS.find((w) => String(w.days) === nativeEvent.event);
+        if (option) select(option.days);
+      }}
+    >
+      <View className="h-11 flex-row items-center gap-1.5 px-1">
+        <Text className="font-t3-medium text-sm">{label}</Text>
+        <SymbolView name="chevron.down" size={12} tintColorClassName="accent-icon-muted" />
+      </View>
+    </Menu>
+  );
+}
+
+function initialView(tab: string | undefined): UsageView {
+  if (tab === "usage") return "cost";
+  return tab === "tokens" || (!tab && personalAccountHash) ? "tokens" : "limits";
+}
 
 const CHART_HEIGHT = 180;
 const WIDE_CHART_HEIGHT = 260;
@@ -78,15 +123,18 @@ function UsageScreen(props: {
   readonly workspace?: boolean;
   readonly tabParam: string | undefined;
 }) {
+  const navigation = useNavigation();
+  const session = useAtomValue(managedRelaySessionAtom);
+  const needsSignIn = personalAccountHash && hasCloudPublicConfig() && !session;
   const insets = useSafeAreaInsets();
   const [selection, setSelection] = useState(() => ({
     params: props.tabParam,
-    view: (props.tabParam === "usage" ? "cost" : "limits") as UsageView,
+    view: initialView(props.tabParam),
   }));
   if (selection.params !== props.tabParam) {
     setSelection({
       params: props.tabParam,
-      view: props.tabParam === "usage" ? "cost" : "limits",
+      view: initialView(props.tabParam),
     });
   }
   const { view } = selection;
@@ -173,6 +221,7 @@ function UsageScreen(props: {
     isPast24Hours,
     timeZone: window.timeZone,
   };
+  const period = <UsageWindowMenu days={windowDays} select={selectWindow} />;
   const providers = <ProviderSection merged={merged} metric={metric} compact={wide} />;
 
   const showEnvironmentFilter = environments.length > 0 || selectedEnvironmentIds !== null;
@@ -218,7 +267,7 @@ function UsageScreen(props: {
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
         className="flex-1"
-        contentContainerClassName="px-5 pt-4"
+        contentContainerClassName="px-4 pt-2"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
         onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
         refreshControl={
@@ -230,37 +279,33 @@ function UsageScreen(props: {
           ) : undefined
         }
       >
-        <View className="w-full gap-6 self-center" style={{ maxWidth: MAX_CONTENT_WIDTH }}>
-          {wide ? (
-            <View className="flex-row items-center gap-3">
-              {showingLimits ? (
-                <View className="flex-1" />
-              ) : (
-                <SegmentedControl
-                  options={WINDOW_OPTIONS}
-                  selected={windowDays}
-                  onSelect={selectWindow}
-                  size="compact"
-                  className="flex-1"
-                />
-              )}
-              <SegmentedControl
-                options={VIEW_OPTIONS}
-                selected={view}
-                onSelect={setView}
-                size="compact"
-                role="tab"
-                className="flex-1"
-              />
-            </View>
-          ) : (
-            <SegmentedControl
-              options={VIEW_OPTIONS}
-              selected={view}
-              onSelect={setView}
-              role="tab"
-            />
-          )}
+        <View className="w-full gap-4 self-center" style={{ maxWidth: MAX_CONTENT_WIDTH }}>
+          <DashboardTitle
+            expanded
+            selectedEnvironmentIds={selectedEnvironmentIds}
+            fallback={
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={
+                  needsSignIn
+                    ? "Sign in to T3 Connect for Token Monitor"
+                    : "Connect a Mac for Token Monitor"
+                }
+                onPress={() =>
+                  needsSignIn
+                    ? navigation.navigate("SettingsAuth")
+                    : openSettings(navigation, "SettingsEnvironments")
+                }
+                className="flex-row items-center justify-between gap-3 rounded-xl border border-border p-3"
+              >
+                <Text className="font-t3-medium text-sm">Token Monitor</Text>
+                <Text className="text-foreground-muted text-sm">
+                  {needsSignIn ? "Sign in" : "Connect Mac"}
+                </Text>
+              </Pressable>
+            }
+          />
+          <SegmentedControl options={VIEW_OPTIONS} selected={view} onSelect={setView} role="tab" />
           <Animated.View
             key={showingLimits ? "limits" : "usage"}
             entering={FadeIn.duration(160).reduceMotion(ReduceMotion.System)}
@@ -275,21 +320,6 @@ function UsageScreen(props: {
               />
             ) : (
               <>
-                {wide ? null : (
-                  <SegmentedControl
-                    options={WINDOW_OPTIONS}
-                    selected={windowDays}
-                    onSelect={selectWindow}
-                    size="compact"
-                  />
-                )}
-                <ChatGptUsageSummary selectedEnvironmentIds={selectedEnvironmentIds} />
-                {merged.duplicateSources.length > 0 ? (
-                  <Text className="text-sm text-foreground-muted">
-                    Counted once across environments sharing a transcript directory:{" "}
-                    {merged.duplicateSources.join(", ")}
-                  </Text>
-                ) : null}
                 {isPending ? (
                   <Text className="py-16 text-center text-base text-foreground-muted">
                     Scanning provider transcripts…
@@ -314,17 +344,12 @@ function UsageScreen(props: {
                   </View>
                 ) : (
                   <>
-                    {sourceMessages.map((message) => (
-                      <Text key={message} className="text-sm text-foreground-muted">
-                        {message}
-                      </Text>
-                    ))}
                     <UsageUpdating dimmed={progress.dimmed} label={progress.label}>
                       {wide ? (
                         <View className="flex-row gap-6">
                           <View className="w-72 gap-6">
                             <View className="rounded-[24px] border-continuous bg-grouped-card p-4">
-                              <UsageSummary merged={merged} metric={metric} />
+                              <UsageSummary merged={merged} metric={metric} period={period} />
                             </View>
                             {providers}
                           </View>
@@ -339,10 +364,24 @@ function UsageScreen(props: {
                         </View>
                       ) : (
                         <>
-                          <ChartCard {...chart} height={CHART_HEIGHT} />
-                          {providers}
+                          <ChartCard {...chart} period={period} height={CHART_HEIGHT} />
                         </>
                       )}
+                      {merged.duplicateSources.length > 0 || sourceMessages.length > 0 ? (
+                        <View className="gap-1 px-1">
+                          {merged.duplicateSources.length > 0 ? (
+                            <Text className="text-xs text-foreground-muted">
+                              Shared usage is counted once across environments.
+                            </Text>
+                          ) : null}
+                          {sourceMessages.map((message) => (
+                            <Text key={message} className="text-xs text-foreground-muted">
+                              {message}
+                            </Text>
+                          ))}
+                        </View>
+                      ) : null}
+                      {wide ? null : providers}
                       <AgentSessionsSection environments={selectedEnvironments} />
                       <TotalsSection
                         merged={merged}
@@ -354,6 +393,7 @@ function UsageScreen(props: {
                     </UsageUpdating>
                   </>
                 )}
+                <ChatGptUsageSummary selectedEnvironmentIds={selectedEnvironmentIds} />
               </>
             )}
           </Animated.View>
@@ -383,15 +423,12 @@ function UsageUpdating({
 
   return (
     <View>
-      <Animated.View style={dimStyle} className="gap-6" accessibilityState={{ busy: dimmed }}>
-        {children}
-      </Animated.View>
       {label !== null ? (
         <Animated.View
           entering={FadeIn.delay(150).duration(150).reduceMotion(ReduceMotion.System)}
           accessibilityLiveRegion="polite"
           pointerEvents="none"
-          className="absolute right-4 top-4 h-5 max-w-[55%] flex-row items-center gap-1.5"
+          className="mb-2 flex-row items-center gap-1.5 px-1"
         >
           <AppActivityIndicator size="small" colorClassName="accent-adaptive-sky-600-400" />
           <Text className="shrink text-sm text-adaptive-sky-600-400" numberOfLines={1}>
@@ -399,6 +436,9 @@ function UsageUpdating({
           </Text>
         </Animated.View>
       ) : null}
+      <Animated.View style={dimStyle} className="gap-4" accessibilityState={{ busy: dimmed }}>
+        {children}
+      </Animated.View>
     </View>
   );
 }
@@ -415,6 +455,7 @@ function ChartCard(props: {
   readonly height: number;
   /** Replaces the summary when it sits beside the chart. */
   readonly title?: string;
+  readonly period?: ReactNode;
   /** Grows the chart past `height` to match a taller neighbouring column. */
   readonly fill?: boolean;
 }) {
@@ -438,7 +479,7 @@ function ChartCard(props: {
       {props.title ? (
         <Text className="text-sm font-t3-medium text-foreground">{props.title}</Text>
       ) : (
-        <UsageSummary merged={merged} metric={metric} />
+        <UsageSummary merged={merged} metric={metric} period={props.period} />
       )}
 
       {props.fill ? (
@@ -485,20 +526,29 @@ function ChartCard(props: {
   );
 }
 
-function UsageSummary(props: { readonly merged: MergedUsage; readonly metric: UsageChartMetric }) {
+function UsageSummary(props: {
+  readonly merged: MergedUsage;
+  readonly metric: UsageChartMetric;
+  readonly period: ReactNode;
+}) {
   const { merged, metric } = props;
   return (
     <View className="gap-0.5">
-      <Text className="text-sm text-foreground-muted">
-        {metric === "cost" ? "Raw token cost" : "Processed tokens"}
+      <View className="-mt-2 flex-row items-center justify-between gap-2">
+        <Text className="shrink text-sm text-foreground-muted">
+          {metric === "cost" ? "Estimated API cost" : "Processed tokens"}
+        </Text>
+        {props.period}
+      </View>
+      <Text
+        className="text-4xl font-t3-bold tabular-nums text-foreground"
+        numberOfLines={1}
+        adjustsFontSizeToFit
+      >
+        {metric === "cost" ? formatUsd(merged.costUsd) : formatTokens(merged.totalTokens)}
       </Text>
-      <Text className="text-4xl font-t3-bold tabular-nums text-foreground">
-        {metric === "cost" ? `${formatUsd(merged.costUsd)}*` : formatTokens(merged.totalTokens)}
-      </Text>
       <Text className="text-sm text-foreground-muted">
-        {metric === "cost"
-          ? "* if billed at full API rate"
-          : `Across ${formatCount(merged.sessions)} sessions`}
+        {metric === "cost" ? "At full API rates" : `${formatCount(merged.sessions)} sessions`}
       </Text>
     </View>
   );

@@ -1,3 +1,5 @@
+import type { MissionControlItem } from "@t3tools/contracts";
+import { completionState, useMissionControlCompletions } from "./missionControlCompletions";
 import {
   ChevronRightIcon,
   DatabaseIcon,
@@ -56,7 +58,11 @@ function useInsights() {
   const write = useAtomCommand(serverEnvironment.writeMissionControlInsights, {
     reportFailure: false,
   });
-  const [latest, setLatest] = useState<readonly MissionControlInsight[]>([]);
+  const completed = useMissionControlCompletions();
+  const [snapshot, setSnapshot] = useState<{ items: readonly MissionControlItem[]; now: number }>();
+  const openItems =
+    snapshot?.items.filter((item) => completionState(completed, item) !== "completed") ?? [];
+  const latest = missionControlInsights(openItems, snapshot?.now ?? 0);
   const [written, setWritten] = useState<readonly MissionControlInsight[]>([]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the desktop's cached feed, asks the model about it once per snapshot, and drops answers after unmount
   useEffect(() => {
@@ -66,10 +72,14 @@ function useInsights() {
       (data) => {
         const now = Date.parse(data.fetchedAt ?? "") || Date.now();
         if (!active) return;
-        setLatest(missionControlInsights(data.items, now));
+        setSnapshot({ items: data.items, now });
         const input = missionControlInsightsInput(data.items, now);
         if (!canWrite || input.items.length === 0) return;
-        const key = `${environmentId}\u0000${data.fetchedAt ?? ""}`;
+        const key = JSON.stringify([
+          environmentId,
+          data.fetchedAt,
+          data.items.map(({ id, activity }) => [id, activity]),
+        ]);
         let lines = writtenByFeed.get(key);
         if (!lines) {
           lines = write({ environmentId, input }).then((result) =>
@@ -87,7 +97,9 @@ function useInsights() {
       active = false;
     };
   }, [bridge, canWrite, environmentId, write]);
-  return written.length > 0 ? [...written, ...latest] : latest;
+  return written.length > 0 && openItems.length === snapshot?.items.length
+    ? [...written, ...latest]
+    : latest;
 }
 
 /** Two-finger horizontal trackpad swipes over the card step through it, one card per swipe. */

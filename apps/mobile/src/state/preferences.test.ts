@@ -172,7 +172,7 @@ describe("mobile preferences state", () => {
     }),
   );
 
-  it.effect("falls back to empty preferences when secure storage cannot be read", () =>
+  it.effect("disables automatic handoff when secure storage cannot be read", () =>
     Effect.gen(function* () {
       const state = makePreferencesState({
         load: Effect.fail(
@@ -189,7 +189,7 @@ describe("mobile preferences state", () => {
         yield* AtomRegistry.getResult(registry, state.preferencesAtom, {
           suspendOnWaiting: true,
         }),
-      ).toEqual({});
+      ).toEqual({ handoffPair: {} });
 
       unmount();
       registry.dispose();

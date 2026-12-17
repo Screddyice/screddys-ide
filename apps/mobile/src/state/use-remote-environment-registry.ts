@@ -12,6 +12,8 @@ import { useConnectionController } from "../features/connection/useConnectionCon
 import { environmentPresentations } from "./presentation";
 import { useWorkspaceConnectionState, useWorkspaceEnvironments } from "./workspace";
 import type { SavedRemoteConnection } from "../lib/connection";
+import { updateMobilePreferencesAtom } from "./preferences";
+import { personalAccountHash, selectedHandoffPair } from "./screddy-handoff-pair";
 import { appAtomRegistry } from "./atom-registry";
 import type { ConnectedEnvironmentSummary, EnvironmentRuntimeState } from "./remote-runtime-types";
 import { environmentSession } from "./session";
@@ -186,6 +188,24 @@ export function useRemoteConnections() {
       text: "Remove",
       style: "destructive",
       onPress: () => {
+        // A deliberate removal must survive future personal account discovery.
+        const defaults = selectedHandoffPair({});
+        if (
+          personalAccountHash &&
+          (defaults?.mac === environmentId || defaults?.src === environmentId)
+        ) {
+          appAtomRegistry.set(updateMobilePreferencesAtom, {
+            transform: (current) =>
+              current.handoffPair !== undefined
+                ? {}
+                : {
+                    handoffPair:
+                      defaults.mac === environmentId
+                        ? { src: defaults.src }
+                        : { mac: defaults.mac },
+                  },
+          });
+        }
         void controller.removeEnvironment(environmentId);
       },
     } as const;

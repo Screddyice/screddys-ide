@@ -255,6 +255,40 @@ describe("newTaskDestination", () => {
     ).toEqual(picker);
   });
 
+  it("starts fresh in the connected personal IDE, respecting other choices and ambiguous clones", () => {
+    const key = "github.com/Screddyice/screddys-ide";
+    const mac = makeProject("local", "mac", { repositoryKey: key });
+    const src = makeProject("remote", "src", { repositoryKey: key });
+    const other = makeProject("local", "other", { repositoryKey: key });
+    const input = {
+      projects: [other, src, mac],
+      requestId: "request",
+      useLastProject: undefined,
+      currentProject: undefined,
+      lastProject: undefined,
+      personalHosts: [mac.environmentId, src.environmentId],
+    };
+    expect(newTaskDestination(input).draft).toMatchObject({
+      environmentId: "mac",
+      projectId: "local",
+    });
+    expect(
+      newTaskDestination({ ...input, personalHosts: [src.environmentId] }).draft,
+    ).toMatchObject({ environmentId: "src" });
+    expect(newTaskDestination({ ...input, projects: [other] })).toEqual(picker);
+    expect(
+      newTaskDestination({
+        ...input,
+        projects: [mac, src, { ...mac, id: ProjectId.make("second") }],
+      }),
+    ).toEqual(picker);
+    expect(newTaskDestination({ ...input, useLastProject: false })).toEqual(picker);
+    expect(
+      newTaskDestination({ ...input, lastProject: { environmentId: "other", projectId: "local" } })
+        .draft,
+    ).toMatchObject({ environmentId: "other" });
+  });
+
   it("always opens the picker when the preference is off", () => {
     const only = makeProject("only");
     expect(

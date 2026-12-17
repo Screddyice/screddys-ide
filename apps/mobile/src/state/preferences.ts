@@ -28,7 +28,8 @@ export function createMobilePreferencesState(
         Effect.flatMap((store) => store.load),
         Effect.catch((error) =>
           Effect.logWarning("Could not load mobile preferences.", error).pipe(
-            Effect.as<MobilePreferences.Preferences>({}),
+            // A failed read must not silently restore a handoff the user disabled.
+            Effect.as<MobilePreferences.Preferences>({ handoffPair: {} }),
           ),
         ),
       ),

@@ -135,6 +135,7 @@ export const UsageSummaryInput = Schema.Struct({
   sinceTime: Schema.optional(TrimmedNonEmptyString),
   untilTime: Schema.optional(TrimmedNonEmptyString),
   awaitRefresh: Schema.optional(Schema.Boolean),
+  dashboardOnly: Schema.optionalKey(Schema.Boolean),
   modelFilter: Schema.optional(UsageModelFilter),
 });
 export type UsageSummaryInput = typeof UsageSummaryInput.Type;
@@ -158,7 +159,86 @@ export const UsageAgentSession = Schema.Struct({
 });
 export type UsageAgentSession = typeof UsageAgentSession.Type;
 
+export const DashboardReading = Schema.Struct({
+  account: Schema.Literals([
+    "claude-mac",
+    "codex-mac",
+    "claude-personal",
+    "claude-team",
+    "codex-personal",
+    "codex-cloud",
+    "codex-team",
+    "grok-personal",
+    "grok-team",
+  ]),
+  unit: Schema.Literals(["weekly_used_pct", "weekly_left_pct", "credits", "tokens"]),
+  value: NonNegativeInt,
+  observed: Schema.String.check(
+    Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/),
+  ),
+  period: Schema.String.check(
+    Schema.isPattern(/^(weekly|balance|\d{4}-\d{2}-\d{2}\/\d{4}-\d{2}-\d{2})$/),
+  ),
+});
+export type DashboardReading = typeof DashboardReading.Type;
+
+// Aggregated Mac readings for the SR panel. Never send source session identifiers or titles.
+const MonitorTime = Schema.String.check(
+  Schema.isPattern(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/),
+);
+const MonitorPeriod = Schema.Struct({
+  tokens: NonNegativeInt,
+  costUsd: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+  models: Schema.Array(
+    Schema.Struct({
+      name: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9_.:/+ -]{0,79}$/)),
+      tokens: NonNegativeInt,
+    }),
+  ).check(Schema.isMaxLength(5)),
+  sessions: Schema.Array(
+    Schema.Struct({
+      client: Schema.Literals([
+        "codex",
+        "claude",
+        "cursor",
+        "grok",
+        "devin",
+        "hermes",
+        "qwen",
+        "opencode",
+        "pi",
+        "antigravity",
+        "other",
+      ]),
+      tokens: NonNegativeInt,
+      lastUsed: MonitorTime,
+    }),
+  ).check(Schema.isMaxLength(5)),
+});
+export const MonitorSnapshot = Schema.Struct({
+  captured: MonitorTime,
+  sampled: Schema.optionalKey(MonitorTime),
+  rate: Schema.optionalKey(NonNegativeInt),
+  grokCloud: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        profile: Schema.Literals(["personal", "team"]),
+        recent: Schema.Boolean,
+        waiting: Schema.optionalKey(Schema.Boolean),
+        rate: Schema.Number,
+        at: Schema.Number,
+      }),
+    ).check(Schema.isMaxLength(2)),
+  ),
+  day: MonitorPeriod,
+  month: MonitorPeriod,
+  total: MonitorPeriod,
+});
+export type MonitorSnapshot = typeof MonitorSnapshot.Type;
+
 export const UsageSummary = Schema.Struct({
+  monitor: Schema.optionalKey(MonitorSnapshot),
+  dashboard: Schema.optionalKey(ForwardCompatibleArray(DashboardReading)),
   contractVersion: Schema.Number,
   readAt: Schema.String,
   timeZone: TrimmedNonEmptyString,

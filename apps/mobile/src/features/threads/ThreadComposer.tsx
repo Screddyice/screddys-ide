@@ -1,3 +1,4 @@
+import { isHandoffDraft } from "../../state/screddy-handoff";
 import { useSidebarWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
@@ -205,6 +206,7 @@ function useCompactComposerEditor(text: ScaledTextRole, value: string) {
 
 export interface ThreadComposerProps {
   readonly isDraft?: boolean;
+  readonly handoffLabel?: string | null;
   readonly canOperateThread: boolean;
   readonly placeholder: string;
   readonly contentMaxWidth?: number;
@@ -450,7 +452,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const [previewVideo, setPreviewVideo] = useState<VideoPreviewSource | null>(null);
   const composerOwnerKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
   const composerDraftKey = props.draftKey ?? composerOwnerKey;
-  const { text: draftMessage, attachments: draftAttachments } = useComposerDraft(composerDraftKey);
+  const draftAtRender = useComposerDraft(composerDraftKey);
+  const { text: draftMessage, attachments: draftAttachments } = draftAtRender;
+  const targetLabel = isHandoffDraft(draftAtRender) ? props.handoffLabel : null;
   const queuedEdit = props.queuedEdit ?? null;
   const hasContent =
     draftMessage.trim().length > 0 ||
@@ -484,11 +488,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     canSteer: props.canSteerActiveTurn,
     followUpBehavior: props.followUpBehavior,
     deliveryDeferred:
-      props.connectionState !== "connected" || props.queueCount > 0 || attachmentsUploading,
+      (!targetLabel && props.connectionState !== "connected") ||
+      props.queueCount > 0 ||
+      attachmentsUploading,
   });
-  const sendLabel = sendPresentation.label;
+  const sendLabel = targetLabel ? "Send to " + targetLabel : sendPresentation.label;
   const currentModelSelection = props.selectedThread.modelSelection;
   const modelUnavailable =
+    !targetLabel &&
     props.connectionState === "connected" &&
     isModelSelectionUnavailable(
       props.serverConfig,
@@ -707,7 +714,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     armAgentAwarenessLiveActivityForLocalWork({
       environmentId: props.environmentId,
       threadTitle: props.selectedThread.title,
-      projectTitle: props.environmentLabel ?? "T3 Code",
+      projectTitle: props.environmentLabel ?? "Screddy",
     });
   };
 
@@ -870,6 +877,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             }
           >
             {selectedProviderStatus.compatibilityAdvisory.message}
+          </Text>
+        ) : null}
+        {targetLabel ? (
+          <Text className="px-3 py-2 text-xs text-foreground-muted">
+            {props.isDraft ? "New thread starts on " : "Next message continues on "}
+            {targetLabel}
+            {props.isDraft ? "." : " with the last synced conversation."}
           </Text>
         ) : null}
         {modelUnavailable ? (
@@ -1050,7 +1064,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                         : undefined,
                     )
                   }
-                  submitTitle={sendPresentation.label}
+                  submitTitle={sendLabel}
                   alternateSubmitTitle={
                     sendPresentation.alternate === null
                       ? sendPresentation.label

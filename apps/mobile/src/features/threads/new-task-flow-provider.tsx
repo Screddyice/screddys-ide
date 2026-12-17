@@ -1,3 +1,5 @@
+import { isHandoffDraft } from "../../state/screddy-handoff";
+import { useScreddyHandoff } from "../../state/use-screddy-handoff";
 import { ActiveNewTaskContext } from "../../state/active-new-task";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { useNowMinuteMs } from "../../lib/clock";
@@ -126,6 +128,7 @@ export function branchBadgeLabel(input: {
 }
 
 type NewTaskFlowContextValue = {
+  readonly handoff: ReturnType<typeof useScreddyHandoff>;
   readonly activeNewTask: { readonly pendingKey: string | null } | null;
   readonly projectScopes: ReadonlyArray<HomeProjectScope>;
   readonly selectedEnvironmentId: EnvironmentId | null;
@@ -321,7 +324,7 @@ export function NewTaskFlowProvider(
   const storedStickyModelSelection = useStickyComposerModelSelection();
   const modelSelectionNow = useNowMinuteMs();
   const projectDefaults = useNewTaskProjectDefaults(selectedProject);
-  const selectedEnvironmentServerConfig = projectDefaults.serverConfig;
+  const destination = useScreddyHandoff(selectedProject);
   const isScratchDraft = projectDefaults.isScratch;
   const serverConfigs = useServerConfigs();
   const { connectedEnvironments } = useRemoteConnectionStatus();
@@ -373,7 +376,6 @@ export function NewTaskFlowProvider(
   });
   const knownIsGitRepo = projectGitStatus.data?.isRepo ?? projectBranches.data?.isRepo ?? null;
   const isGitRepo = knownIsGitRepo ?? true;
-  const projectSettings = projectDefaults.projectSettings;
   const canChooseWorkspace = !isScratchDraft;
   const defaultWorkspaceMode: WorkspaceMode = projectDefaults.defaultWorkspaceMode;
   const branchState = usePaginatedBranches({
@@ -401,6 +403,19 @@ export function NewTaskFlowProvider(
   const workspaceMode = workspaceSelection.mode;
   const selectedBranchName = workspaceSelection.branch;
   const selectedWorktreePath = workspaceSelection.worktreePath;
+  // New default worktrees can be created on the destination. An explicit checkout,
+  // PR or file belongs to the selected machine. Recheck after native input flush.
+  const transferable = (draft: typeof selectedProjectDraft) =>
+    isHandoffDraft(draft) &&
+    !draft.workspaceSelection?.pullRequestReference &&
+    !draft.workspaceSelection?.branch &&
+    !draft.workspaceSelection?.worktreePath &&
+    draft.workspaceSelection?.mode !== "worktree";
+  const handoff = !selectedWorktreePath && transferable(selectedProjectDraft) ? destination : null;
+  const destinationDefaults = useNewTaskProjectDefaults(handoff?.target ?? null);
+  const projectSettings = (handoff ? destinationDefaults : projectDefaults).projectSettings;
+  const selectedEnvironmentServerConfig = handoff?.config ?? projectDefaults.serverConfig;
+  const modelProjectId = handoff?.target.id ?? selectedProject?.id ?? null;
   // Keep the user's explicit choice separate from the resolved display value:
   // only the explicit flag is ever written back to the draft, so the resolved
   // value keeps tracking the server setting when the config loads late.
@@ -420,23 +435,23 @@ export function NewTaskFlowProvider(
   const draftModelSelection = resolveSelectableModelSelection(
     selectedEnvironmentServerConfig,
     selectedProjectDraft.modelSelection ?? null,
-    selectedProject?.id ?? null,
+    modelProjectId,
   );
   const projectDefaultModelSelection = resolveDefaultableModelSelection(
     selectedEnvironmentServerConfig,
     projectSettings.settings.defaultModelSelection,
-    selectedProject?.id ?? null,
+    modelProjectId,
   );
   const stickyModelSelection = resolveDefaultableModelSelection(
     selectedEnvironmentServerConfig,
     storedStickyModelSelection,
-    selectedProject?.id ?? null,
+    modelProjectId,
   );
   const modelOptions = buildModelOptions(
     selectedEnvironmentServerConfig,
     draftModelSelection ?? projectDefaultModelSelection ?? stickyModelSelection,
     undefined,
-    selectedProject?.id ?? null,
+    modelProjectId,
   );
 
   const selectedDefaultModel = resolveNewTaskModelSelection({
@@ -454,7 +469,7 @@ export function NewTaskFlowProvider(
     ...(selectedEnvironmentServerConfig
       ? { settings: selectedEnvironmentServerConfig.settings }
       : {}),
-    projectId: selectedProject?.id ?? null,
+    projectId: modelProjectId,
     now: modelSelectionNow,
   }).selection;
   const selectedModelKey = selectedModel
@@ -696,11 +711,13 @@ export function NewTaskFlowProvider(
     }
     const draft = getComposerDraftSnapshot(selectedProjectDraftKey);
     const text = draft.text.trim();
+    if (handoff && !transferable(draft)) return null;
+    const target = handoff?.target ?? selectedProject;
     const draftModelSelection =
       resolveSelectableModelSelection(
         selectedEnvironmentServerConfig,
         draft.modelSelection ?? null,
-        selectedProject.id,
+        target.id,
       ) ?? selectedModel;
     if ((text.length === 0 && draft.attachments.length === 0) || !draftModelSelection) {
       return null;
@@ -717,8 +734,15 @@ export function NewTaskFlowProvider(
     }
     const workspaceSelection = resolveWorkspaceSelection(draft.workspaceSelection);
     const mode = workspaceSelection.mode;
+    if (handoff) {
+      const problem = handoff.check(draft.modelSelection ?? draftModelSelection);
+      if (problem) {
+        Dialog.alert("Handoff unavailable", problem);
+        return null;
+      }
+    }
     return {
-      environmentId: selectedProject.environmentId,
+      environmentId: target.environmentId,
       threadId: ThreadId.make(metadata.threadId),
       messageId: MessageId.make(metadata.messageId),
       commandId: CommandId.make(metadata.commandId),
@@ -733,9 +757,9 @@ export function NewTaskFlowProvider(
       ),
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       creation: {
-        projectId: selectedProject.id,
-        projectTitle: selectedProject.title,
-        projectCwd: selectedProject.workspaceRoot,
+        projectId: target.id,
+        projectTitle: target.title,
+        projectCwd: target.workspaceRoot,
         workspaceMode: mode,
         ...(mode === "worktree" && workspaceSelection?.pullRequestReference
           ? { pullRequestReference: workspaceSelection.pullRequestReference }
@@ -744,7 +768,7 @@ export function NewTaskFlowProvider(
         branch: resolveProjectThreadCreationBranch({
           workspaceMode: mode,
           selectedBranch: workspaceSelection?.branch ?? null,
-          currentCheckoutBranch: options?.currentCheckoutBranch ?? null,
+          currentCheckoutBranch: handoff ? null : (options?.currentCheckoutBranch ?? null),
         }),
         worktreePath: mode === "worktree" ? null : (workspaceSelection?.worktreePath ?? null),
         ...((workspaceSelection?.startFromOrigin ?? startFromOrigin)
@@ -817,6 +841,7 @@ export function NewTaskFlowProvider(
   })();
 
   const value = {
+    handoff,
     activeNewTask,
     projectScopes,
     selectedEnvironmentId,
