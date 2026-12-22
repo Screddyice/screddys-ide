@@ -2825,6 +2825,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       : { asarUnpack: ["**/node_modules/@transcribe-cpp/**/*.{dylib,so,so.*}"] }),
     extraResources: [
       ...DESKTOP_EXTRA_RESOURCES,
+      ...(platform === "mac" ? [{ from: "DiaPane", to: "DiaPane" }] : []),
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "win" ? WINDOWS_SERVER_EXTRA_RESOURCES : []),
@@ -2867,9 +2868,11 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         NSCalendarsWriteOnlyAccessUsageDescription:
           "Commands you run in Screddy may need to add events to your calendars.",
         NSScreenCaptureUsageDescription:
-          "Screddy captures the active window when you use the window capture shortcut.",
+          "Screddy displays Dia while its tab is open and captures the active window when you use the window capture shortcut.",
         NSCameraUsageDescription:
           "Screddy lets commands run by terminals and coding agents use the camera.",
+        NSAppleEventsUsageDescription:
+          "Screddy opens a dedicated window to show Dia inside the IDE.",
         NSMicrophoneUsageDescription:
           "Screddy lets commands run by terminals and coding agents use the microphone.",
         // macOS lists an app under Default web browser only when it opens web
@@ -3795,6 +3798,15 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   }
   if (options.platform !== "win") {
     yield* fs.copy(distDirs.serverDist, path.join(stageAppDir, "apps/server/dist"));
+  }
+  if (options.platform === "mac") {
+    const swiftTarget = options.arch === "x64" ? "x86_64-apple-macos13" : "arm64-apple-macos13";
+    yield* runCommand(
+      ChildProcess.make(
+        {},
+      )`xcrun swiftc -O -target ${swiftTarget} ${path.join(repoRoot, "apps/desktop/resources/DiaPane.swift")} -o ${path.join(stageAppDir, "DiaPane")}`,
+      { label: "Build Dia window helper", verbose: options.verbose },
+    );
   }
   yield* stageTokenMonitorPlugin({ repoRoot, stageAppDir });
   yield* stageResourceMonitor({

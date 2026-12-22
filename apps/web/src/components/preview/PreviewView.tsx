@@ -1,3 +1,4 @@
+import { openDiaLink } from "~/browser/diaLinks";
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
@@ -383,6 +384,19 @@ export function PreviewView({
   const handleForward = () => {
     if (isServerTab) serverSurfaceRef.current?.history(1);
     else if (previewBridge && runtimeTabId) void previewBridge.goForward(runtimeTabId);
+  };
+
+  const openInDia = window.desktopBridge?.openInDia;
+  const handleOpenInDia = async () => {
+    if (openDiaLink(url)) return;
+    if (!openInDia || !(await openInDia(url).catch(() => false))) {
+      toastManager.add({
+        type: "error",
+        title: "Couldn’t open this page in Dia",
+        description:
+          "Check that Dia is installed in Applications and the page has a valid web address.",
+      });
+    }
   };
 
   const handleOpenInBrowser = () => {
@@ -916,6 +930,9 @@ export function PreviewView({
         onForward={handleForward}
         onRefresh={handleRefresh}
         onSubmit={(next) => void handleSubmitUrl(next)}
+        onOpenInDia={
+          tabId && openInDia && /^https?:\/\//i.test(url) ? () => void handleOpenInDia() : undefined
+        }
         onOpenInBrowser={tabId ? handleOpenInBrowser : undefined}
         onCapture={previewBridge && tabId && !isServerTab ? handleCapture : undefined}
         captureDisabled={!desktopOverlay || isUnreachable}

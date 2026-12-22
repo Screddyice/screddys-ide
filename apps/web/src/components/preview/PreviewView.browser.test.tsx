@@ -332,6 +332,26 @@ describe("PreviewView", () => {
     expect(card.element().contains(hit)).toBe(true);
   });
 
+  it("opens the committed preview URL in Dia on explicit request", async () => {
+    setup();
+    const openInDia = vi.fn(async () => true);
+    using stack = new DisposableStack();
+    const previous = window.desktopBridge;
+    stack.defer(() => {
+      if (previous) window.desktopBridge = previous;
+      else delete window.desktopBridge;
+    });
+    window.desktopBridge = {
+      getWindowZoomFactor: () => 1,
+      onMenuAction: () => () => {},
+      openInDia,
+    } as unknown as NonNullable<typeof window.desktopBridge>;
+    await using _screen = await render(view());
+    expect(openInDia).not.toHaveBeenCalled();
+    await page.getByRole("button", { name: "Open in Dia" }).click();
+    expect(openInDia).toHaveBeenCalledExactlyOnceWith("http://example.com/");
+  });
+
   it("focuses and selects the address from forwarded desktop actions only while visible", async () => {
     setup();
     using stack = new DisposableStack();

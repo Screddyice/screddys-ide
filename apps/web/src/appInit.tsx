@@ -1,3 +1,4 @@
+import { configureDiaLinks } from "~/browser/diaLinks";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import { createBrowserHistory, createHashHistory } from "@tanstack/react-router";
@@ -179,6 +180,7 @@ export function startAppServices(): AppRouter {
   if (isElectron)
     restoreDesktopSplitWorkspaceOnLaunch(history.location, (href) => history.replace(href));
   const router = getRouter(history);
+  if (isElectron) configureDiaLinks(() => router.navigate({ to: "/dia" }));
 
   if (isElectron) {
     router.subscribe("onResolved", ({ toLocation }) => {

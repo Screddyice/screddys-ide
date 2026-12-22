@@ -1,3 +1,4 @@
+import { configureDiaLinks, setDiaReady } from "../../browser/diaLinks";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
@@ -7,6 +8,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { act, render, stubGlobal } from "../../../test/render";
 
 const state = vi.hoisted(() => ({
+  deliver: undefined as ((url: string) => void) | undefined,
   projects: [] as EnvironmentProject[],
   routeParams: {} as Record<string, string>,
   preview: vi.fn(),
@@ -167,6 +169,7 @@ async function mount(...urls: string[]) {
       webLinks: {
         onOpen: (listener: (url: string) => void) => {
           deliver = listener;
+          state.deliver = listener;
           return () => undefined;
         },
         setReady: async (ready: boolean) => {
@@ -346,4 +349,23 @@ it("holds a launch PR link with Local environment disabled until discovery settl
   });
   expect(state.navigate).toHaveBeenCalledExactlyOnceWith(pullRequestView);
   expect(state.openScratchProject).not.toHaveBeenCalled();
+});
+
+it("routes an incoming Mac web link to the embedded Dia window without creating a thread", async () => {
+  setup();
+  const open = vi.fn(async () => true);
+  const link = "https://example.org/from-mac#section";
+  configureDiaLinks(state.navigate);
+  await using _coordinator = await mount();
+  const bridge = window.desktopBridge!;
+  Object.assign(bridge, { diaPane: vi.fn(), openInDia: open });
+  setDiaReady(true);
+  try {
+    state.deliver?.(link);
+    await vi.waitFor(() => expect(open).toHaveBeenCalledExactlyOnceWith(link));
+    expect(state.navigate).toHaveBeenCalledOnce();
+    expect(state.openScratchProject).not.toHaveBeenCalled();
+  } finally {
+    setDiaReady(false);
+  }
 });

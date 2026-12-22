@@ -1463,6 +1463,20 @@ export const DesktopTokenUsageMenuState = Schema.Struct({
 export type DesktopTokenUsageMenuState = typeof DesktopTokenUsageMenuState.Type;
 export type DesktopTokenUsageMenuAction = "open" | "refresh";
 
+export type DiaPaneStatus = "ready" | "permission" | "screen" | "unavailable" | "small" | "closed";
+export type DiaPaneInput =
+  | {
+      kind: "move" | "down" | "up" | "drag" | "scroll";
+      x: number;
+      y: number;
+      button: number;
+      clicks: number;
+      dx: number;
+      dy: number;
+      modifiers: number;
+    }
+  | { kind: "keyDown" | "keyUp"; code: string; key: string; modifiers: number; repeat: boolean };
+
 export interface DesktopBridge {
   getMissionControlJevStatus?: () => Promise<MissionControlJevStatus>;
   /** Every launchd job, cron line and Codex automation on this Mac (macOS only). */
@@ -1579,6 +1593,13 @@ export interface DesktopBridge {
   ) => Promise<T | null>;
   receiveProviderAuthCallback: (authorizationUrl: string) => Promise<string>;
   cancelProviderAuthCallback: (authorizationUrl: string) => Promise<void>;
+  diaPane?: (
+    bounds: { x: number; y: number; width: number; height: number } | null,
+  ) => Promise<DiaPaneStatus>;
+  onDiaFrame?: (listener: (jpeg: Uint8Array) => void) => () => void;
+  onDiaStatus?: (listener: (status: DiaPaneStatus) => void) => () => void;
+  diaInput?: (input: DiaPaneInput) => void;
+  openInDia?: (url: string) => Promise<boolean>;
   openExternal: (url: string) => Promise<boolean>;
   openBlurtVoice?: (
     id: string,
