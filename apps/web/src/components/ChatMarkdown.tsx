@@ -1,4 +1,3 @@
-import { openDiaLink } from "~/browser/diaLinks";
 import { clientHostEnvironmentAtom } from "../state/clientHostEnvironment";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t3tools/shared/fileLinks";
 import {
@@ -1198,17 +1197,6 @@ const CHAT_MARKDOWN_COMPONENTS = {
               return;
             }
             if (event.defaultPrevented) return;
-            if (
-              !event.metaKey &&
-              !event.ctrlKey &&
-              !event.altKey &&
-              !event.shiftKey &&
-              openDiaLink(href)
-            ) {
-              event.preventDefault();
-              event.stopPropagation();
-              return;
-            }
             if (
               resolveLinkTarget({
                 url: href,

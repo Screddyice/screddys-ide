@@ -1,7 +1,6 @@
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
-  CompassIcon,
   CalendarClockIcon,
   ChartNoAxesColumnIcon,
   NetworkIcon,
@@ -216,24 +215,6 @@ export function SidebarWorkspaceLinks({
           >
             <LayoutDashboardIcon aria-hidden="true" />
             <span>Mission Control</span>
-          </SidebarMenuButton>
-        </SidebarMenuItem>
-      ) : null}
-      {showMissionControl && window.desktopBridge?.diaPane ? (
-        <SidebarMenuItem>
-          <SidebarMenuButton
-            isActive={pathname === "/dia"}
-            render={
-              <Link
-                to="/dia"
-                onClick={() => {
-                  if (isMobile) setOpenMobile(false);
-                }}
-              />
-            }
-          >
-            <CompassIcon aria-hidden="true" />
-            <span>Dia</span>
           </SidebarMenuButton>
         </SidebarMenuItem>
       ) : null}

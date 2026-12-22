@@ -24,7 +24,6 @@ import { Route as ChatSplitRouteImport } from './routes/_chat.split'
 import { Route as ChatSettingsRouteImport } from './routes/_chat.settings'
 import { Route as ChatPullRequestsRouteImport } from './routes/_chat.pull-requests'
 import { Route as ChatNewRouteImport } from './routes/_chat.new'
-import { Route as ChatDiaRouteImport } from './routes/_chat.dia'
 import { Route as ChatConnectionsRouteImport } from './routes/_chat.connections'
 import { Route as ChatAutomationsRouteImport } from './routes/_chat.automations'
 import { Route as ThreadsEnvironmentIdThreadIdRouteImport } from './routes/threads.$environmentId.$threadId'
@@ -132,11 +131,6 @@ const ChatPullRequestsRoute = ChatPullRequestsRouteImport.update({
 const ChatNewRoute = ChatNewRouteImport.update({
   id: '/new',
   path: '/new',
-  getParentRoute: () => ChatRoute,
-} as any)
-const ChatDiaRoute = ChatDiaRouteImport.update({
-  id: '/dia',
-  path: '/dia',
   getParentRoute: () => ChatRoute,
 } as any)
 const ChatConnectionsRoute = ChatConnectionsRouteImport.update({
@@ -326,7 +320,6 @@ export interface FileRoutesByFullPath {
   '/welcome': typeof WelcomeRoute
   '/automations': typeof ChatAutomationsRoute
   '/connections': typeof ChatConnectionsRoute
-  '/dia': typeof ChatDiaRoute
   '/new': typeof ChatNewRoute
   '/pull-requests': typeof ChatPullRequestsRoute
   '/settings': typeof ChatSettingsRouteWithChildren
@@ -376,7 +369,6 @@ export interface FileRoutesByTo {
   '/welcome': typeof WelcomeRoute
   '/automations': typeof ChatAutomationsRoute
   '/connections': typeof ChatConnectionsRoute
-  '/dia': typeof ChatDiaRoute
   '/new': typeof ChatNewRoute
   '/pull-requests': typeof ChatPullRequestsRoute
   '/settings': typeof ChatSettingsRouteWithChildren
@@ -429,7 +421,6 @@ export interface FileRoutesById {
   '/welcome': typeof WelcomeRoute
   '/_chat/automations': typeof ChatAutomationsRoute
   '/_chat/connections': typeof ChatConnectionsRoute
-  '/_chat/dia': typeof ChatDiaRoute
   '/_chat/new': typeof ChatNewRoute
   '/_chat/pull-requests': typeof ChatPullRequestsRoute
   '/_chat/settings': typeof ChatSettingsRouteWithChildren
@@ -483,7 +474,6 @@ export interface FileRouteTypes {
     | '/welcome'
     | '/automations'
     | '/connections'
-    | '/dia'
     | '/new'
     | '/pull-requests'
     | '/settings'
@@ -533,7 +523,6 @@ export interface FileRouteTypes {
     | '/welcome'
     | '/automations'
     | '/connections'
-    | '/dia'
     | '/new'
     | '/pull-requests'
     | '/settings'
@@ -585,7 +574,6 @@ export interface FileRouteTypes {
     | '/welcome'
     | '/_chat/automations'
     | '/_chat/connections'
-    | '/_chat/dia'
     | '/_chat/new'
     | '/_chat/pull-requests'
     | '/_chat/settings'
@@ -745,13 +733,6 @@ declare module '@tanstack/react-router' {
       path: '/new'
       fullPath: '/new'
       preLoaderRoute: typeof ChatNewRouteImport
-      parentRoute: typeof ChatRoute
-    }
-    '/_chat/dia': {
-      id: '/_chat/dia'
-      path: '/dia'
-      fullPath: '/dia'
-      preLoaderRoute: typeof ChatDiaRouteImport
       parentRoute: typeof ChatRoute
     }
     '/_chat/connections': {
@@ -1066,7 +1047,6 @@ const ChatSettingsRouteWithChildren = ChatSettingsRoute._addFileChildren(
 interface ChatRouteChildren {
   ChatAutomationsRoute: typeof ChatAutomationsRoute
   ChatConnectionsRoute: typeof ChatConnectionsRoute
-  ChatDiaRoute: typeof ChatDiaRoute
   ChatNewRoute: typeof ChatNewRoute
   ChatPullRequestsRoute: typeof ChatPullRequestsRoute
   ChatSettingsRoute: typeof ChatSettingsRouteWithChildren
@@ -1081,7 +1061,6 @@ interface ChatRouteChildren {
 const ChatRouteChildren: ChatRouteChildren = {
   ChatAutomationsRoute: ChatAutomationsRoute,
   ChatConnectionsRoute: ChatConnectionsRoute,
-  ChatDiaRoute: ChatDiaRoute,
   ChatNewRoute: ChatNewRoute,
   ChatPullRequestsRoute: ChatPullRequestsRoute,
   ChatSettingsRoute: ChatSettingsRouteWithChildren,
