@@ -1,3 +1,4 @@
+import { openDiaLink } from "~/browser/diaLinks";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import {
   isAtomCommandInterrupted,
@@ -31,6 +32,13 @@ export function useOpenLink(threadRef: ScopedThreadRef | null | undefined): (
 ) => Promise<void> {
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
   return async (url, options = {}) => {
+    if (
+      !options.event?.metaKey &&
+      !options.event?.ctrlKey &&
+      options.event?.button !== 1 &&
+      openDiaLink(url)
+    )
+      return;
     const targetThreadRef = options.threadRef ?? threadRef;
     const target = resolveLinkTarget({
       url,

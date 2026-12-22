@@ -1,5 +1,7 @@
 import type {
   DesktopBridge,
+  DiaPaneInput,
+  DiaPaneStatus,
   DesktopPreviewAnnotationVoiceEvent,
   DesktopPreviewOpenLinkEvent,
   DesktopPreviewPointerEvent,
@@ -112,6 +114,30 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   getClientPlatform: () => clientPlatform,
   ...(clientPlatform === "darwin"
     ? {
+        diaPane: (bounds) => ipcRenderer.invoke(IpcChannels.DIA_PANE_CHANNEL, bounds),
+        diaInput: (input: DiaPaneInput) => ipcRenderer.send(IpcChannels.DIA_INPUT_CHANNEL, input),
+        onDiaFrame: (listener: (jpeg: Uint8Array) => void) => {
+          const onFrame = (_event: Electron.IpcRendererEvent, id: number, jpeg: Uint8Array) => {
+            try {
+              listener(jpeg);
+            } finally {
+              ipcRenderer.send(IpcChannels.DIA_FRAME_ACK_CHANNEL, id);
+            }
+          };
+          ipcRenderer.on(IpcChannels.DIA_FRAME_CHANNEL, onFrame);
+          return () => {
+            ipcRenderer.off(IpcChannels.DIA_FRAME_CHANNEL, onFrame);
+          };
+        },
+        onDiaStatus: (listener: (status: DiaPaneStatus) => void) => {
+          const onStatus = (_event: Electron.IpcRendererEvent, status: DiaPaneStatus) =>
+            listener(status);
+          ipcRenderer.on(IpcChannels.DIA_STATUS_CHANNEL, onStatus);
+          return () => {
+            ipcRenderer.off(IpcChannels.DIA_STATUS_CHANNEL, onStatus);
+          };
+        },
+        openInDia: (url: string) => ipcRenderer.invoke(IpcChannels.OPEN_IN_DIA_CHANNEL, url),
         setTokenUsageMenu: (state: DesktopTokenUsageMenuState) =>
           ipcRenderer.invoke(IpcChannels.SET_TOKEN_USAGE_MENU_CHANNEL, state),
         onTokenUsageMenuAction: (listener: (action: DesktopTokenUsageMenuAction) => void) => {

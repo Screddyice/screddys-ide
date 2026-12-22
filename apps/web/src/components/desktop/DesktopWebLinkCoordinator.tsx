@@ -1,3 +1,4 @@
+import { openDiaLink } from "~/browser/diaLinks";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
@@ -165,6 +166,7 @@ export function DesktopWebLinkCoordinator() {
   };
 
   const openInBrowser = useEffectEvent(async (url: string) => {
+    if (openDiaLink(url)) return;
     const routeParams = router.state.matches.at(-1)?.params ?? {};
     const isFile = url.startsWith("file:");
     // Only this machine's environment serves files, so fail before starting a thread.
