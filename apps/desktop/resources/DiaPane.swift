@@ -119,10 +119,13 @@ func createTarget() async throws -> Target? {
     let identifier = "company.thebrowser.dia"
     let path = "/Applications/Dia.app"
     let app: NSRunningApplication
+    let coldStart: Bool
     if let running = NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
         .first(where: { $0.bundleURL?.path == path }) {
         app = running
+        coldStart = !running.isFinishedLaunching
     } else {
+        coldStart = true
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = false
         app = try await NSWorkspace.shared.openApplication(
@@ -131,6 +134,20 @@ func createTarget() async throws -> Target? {
     guard app.bundleIdentifier == identifier, app.bundleURL?.path == path else { return nil }
     let ax = AXUIElementCreateApplication(app.processIdentifier)
     AXUIElementSetMessagingTimeout(ax, 0.35)
+    // Session restoration can create several same-sized windows after launch.
+    // Snapshot their IDs only once Dia has finished launching and the set has settled.
+    if coldStart {
+        var previous = windowIDs(app.processIdentifier)
+        var stable = 0
+        for _ in 0..<45 {
+            guard !app.isTerminated else { return nil }
+            try await Task.sleep(nanoseconds: 100_000_000)
+            let current = windowIDs(app.processIdentifier)
+            stable = app.isFinishedLaunching && current == previous ? stable + 1 : 0
+            previous = current
+            if stable >= 10 { break }
+        }
+    }
     // Dia's scripting window UUID is also the suffix of its AX identifier.
     // Some Dia versions return an empty AXWindows even with a valid AXMainWindow.
     let priorIDs = windowIDs(app.processIdentifier)
@@ -140,10 +157,11 @@ func createTarget() async throws -> Target? {
     task.arguments = ["-l", "JavaScript", "-e", """
         const d = Application('company.thebrowser.dia');
         const before = new Set(d.windows().map(w => w.id()));
-        d.windows.push(d.Window());
+        const pane = d.Window();
+        d.windows.push(pane);
+        const id = pane.id();
         d.activate();
-        const added = d.windows().filter(w => !before.has(w.id()));
-        added.length === 1 ? added[0].id() : "";
+        !before.has(id) && d.windows().some(w => w.id() === id) ? id : "";
         """]
     task.standardOutput = result
     task.standardError = FileHandle.nullDevice
