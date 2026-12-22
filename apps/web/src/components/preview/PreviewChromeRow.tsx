@@ -33,7 +33,6 @@ interface Props {
   onForward: () => void;
   onRefresh: () => void;
   onSubmit: (url: string) => void;
-  onOpenInDia?: (() => void) | undefined;
   onOpenInBrowser?: (() => void) | undefined;
   onCapture?: ((record: boolean) => void) | undefined;
   captureDisabled?: boolean | undefined;
@@ -63,7 +62,6 @@ export function PreviewChromeRow({
   onForward,
   onRefresh,
   onSubmit,
-  onOpenInDia,
   onOpenInBrowser,
   onCapture,
   captureDisabled,
@@ -212,18 +210,6 @@ export function PreviewChromeRow({
           ) : null}
         </InputGroup>
 
-        {onOpenInDia ? (
-          <Button
-            variant="ghost"
-            size="compact"
-            type="button"
-            aria-label="Open in Dia"
-            title="Open in Dia"
-            onClick={onOpenInDia}
-          >
-            Dia <ExternalLink />
-          </Button>
-        ) : null}
         {onPickElement ? (
           <Tooltip>
             <TooltipTrigger

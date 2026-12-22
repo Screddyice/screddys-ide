@@ -1,4 +1,3 @@
-import { openDiaLink } from "~/browser/diaLinks";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import * as Schema from "effect/Schema";
@@ -38,7 +37,6 @@ interface OpenTerminalLinkInPreviewInput<E> {
 export async function openTerminalLinkInPreview<E>(
   input: OpenTerminalLinkInPreviewInput<E>,
 ): Promise<void> {
-  if (!input.forceBrowser && openDiaLink(input.url)) return;
   const supportsPreview =
     !input.forceBrowser &&
     isWebUrl(input.url) &&

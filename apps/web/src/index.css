@@ -412,7 +412,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-message-action: var(--message-action);
   --color-message-action-foreground: var(--message-action-foreground);
   --color-message-action-hover: var(--message-action-hover);
-  --color-dia-surface: #20364b;
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--contrast-sidebar-foreground);
   --color-sidebar-muted-foreground: var(--contrast-sidebar-muted-foreground);
@@ -1584,18 +1583,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 .mission-control-glass .mission-control-accent [data-slot="button"] svg {
   color: inherit;
   opacity: 1;
-}
-
-[data-workspace-area="dia"] {
-  padding-top: calc(var(--workspace-controls-top) + var(--workspace-topbar-height));
-  background-color: var(--color-dia-surface);
-}
-
-/* The live Dia window supplies its own edge. Keep the resize handle active. */
-[data-slot="sidebar-wrapper"]:has([data-workspace-area="dia"])
-  [data-side="left"]
-  [data-slot="sidebar-container"] {
-  border-right-width: 0;
 }
 
 /* Glass lets the scene through, so secondary text is stronger here than on a solid page, and
