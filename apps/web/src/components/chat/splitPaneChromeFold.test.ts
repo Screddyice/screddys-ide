@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildFoldedChromeItems,
+  CHAT_HEADER_FOLD,
   foldedChromeForWidth,
   paneChromeMenuId,
   parsePaneChromeMenuId,
@@ -14,6 +15,14 @@ describe("foldedChromeForWidth", () => {
     expect(foldedChromeForWidth(575, 16)).toEqual({ appearanceAndToolbar: true, split: false });
     expect(foldedChromeForWidth(384, 16)).toEqual({ appearanceAndToolbar: true, split: false });
     expect(foldedChromeForWidth(383, 16)).toEqual({ appearanceAndToolbar: true, split: true });
+  });
+
+  it("folds the single-pane header, which is measured without its padding, later", () => {
+    const folded = (width: number) => foldedChromeForWidth(width, 16, CHAT_HEADER_FOLD);
+    expect(folded(416)).toEqual({ appearanceAndToolbar: false, split: false });
+    expect(folded(415)).toEqual({ appearanceAndToolbar: true, split: false });
+    expect(folded(256)).toEqual({ appearanceAndToolbar: true, split: false });
+    expect(folded(255)).toEqual({ appearanceAndToolbar: true, split: true });
   });
 
   it("follows the root font size, like the container queries do", () => {
