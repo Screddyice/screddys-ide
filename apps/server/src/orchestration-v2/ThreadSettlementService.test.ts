@@ -231,7 +231,7 @@ describe("resolveAutoSettlementAt", () => {
     expect(
       ThreadSettlementService.resolveAutoSettlementAt({
         ...input,
-        pullRequest: { state: "merged", mergedAt: DateTime.formatIso(at(-1)) },
+        pullRequest: { state: "merged", baseBranch: "main", mergedAt: DateTime.formatIso(at(-1)) },
       }),
     ).toEqual(at(-4 * DAY_MS));
   });
@@ -259,7 +259,7 @@ describe("resolveAutoSettlementAt", () => {
     expect(
       ThreadSettlementService.resolveAutoSettlementAt({
         ...input,
-        pullRequest: { state: "merged", mergedAt: DateTime.formatIso(at(-1)) },
+        pullRequest: { state: "merged", baseBranch: "main", mergedAt: DateTime.formatIso(at(-1)) },
         autoSettleAfterDays: null,
       }),
     ).toBeNull();
@@ -356,6 +356,7 @@ describe("resolveAutoSettlementAt", () => {
       thread,
       pullRequest: {
         state: "merged" as const,
+        baseBranch: "main",
         mergedAt: DateTime.formatIso(at(-60 * 60 * 1_000)),
       },
       nowMs: NOW_MS,
@@ -369,17 +370,89 @@ describe("resolveAutoSettlementAt", () => {
     expect(
       ThreadSettlementService.resolveAutoSettlementAt({
         ...input,
-        pullRequest: { state: "merged", mergedAt: DateTime.formatIso(at(-3 * 60 * 60 * 1_000)) },
+        pullRequest: {
+          state: "merged",
+          baseBranch: "main",
+          mergedAt: DateTime.formatIso(at(-3 * 60 * 60 * 1_000)),
+        },
       }),
     ).toBeNull();
     expect(
       ThreadSettlementService.resolveAutoSettlementAt({
         ...input,
         thread: shell(),
-        pullRequest: { state: "closed", closedAt: DateTime.formatIso(at(-1)) },
-        autoSettleOnMerge: false,
+        pullRequest: {
+          state: "closed",
+          baseBranch: "main",
+          closedAt: DateTime.formatIso(at(-1)),
+        },
       }),
-    ).toEqual(shell().createdAt);
+    ).toBeNull();
+  });
+
+  it.each([
+    ["main", true],
+    ["master", true],
+    ["develop", false],
+    ["feature/main", false],
+    [null, false],
+    [undefined, false],
+  ])("a merge into %s settles: %s", (baseBranch, settles) => {
+    const merge = { state: "merged" as const, mergedAt: DateTime.formatIso(at(-1)) };
+    expect(
+      ThreadSettlementService.resolveAutoSettlement({
+        thread: shell(),
+        pullRequest: baseBranch === undefined ? merge : { ...merge, baseBranch },
+        nowMs: NOW_MS,
+        autoSettleAfterDays: null,
+        autoSettleOnMerge: true,
+      })?.reason ?? null,
+    ).toBe(settles ? "pull-request-merged" : null);
+  });
+
+  it("reads several links for a merge to main and ignores closed or stacked ones", () => {
+    const linkedAt = at(-3 * DAY_MS);
+    const link = (
+      number: number,
+      state: "open" | "closed" | "merged",
+      baseBranch: string,
+      endedAt: DateTime.Utc,
+    ): NonNullable<SettlementShell["pullRequests"]>[number] => {
+      const open = persistedLink("open", linkedAt);
+      const ended = DateTime.formatIso(endedAt);
+      return {
+        ...open,
+        number,
+        snapshot: {
+          ...open.snapshot!,
+          state,
+          baseBranch,
+          ...(state === "merged" ? { mergedAt: ended } : {}),
+          ...(state === "closed" ? { closedAt: ended } : {}),
+        },
+      };
+    };
+    const reason = (pullRequests: SettlementShell["pullRequests"]) =>
+      ThreadSettlementService.resolveAutoSettlement({
+        thread: shell({ latestUserMessageAt: at(-2 * DAY_MS), pullRequests }),
+        pullRequest: null,
+        nowMs: NOW_MS,
+        autoSettleAfterDays: null,
+        autoSettleOnMerge: true,
+      })?.reason ?? null;
+    const toMain = link(1, "merged", "main", at(-60_000));
+    expect(reason([toMain, link(2, "closed", "main", at(-1_000))])).toBe("pull-request-merged");
+    expect(reason([toMain, link(2, "merged", "feature", at(-1_000))])).toBe("pull-request-merged");
+    expect(reason([toMain, link(2, "open", "main", at(-1_000))])).toBeNull();
+    expect(reason([link(1, "merged", "feature", at(-1_000))])).toBeNull();
+    expect(reason([link(1, "closed", "main", at(-1_000))])).toBeNull();
+    // Work the user resumed after the merge stays open even though a later pull request closed.
+    expect(
+      reason([
+        link(1, "merged", "main", at(-2 * DAY_MS - 1_000)),
+        link(2, "closed", "main", at(-1_000)),
+      ]),
+    ).toBeNull();
   });
 
   it("settles on merge after agent-started runs, but not after the user writes again", () => {
@@ -391,7 +464,11 @@ describe("resolveAutoSettlementAt", () => {
     });
     const input = {
       thread: woken,
-      pullRequest: { state: "merged" as const, mergedAt: DateTime.formatIso(at(-60 * 60 * 1_000)) },
+      pullRequest: {
+        state: "merged" as const,
+        baseBranch: "main",
+        mergedAt: DateTime.formatIso(at(-60 * 60 * 1_000)),
+      },
       nowMs: NOW_MS,
       autoSettleAfterDays: null,
       autoSettleOnMerge: true,
@@ -648,7 +725,7 @@ describe("resolveAutoSettlement when done", () => {
     expect(decide(thread, options)).toBeNull();
   });
 
-  it("leaves a closed, unmerged pull request to the existing closed rule", () => {
+  it("never settles on a closed, unmerged pull request", () => {
     const thread = { ...finished, pullRequests: [doneLink("closed", "passing")] };
     expect(
       ThreadSettlementService.resolveDoneReason({
@@ -657,7 +734,7 @@ describe("resolveAutoSettlement when done", () => {
         pullRequestResolved: true,
       }),
     ).toBeNull();
-    expect(decide(thread)?.reason).toBe("pull-request-closed");
+    expect(decide(thread)).toBeNull();
   });
 
   it("does not settle a question or a missing answer through inactivity or a merged pull request", () => {
@@ -670,6 +747,7 @@ describe("resolveAutoSettlement when done", () => {
     const silent = { ...asking, latestRunFinalAssistantText: null };
     const merged = {
       state: "merged" as const,
+      baseBranch: "main",
       mergedAt: DateTime.formatIso(at(-7 * 24 * 60 * 60 * 1_000)),
     };
     for (const thread of [asking, silent]) {
@@ -1017,6 +1095,7 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
       projectId: PROJECT_ID,
       repository: "owner/repository",
       number: 42,
+      baseBranch: "main",
       mergedAt: NOW,
     }),
     layer: Layer.effect(
@@ -1070,7 +1149,7 @@ describe("ThreadSettlementServiceV2 worker", () => {
         });
         const fixture = yield* makeHarness({
           snapshot: makeSnapshot([thread]),
-          settings: { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleAfterDays: null },
+          settings: { ...DEFAULT_SERVER_SETTINGS, sidebarAutoSettleWhenDone: true },
           branchPullRequest: testCase.lookup,
         });
         yield* Effect.gen(function* () {
@@ -1080,6 +1159,40 @@ describe("ThreadSettlementServiceV2 worker", () => {
           assert.deepEqual(
             (yield* Ref.get(fixture.commands)).map((command) => command.threadId),
             testCase.settles ? [thread.id] : [],
+          );
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+    ),
+  );
+
+  it.effect("by default settles only the branch thread whose pull request merged to main", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        const finished = {
+          status: "completed" as const,
+          latestRunId: RunId.make("run-finished"),
+          latestRunCompletedAt: DateTime.makeUnsafe("2026-08-20T00:00:00.000Z"),
+        };
+        const fixture = yield* makeHarness({
+          snapshot: makeSnapshot([
+            makeThread("finished-idle", finished),
+            ...["main", "develop", "closed"].map((branch) =>
+              makeThread(branch, { ...finished, branch }),
+            ),
+          ]),
+          branchPullRequest: ({ branch }) =>
+            Effect.succeed({
+              ...makeBranchPullRequest(branch === "closed" ? "closed" : "merged"),
+              baseRef: branch === "develop" ? "develop" : "main",
+            }),
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+          yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+          assert.deepEqual(
+            (yield* Ref.get(fixture.commands)).map((command) => command.threadId),
+            [ThreadId.make("main")],
           );
         }).pipe(Effect.provide(fixture.layer));
       }),
@@ -1957,7 +2070,7 @@ describe("isSnoozed", () => {
     expect(
       ThreadSettlementService.resolveAutoSettlementAt({
         thread,
-        pullRequest: { state: "merged", mergedAt: DateTime.formatIso(at(-1)) },
+        pullRequest: { state: "merged", baseBranch: "main", mergedAt: DateTime.formatIso(at(-1)) },
         nowMs: NOW_MS,
         autoSettleAfterDays: null,
         autoSettleOnMerge: true,

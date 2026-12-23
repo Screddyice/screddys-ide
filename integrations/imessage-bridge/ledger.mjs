@@ -404,8 +404,19 @@ export function needFromThread(thread) {
 }
 
 /**
+ * Chats stay unsettled after they finish, so a Standard chat, which nobody else prompts, is done
+ * when its run ends, needs nothing and has no unmerged pull request. The assistant judges the rest.
+ */
+function finishedStandardRun(thread) {
+  if (thread.promptMode !== "standard" || thread.needsYou !== false) return false;
+  const pullRequests = thread.pullRequests ?? [];
+  if (pullRequests.length === 0) return thread.linkedPullRequest == null;
+  return pullRequests.every((pullRequest) => pullRequest.state === "merged");
+}
+
+/**
  * Map a live thread onto a ledger status. A finished run is not automatically
- * the whole task; "done" needs the thread to be settled, or an explicit mark.
+ * the whole task; "done" needs a settled thread, a finished Standard run, or an explicit mark.
  */
 export function statusFromThread(thread, current = "queued") {
   if (!thread) return current === "done" ? "done" : current;
@@ -417,7 +428,9 @@ export function statusFromThread(thread, current = "queued") {
     return "waiting_on_shawn";
   }
   if (thread.status === "failed") return "blocked";
-  if (thread.status === "completed" && thread.settled === true) return "done";
+  if (thread.status === "completed" && (thread.settled === true || finishedStandardRun(thread))) {
+    return "done";
+  }
   if (WORK_STATUSES.has(thread.status)) return "working";
   if (current === "done") return "done";
   return current === "queued" ? "queued" : current;
@@ -918,9 +931,14 @@ export function ledgerTick({
   now = Date.now,
   assistantIds = [],
   idleMs = IDLE_MS,
+  autopilot = true,
 } = {}) {
   const at = asTime(now);
-  const sync = applySync(ledger, threads, { now: at, assistantIds });
+  // With autopilot off, the server treats a chat that has no mode of its own as Standard.
+  const live = autopilot
+    ? threads
+    : (threads ?? []).map((thread) => ({ ...thread, promptMode: thread.promptMode ?? "standard" }));
+  const sync = applySync(ledger, live, { now: at, assistantIds });
   let next = sync.ledger;
   const waitingEvents = sync.events.filter(
     (event) => event.type === "waiting" || event.type === "blocked",
@@ -932,6 +950,6 @@ export function ledgerTick({
     ledger: next,
     events: sync.events,
     waiting: freshWaiting,
-    resumes: idleDecisions(next.tasks, threads, at, { idleMs }),
+    resumes: idleDecisions(next.tasks, live, at, { idleMs }),
   };
 }

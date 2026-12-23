@@ -103,6 +103,7 @@ import * as ViewedFiles from "./pullRequestViewedFiles.ts";
 import { toChangeBreakdown } from "./pullRequestChangeBreakdown.ts";
 
 export interface PullRequestMergeEvent extends PullRequestRef {
+  readonly baseBranch: string;
   readonly mergedAt: string;
 }
 
@@ -3682,6 +3683,7 @@ export const make = Effect.gen(function* () {
           projectId: input.projectId,
           repository,
           number: input.number,
+          baseBranch: confirmed.baseBranch,
           mergedAt: confirmed.mergedAt ?? DateTime.formatIso(yield* DateTime.now),
         });
       }

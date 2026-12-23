@@ -1313,6 +1313,7 @@ it.effect("publishes a merge for immediate settlement only after host confirmati
 
       assert.deepStrictEqual(Option.getOrThrow(yield* Fiber.join(observedMerge)), {
         ...reference,
+        baseBranch: "main",
         mergedAt,
       });
     }),
@@ -1378,6 +1379,7 @@ it.effect("returns the host's merged reply as a summary and trusts it without an
       assert.strictEqual(summaryReads, 0);
       assert.deepStrictEqual(Option.getOrThrow(yield* Fiber.join(observedMerge)), {
         ...reference,
+        baseBranch: "main",
         mergedAt,
       });
     }),

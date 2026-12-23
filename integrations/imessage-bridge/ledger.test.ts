@@ -188,6 +188,32 @@ describe("sync with live sessions", () => {
     );
   });
 
+  it.each([
+    ["a Standard chat's finished run", {}, "done"],
+    ["one whose pull requests all merged", { pullRequests: [{ state: "merged" }] }, "done"],
+    ["one that needs you", { needsYou: true }, "waiting_on_shawn"],
+    ["one an older server lists without needsYou", { needsYou: undefined }, "working"],
+    [
+      "one with an open pull request",
+      { pullRequests: [{ state: "merged" }, { state: "open" }] },
+      "working",
+    ],
+    ["one with an unsynced pull request", { pullRequests: [{ state: null }] }, "working"],
+    ["one with only a legacy pull request", { linkedPullRequest: { number: 1 } }, "working"],
+    ["an Auto chat, which the assistant judges", { promptMode: "auto" }, "working"],
+    ["a chat on the server's mode, likewise", { promptMode: undefined }, "working"],
+    ["a stopped run", { status: "interrupted" }, "working"],
+  ])("without settling, reads %s", (_name, overrides, expected) => {
+    const finished = thread({
+      status: "completed",
+      settled: false,
+      needsYou: false,
+      promptMode: "standard",
+      ...overrides,
+    });
+    expect(statusFromThread(finished, "working")).toBe(expected);
+  });
+
   it("keeps a thread waiting on you when it needs you, even if it was marked settled", () => {
     expect(statusFromThread(thread({ status: "completed", needsYou: true }), "working")).toBe(
       "waiting_on_shawn",
@@ -581,6 +607,25 @@ describe("titlesMatch and markDone", () => {
 });
 
 describe("ledgerTick", () => {
+  it.each([
+    [false, "done"],
+    [true, "working"],
+  ])("with autopilot %s, a finished chat on the server's mode is %s", (autopilot, status) => {
+    const added = addTasks(emptyLedger(), splitTasks("Set up a weekly harness check"), {
+      now: noon,
+      id: () => "t_a",
+    });
+    const running = ledgerTick({ ledger: added.ledger, threads: [thread()], now: noon, autopilot });
+    const finished = ledgerTick({
+      ledger: running.ledger,
+      threads: [thread({ status: "completed", needsYou: false })],
+      now: noon + 1_000,
+      autopilot,
+    });
+    expect(finished.ledger.tasks[0].status).toBe(status);
+    expect(finished.waiting).toEqual([]);
+  });
+
   it("texts a hold-up immediately and never texts progress", () => {
     const added = addTasks(emptyLedger(), splitTasks("Set up a weekly harness check"), {
       now: noon,

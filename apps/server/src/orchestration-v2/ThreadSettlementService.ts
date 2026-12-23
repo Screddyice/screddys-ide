@@ -44,8 +44,29 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 
 export interface SettlementPullRequest {
   readonly state: "open" | "closed" | "merged";
-  readonly closedAt?: string | null;
-  readonly mergedAt?: string | null;
+  /** Unknown never settles: only a merge into the main branch does. */
+  readonly baseBranch?: string | null;
+  readonly closedAt?: string | null | undefined;
+  readonly mergedAt?: string | null | undefined;
+}
+
+const MAIN_BRANCHES: ReadonlySet<string> = new Set(["main", "master"]);
+
+function mergedToMain(
+  pullRequest: Pick<SettlementPullRequest, "state" | "baseBranch"> | null,
+): boolean {
+  return pullRequest?.state === "merged" && MAIN_BRANCHES.has(pullRequest.baseBranch ?? "");
+}
+
+function settlementPullRequest(
+  pullRequest: GitManager.GitBranchPullRequest,
+): SettlementPullRequest {
+  return {
+    state: pullRequest.state,
+    baseBranch: pullRequest.baseRef,
+    closedAt: pullRequest.closedAt ?? null,
+    mergedAt: pullRequest.mergedAt ?? null,
+  };
 }
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
@@ -134,17 +155,15 @@ function pullRequestSettles(
   pullRequest: SettlementPullRequest,
   autoSettleOnMerge: boolean,
 ): boolean {
-  if (pullRequest.state !== "closed" && (pullRequest.state !== "merged" || !autoSettleOnMerge)) {
+  if (!autoSettleOnMerge || !mergedToMain(pullRequest) || pullRequest.mergedAt == null) {
     return false;
   }
-  const terminalAt = pullRequest.state === "merged" ? pullRequest.mergedAt : pullRequest.closedAt;
-  if (terminalAt == null) return false;
   const userAnchorMs = latestMillis([
     toMillis(thread.createdAt),
     toMillis(thread.latestUserAuthoredMessageAt),
   ]);
   if (userAnchorMs === null) return false;
-  const pullRequestAtMs = Date.parse(terminalAt);
+  const pullRequestAtMs = Date.parse(pullRequest.mergedAt);
   if (Number.isNaN(pullRequestAtMs)) return false;
   return pullRequestAtMs >= userAnchorMs;
 }
@@ -202,7 +221,6 @@ export type AutoSettlementReason =
   | "done-without-pull-request"
   | "done-pull-requests-merged-green"
   | "pull-request-merged"
-  | "pull-request-closed"
   | "inactive";
 
 export interface AutoSettlementDecision {
@@ -290,23 +308,18 @@ export function resolveAutoSettlement(input: {
   let pullRequest = input.pullRequest;
   const links = settlementPullRequestLinks(thread.pullRequests ?? []);
   if (links.some((link) => link.snapshot === null)) return null;
-  // An open link means the pull request has not finished, so only inactivity
-  // can settle the thread, never a merged or closed lookup.
-  const hasOpenLink = links.some((link) => link.snapshot?.state === "open");
-  if (hasOpenLink) {
-    pullRequest = null;
-  } else if (links.length > 0) {
-    const latest = links.reduce((current, candidate) =>
-      linkTerminalAtMs(candidate) > linkTerminalAtMs(current) ? candidate : current,
-    );
-    pullRequest =
-      latest.snapshot === null
-        ? null
-        : {
-            state: latest.snapshot.state,
-            mergedAt: latest.snapshot.mergedAt ?? null,
-            closedAt: latest.snapshot.closedAt ?? null,
-          };
+  // Links outrank the lookup. An open one means the work has not finished, so no merge settles it.
+  if (links.length > 0) {
+    const hasOpenLink = links.some((link) => link.snapshot?.state === "open");
+    pullRequest = hasOpenLink
+      ? null
+      : (links
+          .filter((link) => mergedToMain(link.snapshot))
+          .reduce<SettlementPullRequestLink | null>(
+            (latest, link) =>
+              latest === null || linkTerminalAtMs(link) > linkTerminalAtMs(latest) ? link : latest,
+            null,
+          )?.snapshot ?? null);
   }
   if (!isAutoSettlementCandidate(thread, input.nowMs)) return null;
   if (
@@ -339,13 +352,10 @@ export function resolveAutoSettlement(input: {
     }
   }
   if (pullRequest !== null && pullRequestSettles(thread, pullRequest, input.autoSettleOnMerge)) {
-    return {
-      settledAt: DateTime.makeUnsafe(activityAtMs),
-      reason: pullRequest.state === "merged" ? "pull-request-merged" : "pull-request-closed",
-    };
+    return { settledAt: DateTime.makeUnsafe(activityAtMs), reason: "pull-request-merged" };
   }
   const hasPullRequest =
-    hasOpenLink ||
+    links.length > 0 ||
     pullRequest !== null ||
     thread.linkedPullRequest != null ||
     thread.branchPullRequest != null;
@@ -650,6 +660,7 @@ export const make = Effect.gen(function* () {
         const summary = matchesMerge
           ? ({
               state: "merged",
+              baseBranch: mergedPullRequest.baseBranch,
               closedAt: null,
               mergedAt: mergedPullRequest.mergedAt,
             } satisfies SettlementPullRequest)
@@ -663,6 +674,7 @@ export const make = Effect.gen(function* () {
             );
         const terminal = {
           state: summary.state,
+          baseBranch: summary.baseBranch,
           closedAt: summary.closedAt ?? null,
           mergedAt: summary.mergedAt ?? null,
         } satisfies SettlementPullRequest;
@@ -679,7 +691,7 @@ export const make = Effect.gen(function* () {
             project !== undefined &&
             pullRequestMatchesProject(current, project)
           ) {
-            return current;
+            return settlementPullRequest(current);
           }
         }
         return terminal;
@@ -692,10 +704,11 @@ export const make = Effect.gen(function* () {
       const refreshForShellClose =
         group.filter((member) => shellClosedThreads.delete(member.id)).length > 0;
       const refreshForDone = yield* needsFreshDoneLookup(group);
-      return yield* git.branchPullRequest(
+      const found = yield* git.branchPullRequest(
         { cwd, branch: thread.branch },
         { refresh: refreshForShellClose || refreshForDone },
       );
+      return found === null ? null : settlementPullRequest(found);
     });
 
     yield* Effect.forEach(
