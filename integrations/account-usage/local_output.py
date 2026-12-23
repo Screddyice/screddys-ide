@@ -95,6 +95,8 @@ class LocalOutput:
                 if initial:
                     pos = max(0, st.st_size - 524288)
                     self.totals.pop(path, None)
+                    # The tail is read again, so drop what it already counted.
+                    self.window = deque(w for w in self.window if w[0] != path)
                 if pos == st.st_size:
                     continue
                 with path.open("rb") as f:
@@ -127,11 +129,10 @@ class LocalOutput:
                         if len(counters) > 512:
                             counters.pop(next(iter(counters)))
                         if (
-                            not initial
-                            and 0 < n - before <= 1000000
+                            0 < n - before <= 1000000
                             and -1 <= now - stamp < 30
                         ):
-                            self.window.append((stamp, n - before))
+                            self.window.append((path, stamp, n - before))
                     except (
                         TypeError,
                         KeyError,
@@ -142,8 +143,8 @@ class LocalOutput:
                         continue
             except OSError:
                 continue
-        self.window = deque((t, n) for t, n in self.window if now - t < 30)
-        return sum(n for _, n in self.window) / 30
+        self.window = deque(w for w in self.window if now - w[1] < 30)
+        return sum(n for _, _, n in self.window) / 30
 
 
 def follow(save):

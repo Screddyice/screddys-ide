@@ -80,6 +80,35 @@ class TestOutput(unittest.TestCase):
                 )
             self.assertEqual(reader.sample([p], 140), 20)
 
+    def test_reply_already_written_when_found(self):
+        """A quiet chat leaves the list, so its next reply is there before the reader is."""
+        with TemporaryDirectory() as d:
+            p, other = Path(d) / "sample.jsonl", Path(d) / "other.jsonl"
+            other.write_text("{}\n")
+
+            def reply(name, stamp, n):
+                with p.open("a") as f:
+                    print(
+                        json.dumps(
+                            dict(
+                                timestamp=f"1970-01-01T00:{stamp}Z",
+                                type="assistant",
+                                message=dict(id=name, usage=dict(output_tokens=n)),
+                            )
+                        ),
+                        file=f,
+                    )
+
+            reply("one", "01:40", 300)
+            reader = api["LocalOutput"]()
+            self.assertEqual(reader.sample([p], 101), 10)
+            self.assertEqual(reader.sample([other], 102), 10)
+            self.assertEqual(reader.sample([p], 103), 10)
+            self.assertEqual(reader.sample([other], 200), 0)
+            reply("two", "05:00", 600)
+            self.assertEqual(reader.sample([p], 301), 20)
+            self.assertEqual(reader.sample([p], 303), 20)
+
     def test_subagents_count_while_parent_waits(self):
         with TemporaryDirectory() as d:
             parent = Path(d) / "session.jsonl"
