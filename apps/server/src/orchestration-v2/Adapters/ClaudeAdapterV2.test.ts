@@ -3664,6 +3664,102 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
+  it.effect.each(["compacted", "failed", "stopped"] as const)(
+    "holds a steer sent during automatic compaction until it is %s",
+    (outcome) =>
+      Effect.gen(function* () {
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const harness = yield* makeWakeHarness;
+        const input = makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("steer-during-compaction"),
+          text: "Audit the settings pages.",
+          attachments: [],
+        });
+        const providerTurnId = idAllocator.derive.providerTurn({
+          driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+          nativeTurnId: `turn:${input.attemptId}`,
+        });
+        yield* harness.runtime.startTurn(input);
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "system",
+            subtype: "status",
+            status: "compacting",
+            uuid: "00000000-0000-4000-8000-000000000821",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        // Returns while compaction runs: a waiting steer would block Stop on the same thread.
+        for (const text of ["First steer.", "Second steer."]) {
+          yield* harness.runtime.steerTurn({
+            threadId: harness.threadId,
+            runId: input.runId,
+            providerThread: harness.providerThread,
+            providerTurnId,
+            message: {
+              createdBy: "user",
+              creationSource: "web",
+              messageId: MessageId.make(text),
+              text,
+              attachments: [],
+            },
+          });
+        }
+        assert.lengthOf(harness.offeredMessages, 1);
+        if (outcome === "stopped") {
+          yield* harness.runtime
+            .interruptTurn({ providerThread: harness.providerThread, providerTurnId })
+            .pipe(Effect.forkScoped);
+          yield* Effect.yieldNow;
+        }
+        yield* harness.offerAndWait(
+          outcome === "compacted"
+            ? claudeSdkFrame({
+                type: "system",
+                subtype: "compact_boundary",
+                compact_metadata: { trigger: "auto", pre_tokens: 1500, post_tokens: 400 },
+                uuid: "00000000-0000-4000-8000-000000000822",
+                session_id: WAKE_NATIVE_SESSION,
+              })
+            : claudeSdkFrame({
+                type: "system",
+                subtype: "status",
+                status: null,
+                compact_result: "failed",
+                compact_error: "aborted",
+                uuid: "00000000-0000-4000-8000-000000000822",
+                session_id: WAKE_NATIVE_SESSION,
+              }),
+        );
+        if (outcome !== "stopped") yield* harness.until(() => harness.offeredMessages.length === 3);
+        yield* harness.offerAndWait(
+          makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000823", result: "Done." }),
+        );
+        yield* Queue.take(harness.terminalReceipts);
+        const steers = harness.offeredMessages.slice(1);
+        assert.deepEqual(
+          steers.map((message) => message.priority),
+          outcome === "stopped" ? [] : ["now", "now"],
+        );
+        if (outcome !== "stopped") {
+          assert.include(encodeJsonString(steers[0]!.message.content), "First steer.");
+          assert.include(encodeJsonString(steers[1]!.message.content), "Second steer.");
+        }
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
   const attachmentBudgetOutcomes = [
     "resume",
     "legacy",

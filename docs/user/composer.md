@@ -64,6 +64,8 @@ See [images and videos](#images-and-videos-in-messages) for previewing and savin
 
 On web and desktop, the composer shows **Steer** and **Queue** buttons once you type while
 an agent is working. Steer sends into the running turn; Queue waits for the turn to end.
+A steer makes Claude stop its current step, including thinking, to read your message. If Claude
+is compacting context, the steer waits until that finishes.
 
 Choose **Settings → Chat → Follow-up behavior** to queue
 new messages for a later turn or steer the running turn immediately. The setting
