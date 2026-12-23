@@ -36,6 +36,7 @@ import {
 import { useEnvironmentProviders, useEnvironments } from "../state/environments";
 import { useEnvironmentsWithScope } from "../state/session";
 import { formatDayAwareTimestamp } from "../timestampFormat";
+import { useWorkspaceChromeHidden } from "../workspaceChromeHidden";
 import { SplitThreadButton } from "./chat/SplitThreadButton";
 import { ProviderInstanceIcon } from "./chat/ProviderInstanceIcon";
 import {
@@ -121,6 +122,7 @@ function projectKey(project: EnvironmentProject) {
 
 export function MissionControlPage() {
   const cover = missionControlCoverForLaunch();
+  const [chromeHidden] = useWorkspaceChromeHidden();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Marks the document while Mission Control is open so the sidebar, which lives outside this page, turns to glass over the cover
   useEffect(() => {
     document.documentElement.dataset.missionControlCoverOpen = "";
@@ -260,7 +262,12 @@ export function MissionControlPage() {
         ref={scrollRef}
         className="@container scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto overscroll-contain"
       >
-        <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-5 pt-4 pb-10 @sm:px-7 @xl:pt-7">
+        <div
+          className={cn(
+            "mx-auto flex w-full max-w-6xl flex-col gap-6 px-5 pb-10 @sm:px-7",
+            chromeHidden ? "pt-workspace-chrome-hidden" : "pt-4 @xl:pt-7",
+          )}
+        >
           <header className="flex flex-wrap items-center justify-between gap-x-6 gap-y-4 rounded-2xl border border-border bg-card py-3 pr-chrome-hide-inset pl-4">
             <div className="flex min-w-0 items-center gap-3">
               <img src="/icon-192x192.png" alt="" className="size-11 shrink-0 object-contain" />

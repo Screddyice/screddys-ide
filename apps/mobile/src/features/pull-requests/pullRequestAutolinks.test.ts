@@ -1,4 +1,5 @@
 import { changeRequestReferenceAutolinker } from "@t3tools/client-runtime/pull-request-markdown";
+import { threadMentionFinder } from "@t3tools/client-runtime/thread-mention-links";
 import { describe, expect, it } from "vite-plus/test";
 
 import { linkReferenceAutolinks } from "./pullRequestAutolinks";
@@ -34,5 +35,15 @@ describe("linkReferenceAutolinks", () => {
       url: "https://codeberg.org/acme/web/pulls/7",
     });
     expect(linkReferenceAutolinks("Closes #123", forgejo)).toBe("Closes #123");
+  });
+
+  it("links what a thread's reply names in plain words", () => {
+    const url = "https://github.com/team/repo/pull/12";
+    expect(
+      linkReferenceAutolinks(
+        "Merged PR #12, not #13 or `#12`. Saved to Claude-Mem.",
+        threadMentionFinder([{ text: `Opened ${url}` }]),
+      ),
+    ).toBe(`Merged [PR #12](${url}), not #13 or \`#12\`. Saved to [Claude-Mem](https://cmem.ai/).`);
   });
 });

@@ -1327,6 +1327,10 @@ const sameToken = (a, b) => {
   return left.length === right.length && NodeCrypto.timingSafeEqual(left, right);
 };
 
+/** Handles one queued text; its reply is dropped if a newer text arrived meanwhile. */
+export const handleRevision = (context, key, revision, incoming) =>
+  withRevision(context.threads, key, revision, () => handle(context, incoming));
+
 function serve() {
   bridgeIo.readMemory = readMemory;
   const { config, password, statePath, brief } = readConfig();
@@ -1438,7 +1442,7 @@ function serve() {
       ).catch((error) => log(`a reply question failed: ${error.message}`));
       return;
     }
-    enqueue(key, () => handle(context, incoming)).catch((error) =>
+    enqueue(key, () => handleRevision(context, key, revision, incoming)).catch((error) =>
       log(`a message failed: ${error.message}`),
     );
   });

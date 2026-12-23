@@ -131,9 +131,13 @@ export function summarizeUpdate(thread, text, records, { named = true } = {}) {
   const intro = /^(?:The .+ chat|I|We) (?:checked|went through|looked at|reviewed)\b/i.test(
     first ?? "",
   );
+  const outcomes = parts.filter((s) =>
+    /\b(?:live|green|works?|working|done|finished|completed?|succeeded|shipped)\b/i.test(s),
+  );
   const chosen = new Set(
     [
-      intro && finding ? finding : first,
+      // An intro only says what was checked, so keep what came of it instead.
+      ...(intro && parts.length > 1 ? [finding ?? parts[1], ...outcomes] : [first]),
       proposal,
       constraint,
       question,

@@ -695,6 +695,11 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   padding-right: calc(var(--workspace-native-controls-inset) + var(--workspace-chrome-hide-inset));
 }
 
+/* Clears the floating buttons, and the macOS window controls, that remain while the toolbar is hidden. */
+@utility pt-workspace-chrome-hidden {
+  padding-top: calc(var(--workspace-controls-top) + var(--workspace-topbar-height) + 0.25rem);
+}
+
 @utility chrome-glass-button {
   background: color-mix(in srgb, var(--background) 58%, transparent);
   -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
@@ -3335,4 +3340,27 @@ code {
 [data-workspace-keyboard-focus]:focus {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
+}
+
+/* Header text that scrolls right to left as a seamless ticker only while it overflows (OverflowMarquee). */
+@keyframes overflow-marquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(calc(-1 * var(--overflow-marquee-distance, 0px)));
+  }
+}
+
+.overflow-marquee-track {
+  display: inline-flex;
+  animation: overflow-marquee var(--overflow-marquee-duration, 8s) linear infinite;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .overflow-marquee-track {
+    animation: none;
+    transform: none;
+  }
 }
