@@ -74,9 +74,32 @@ export function reportThread(text, threads) {
   return hits.length === 1 ? hits[0] : undefined;
 }
 
+const SAME_TOPIC_MS = 3 * 60 * 60 * 1000;
+
+/** True while the latest text sent is still the bridge's own recent update about this chat. */
+export function isSameTopic(last, threadId, latestText, now) {
+  return Boolean(
+    last?.threadId &&
+    last.threadId === threadId &&
+    last.text === latestText &&
+    now - last.at < SAME_TOPIC_MS,
+  );
+}
+
+/** The few words that tell which chat an update is about: its title, else its project. */
+function shortName(thread, records) {
+  const memory = matchingMemory(thread, records);
+  return (
+    label(thread.title) ||
+    label(memory?.title) ||
+    label(thread.project || thread.projectName) ||
+    label(memory?.project)
+  );
+}
+
 const sentences = new Intl.Segmenter("en", { granularity: "sentence" });
-export function summarizeUpdate(thread, text, records) {
-  const name = thread.title ? subject(thread, records) : "";
+export function summarizeUpdate(thread, text, records, { named = true } = {}) {
+  const name = named && thread.title ? shortName(thread, records) : "";
   const report =
     thread.title && reportThread(text, [thread]) ? text.slice(text.indexOf(":") + 1).trim() : text;
   const clean = sanitizePlainText(report.replace(/^---$/gm, "")).trim();
@@ -131,7 +154,7 @@ export function summarizeUpdate(thread, text, records) {
     )
       .join(" ")
       .replace(/(^|[.!?] )The catch is that the /g, "$1The ") || clean;
-  return name && !body.toLowerCase().startsWith(name.toLowerCase()) ? name + " — " + body : body;
+  return name && !body.toLowerCase().startsWith(name.toLowerCase()) ? name + ": " + body : body;
 }
 
 export function statusDigest(state, records) {

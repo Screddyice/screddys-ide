@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { summarizeUpdate, statusDigest, matchingMemory } from "./status.mjs";
+import { isSameTopic, summarizeUpdate, statusDigest, matchingMemory } from "./status.mjs";
 import * as NodeCrypto from "node:crypto";
 const thread = { threadId: "issue", title: "Public Repo Issues", status: "running" };
 const record = {
@@ -22,7 +22,7 @@ it("keeps the blocker and decision without unrelated work or contradictory fille
     "There is a long list of candidate issues. ".repeat(18) +
     "Installer changes are blocked pending review. Should I check with the team? Nothing needs you right now.";
   const result = summarizeUpdate(thread, text, [record]);
-  expect(result).toContain("Claude-Mem · Public Repo Issues");
+  expect(result.startsWith("Public Repo Issues: Three bugs are open.")).toBe(true);
   expect(result).toContain("Installer changes are blocked pending review.");
   expect(result.endsWith("Should I check with the team?")).toBe(true);
   expect(result.length).toBeLessThan(400);
@@ -54,7 +54,7 @@ it("identifies a named assistant report only when there is a unique thread", asy
   expect(reportThread(report, [thread, { ...thread, threadId: "other" }])).toBeUndefined();
   expect(reportThread("Anything new?", [thread])).toBeUndefined();
   expect(summarizeUpdate(thread, report, [record])).toBe(
-    "Claude-Mem · Public Repo Issues — Three bugs remain. The proxy fix is on hold. Should I pick another?",
+    "Public Repo Issues: Three bugs remain. The proxy fix is on hold. Should I pick another?",
   );
 });
 
@@ -68,6 +68,32 @@ it("keeps the concrete proposal a question refers to", () => {
     "Three bugs remain. I suggest the proxy fix. Installer work is on hold. Should I start on that one?",
   );
   expect(result).not.toContain("README");
+});
+
+it("leaves the title off when the last text was about the same chat", () => {
+  expect(summarizeUpdate(thread, "The proxy fix is merged.", [record], { named: false })).toBe(
+    "The proxy fix is merged.",
+  );
+  const report = "Public Repo Issues: The proxy fix is merged.";
+  expect(summarizeUpdate(thread, report, [record], { named: false })).toBe(
+    "The proxy fix is merged.",
+  );
+});
+
+it("uses the project only when the chat has no usable title", () => {
+  const untitled = { ...thread, title: "We are using grok for archi..." };
+  const memory = { ...record, title: untitled.title };
+  expect(summarizeUpdate(untitled, "Sync failed.", [memory])).toBe("Claude-Mem: Sync failed.");
+});
+
+it("counts as the same topic only while that text is still the latest and recent", () => {
+  const now = Date.UTC(2026, 11, 15, 20);
+  const last = { threadId: "issue", text: "Three bugs remain.", at: now - 60_000 };
+  expect(isSameTopic(last, "issue", "Three bugs remain.", now)).toBe(true);
+  expect(isSameTopic(last, "other", "Three bugs remain.", now)).toBe(false);
+  expect(isSameTopic(last, "issue", "The deploy is done.", now)).toBe(false);
+  expect(isSameTopic(last, "issue", "Three bugs remain.", now + 4 * 60 * 60_000)).toBe(false);
+  expect(isSameTopic(undefined, "issue", "", now)).toBe(false);
 });
 
 it.each([
