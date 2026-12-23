@@ -6,15 +6,11 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { hasContradictoryAgentCount, hasInternalIds, ideStateFromThreads } from "./core.mjs";
 import {
-  FIRST_REMINDER_MS,
-  REMINDER_EVERY_MS,
   RESUME_MESSAGE,
   addTasks,
   applySync,
-  dueReminders,
   emptyLedger,
   formatConfirmation,
-  formatIdleNudge,
   formatWaiting,
   idleDecisions,
   ledgerPath,
@@ -26,9 +22,8 @@ import {
   openLedger,
   parseLedger,
   progressFromThread,
-  recordReminders,
-  recordIdleNudges,
   recordResume,
+  recordWaitingNotified,
   sampleTrackerText,
   shouldIntake,
   splitTasks,
@@ -38,7 +33,6 @@ import {
 } from "./ledger.mjs";
 
 const noon = Date.parse("2026-11-30T21:00:00Z"); // 1:00 PM in Los Angeles
-const quiet = Date.parse("2026-12-01T08:30:00Z"); // 12:30 AM in Los Angeles
 
 const thread = (overrides = {}) => ({
   threadId: "mcp:work-1",
@@ -320,7 +314,7 @@ describe("sync with live sessions", () => {
     expect(almost.events.some((event) => event.type === "milestone")).toBe(true);
   });
 
-  it("does not page or start a reminder clock when first seeing a long-idle failed chat", () => {
+  it("does not page when first seeing a long-idle failed chat", () => {
     const staleAt = new Date(noon - STALE_WAITING_MS - 60_000).toISOString();
     const { ledger, events } = applySync(
       emptyLedger(),
@@ -333,7 +327,6 @@ describe("sync with live sessions", () => {
     expect(events.some((event) => event.type === "blocked" || event.type === "waiting")).toBe(
       false,
     );
-    expect(dueReminders(ledger.tasks, noon + FIRST_REMINDER_MS * 2)).toEqual([]);
   });
 
   it("still texts right away when a recently failed chat is first ingested", () => {
@@ -361,44 +354,8 @@ describe("sync with live sessions", () => {
   });
 });
 
-describe("reminders, quiet hours and idle nudges", () => {
-  it("reminds after 30 minutes, then every two hours, and holds during quiet hours", () => {
-    const added = addTasks(emptyLedger(), splitTasks("Set up a weekly harness check"), {
-      now: noon,
-      id: () => "t_a",
-    });
-    const waiting = applySync(
-      added.ledger,
-      [thread({ status: "waiting", pendingRequestCount: 1 })],
-      {
-        now: noon,
-      },
-    ).ledger;
-    expect(dueReminders(waiting.tasks, noon + FIRST_REMINDER_MS - 1_000)).toEqual([]);
-    expect(dueReminders(waiting.tasks, noon + FIRST_REMINDER_MS).map((task) => task.title)).toEqual(
-      ["Set up a weekly harness check"],
-    );
-    const reminded = recordReminders(waiting, waiting.tasks, { now: noon + FIRST_REMINDER_MS });
-    expect(
-      dueReminders(reminded.tasks, noon + FIRST_REMINDER_MS + REMINDER_EVERY_MS - 1_000),
-    ).toEqual([]);
-    expect(dueReminders(reminded.tasks, noon + FIRST_REMINDER_MS + REMINDER_EVERY_MS)).toHaveLength(
-      1,
-    );
-    expect(dueReminders(waiting.tasks, quiet)).toEqual([]);
-  });
-
-  it("does not remind about blocked work that has no waiting episode", () => {
-    const added = addTasks(emptyLedger(), splitTasks("Set up a weekly harness check"), {
-      now: noon,
-      id: () => "t_a",
-    });
-    const blocked = applySync(added.ledger, [thread({ status: "failed" })], { now: noon }).ledger;
-    blocked.tasks[0].waitingSince = null;
-    expect(dueReminders(blocked.tasks, noon + FIRST_REMINDER_MS * 4)).toEqual([]);
-  });
-
-  it("rolls several waiting items into one plain reminder", () => {
+describe("waiting items and idle chats", () => {
+  it("rolls several waiting items into one plain text", () => {
     const added = addTasks(emptyLedger(), splitTasks("1. Weekly check 2. Task tracking"), {
       now: noon,
       id: (() => {
@@ -423,13 +380,12 @@ describe("reminders, quiet hours and idle nudges", () => {
       ],
       { now: noon },
     );
-    const text = formatWaiting(second.ledger.tasks, { reminder: true });
-    expect(text.startsWith("Just a reminder:")).toBe(true);
+    const text = formatWaiting(second.ledger.tasks);
     expect(text).toMatch(/two things need you/i);
     assertPlain(text);
   });
 
-  it("resumes a safe idle chat once, and texts when a running chat is stuck or a resume did not help", () => {
+  it("resumes a safe idle chat once, and stays quiet when a chat is stuck, still idle or never started", () => {
     const added = addTasks(emptyLedger(), splitTasks("Set up a weekly harness check"), {
       now: noon,
       id: () => "t_a",
@@ -446,7 +402,7 @@ describe("reminders, quiet hours and idle nudges", () => {
       [thread({ status: "running", updatedAt: new Date(noon).toISOString() })],
       noon + 16 * 60 * 1000,
     );
-    expect(stuck).toEqual([expect.objectContaining({ action: "text", reason: "stuck" })]);
+    expect(stuck).toEqual([]);
     const idle = idleDecisions(
       working.tasks,
       [thread({ status: "idle", updatedAt: new Date(noon).toISOString() })],
@@ -459,55 +415,27 @@ describe("reminders, quiet hours and idle nudges", () => {
       [thread({ status: "idle", updatedAt: new Date(noon).toISOString() })],
       noon + 32 * 60 * 1000,
     );
-    expect(still).toEqual([expect.objectContaining({ action: "text", reason: "still-idle" })]);
+    expect(still).toEqual([]);
     const queued = addTasks(emptyLedger(), splitTasks("Set up a weekly harness check"), {
       now: noon,
       id: () => "t_a",
     });
     const unstarted = idleDecisions(queued.ledger.tasks, [], noon + 16 * 60 * 1000);
-    expect(unstarted).toEqual([expect.objectContaining({ action: "text", reason: "unstarted" })]);
+    expect(unstarted).toEqual([]);
   });
 });
 
-describe("idle nudges", () => {
-  it("texts once per quiet stretch instead of on every autopilot tick", () => {
-    const queued = addTasks(emptyLedger(), splitTasks("Set up a weekly harness check"), {
-      now: noon,
-      id: () => "t_a",
-    });
-    const first = idleDecisions(queued.ledger.tasks, [], noon + 16 * 60 * 1000);
-    expect(first).toEqual([expect.objectContaining({ action: "text", reason: "unstarted" })]);
-    const nudged = recordIdleNudges(queued.ledger, first, { now: noon + 16 * 60 * 1000 });
-    expect(nudged.tasks[0].lastActivityAt).toBe(queued.ledger.tasks[0].lastActivityAt);
-    // The next 20 s tick, and hours later, stay quiet.
-    expect(idleDecisions(nudged.tasks, [], noon + 16 * 60 * 1000 + 20_000)).toEqual([]);
-    expect(idleDecisions(nudged.tasks, [], noon + 6 * 60 * 60 * 1000)).toEqual([]);
-    // Survives a bridge restart.
-    const reloaded = parseLedger(JSON.parse(JSON.stringify(nudged)));
-    expect(idleDecisions(reloaded.tasks, [], noon + 6 * 60 * 60 * 1000)).toEqual([]);
-    // New activity starts a new stretch, which may earn one more text.
-    const active = {
-      ...nudged,
-      tasks: [
-        { ...nudged.tasks[0], lastActivityAt: new Date(noon + 7 * 60 * 60 * 1000).toISOString() },
-      ],
-    };
-    expect(idleDecisions(active.tasks, [], noon + 8 * 60 * 60 * 1000)).toEqual([
-      expect.objectContaining({ action: "text", reason: "unstarted" }),
-    ]);
-  });
-
-  it("does not repeat a stuck text for a running chat", () => {
-    const added = addTasks(emptyLedger(), splitTasks("Set up a weekly harness check"), {
-      now: noon,
-      id: () => "t_a",
-    });
-    const running = [thread({ status: "running", updatedAt: new Date(noon).toISOString() })];
-    const working = applySync(added.ledger, running, { now: noon }).ledger;
-    const stuck = idleDecisions(working.tasks, running, noon + 16 * 60 * 1000);
-    expect(stuck).toEqual([expect.objectContaining({ reason: "stuck" })]);
-    const nudged = recordIdleNudges(working, stuck, { now: noon + 16 * 60 * 1000 });
-    expect(idleDecisions(nudged.tasks, running, noon + 40 * 60 * 1000)).toEqual([]);
+describe("a chat that keeps waiting", () => {
+  it("is texted once and never again", () => {
+    const threads = [thread({ status: "waiting", pendingRequestCount: 1 })];
+    const first = ledgerTick({ ledger: emptyLedger(), threads, now: noon });
+    expect(first.waiting).toHaveLength(1);
+    const told = recordWaitingNotified(first.ledger, first.waiting, { now: noon });
+    for (const hours of [1, 3, 24]) {
+      const later = ledgerTick({ ledger: told, threads, now: noon + hours * 60 * 60 * 1000 });
+      expect(later.waiting).toEqual([]);
+      expect(Object.keys(later).sort()).toEqual(["events", "ledger", "resumes", "waiting"]);
+    }
   });
 });
 
@@ -526,7 +454,7 @@ describe("plain-language texts", () => {
     assertPlain(one, many);
   });
 
-  it("describes waiting items and idle nudges in plain words", () => {
+  it("describes waiting items in plain words", () => {
     const waiting = formatWaiting([
       {
         title: "Weekly harness check",
@@ -551,12 +479,7 @@ describe("plain-language texts", () => {
       { title: "Task tracking", status: "waiting_on_shawn", blockerNote: "Which list first?" },
     ]);
     expect(question).toBe("Task tracking needs you: Which list first?");
-    const idle = formatIdleNudge({
-      reason: "stuck",
-      task: { title: "Weekly harness check" },
-    });
-    expect(idle).toMatch(/gone quiet/i);
-    assertPlain(waiting, idle, RESUME_MESSAGE);
+    assertPlain(waiting, RESUME_MESSAGE);
   });
 
   it("answers a status ask with four plain parts, a live agent count, progress and leftovers", () => {
@@ -658,7 +581,7 @@ describe("titlesMatch and markDone", () => {
 });
 
 describe("ledgerTick", () => {
-  it("texts a hold-up immediately, never texts progress, and rolls up reminders", () => {
+  it("texts a hold-up immediately and never texts progress", () => {
     const added = addTasks(emptyLedger(), splitTasks("Set up a weekly harness check"), {
       now: noon,
       id: () => "t_a",
@@ -684,12 +607,5 @@ describe("ledgerTick", () => {
     });
     expect(waiting.waiting).toHaveLength(1);
     expect(waiting.waiting[0].blockerNote).toBeTruthy();
-
-    const duringQuiet = ledgerTick({
-      ledger: started.ledger,
-      threads: [thread({ status: "running", updatedAt: new Date(quiet).toISOString() })],
-      now: quiet,
-    });
-    expect(duringQuiet.reminders).toEqual([]);
   });
 });
