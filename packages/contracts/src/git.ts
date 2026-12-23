@@ -181,6 +181,8 @@ export const GitTakeOverWorkInput = Schema.Struct({
   projectId: ProjectId,
   from: ThreadId,
   threadId: ThreadId,
+  /** For a project that is a folder of repositories: the ones to take over, as owner/name. */
+  repositories: Schema.optionalKey(Schema.Array(TrimmedNonEmptyStringSchema)),
 });
 export type GitTakeOverWorkInput = typeof GitTakeOverWorkInput.Type;
 
@@ -193,6 +195,17 @@ export const GitTakeOverWorkResult = Schema.Union([
     branch: Schema.optionalKey(TrimmedNonEmptyStringSchema),
   }),
   Schema.Struct({ status: Schema.Literal("current"), commit: Schema.String }),
+  /** The answer for a folder of repositories: where each one continues, and which did not come. */
+  Schema.Struct({
+    status: Schema.Literal("folder"),
+    opened: Schema.Array(
+      Schema.Struct({
+        repository: TrimmedNonEmptyStringSchema,
+        path: TrimmedNonEmptyStringSchema,
+      }),
+    ),
+    stayed: Schema.Array(TrimmedNonEmptyStringSchema),
+  }),
   /** The other machine saved nothing, or this machine may not take it. The thread can still go on. */
   Schema.Struct({ status: Schema.Literal("missing") }),
   Schema.Struct({ status: Schema.Literal("skipped"), reason: Schema.String }),
