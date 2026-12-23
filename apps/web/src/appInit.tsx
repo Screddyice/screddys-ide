@@ -201,9 +201,10 @@ export function startAppServices(): AppRouter {
   if (isElectron) startElectronBrowserHost();
   startPreviewTitleRecording();
   startBrowserProfileReporting();
+  // First, so a shortcut someone binds to a page key wins over scrolling.
+  installPageKeyScrolling();
   installChatRouteCommands(router);
   installCommandPaletteCommands(router);
-  installPageKeyScrolling();
   registerOpenFavoriteEditorCommand();
   startThreadOverlayRetention(router);
   // Drafts promote as their server threads arrive, wherever the user is.
