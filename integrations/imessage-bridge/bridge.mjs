@@ -70,7 +70,6 @@ import { notifyHandler } from "./notify.mjs";
 import {
   RESUME_MESSAGE,
   addTasks,
-  formatIdleNudge,
   formatWaiting,
   isVagueNeed,
   needFromThread,
@@ -80,8 +79,6 @@ import {
   markDone,
   markStepFinished,
   openLedger,
-  recordIdleNudges,
-  recordReminders,
   recordResume,
   recordWaitingNotified,
 } from "./ledger.mjs";
@@ -943,7 +940,7 @@ export async function handle(context, incoming) {
   const result = replyFromRun(ran);
   if (backgroundStart && ran.code === 0 && result.threadId && runIdFromRun(ran.stdout)) {
     result.failure = undefined;
-    result.text = "Started. I’ll keep track of that work.";
+    result.text = "Started.";
   }
   if (result.threadId) {
     if (command.kind === "new" && !result.failure && context.ledger) {
@@ -1018,14 +1015,6 @@ async function trackLedger(context, chatGuid, list) {
   if (known.length) updates.push(formatWaiting(known));
   if (tick.waiting.length) {
     next = recordWaitingNotified(next, tick.waiting);
-  }
-  if (tick.reminders.length) {
-    updates.push(formatWaiting(tick.reminders, { reminder: true }));
-    next = recordReminders(next, tick.reminders);
-  }
-  if (tick.idleNudges.length) {
-    updates.push(tick.idleNudges.map((item) => formatIdleNudge(item)).join(" "));
-    next = recordIdleNudges(next, tick.idleNudges);
   }
   if (updates.length) {
     // Record before sending: a failed send must not turn into a retry every tick.
