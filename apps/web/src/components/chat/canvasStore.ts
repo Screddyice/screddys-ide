@@ -12,6 +12,8 @@ interface CanvasEdges {
 }
 
 export interface ChatCanvasMeasurements {
+  /** The canvas's top-left corner in the window. */
+  readonly origin: { readonly x: number; readonly y: number };
   readonly width: number;
   readonly height: number;
   readonly padding: number;
@@ -31,6 +33,7 @@ interface ChatCanvasStoreState {
 }
 
 const INITIAL_MEASUREMENTS: ChatCanvasMeasurements = {
+  origin: { x: 0, y: 0 },
   width: 0,
   height: 0,
   padding: 48,
@@ -46,6 +49,8 @@ const sameEdges = (a: CanvasEdges | null, b: CanvasEdges | null) =>
   (a !== null && b !== null && a.left === b.left && a.right === b.right && a.bottom === b.bottom);
 
 const sameMeasurements = (a: ChatCanvasMeasurements, b: ChatCanvasMeasurements) =>
+  a.origin.x === b.origin.x &&
+  a.origin.y === b.origin.y &&
   a.width === b.width &&
   a.height === b.height &&
   a.padding === b.padding &&
@@ -129,16 +134,26 @@ export function resolveChatCanvasModel({
             Math.min(detailsCardMeasured.fullContentHeight, preferredDetailsCard.height),
         }
       : null;
-  const layout = resolveChatCanvasLayout({
+  const layoutInput = {
     container,
-    preview,
     padding: measurements.padding,
     maxChatWidth: measurements.maxChatWidth,
     minChatWidth: measurements.minChatWidth,
     composerHeight: measurements.composerHeight,
     detailsCard,
     findBar,
-  });
+  };
+  const docked = resolveChatCanvasLayout({ ...layoutInput, preview });
+  const layout = preview?.floating
+    ? resolveChatCanvasLayout({ ...layoutInput, preview: null })
+    : docked;
+  const previewDock = docked.frame
+    ? {
+        ...docked.frame,
+        x: docked.frame.x + measurements.origin.x,
+        y: docked.frame.y + measurements.origin.y,
+      }
+    : null;
   const detailsCardPlacement = resolveThreadDetailsCardLayout({
     container,
     lane,
@@ -151,6 +166,7 @@ export function resolveChatCanvasModel({
     container,
     lane,
     layout,
+    previewDock,
     detailsCardTopInset,
     preferredDetailsCard,
     detailsCardPlacement,

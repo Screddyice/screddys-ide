@@ -6,6 +6,8 @@ Choosing a project follows the `projects` folder. The main folders under it are 
 
 The chat title bar adapts to a narrow window. **Split screen** first shrinks to its icon, then the light/dark switch and the hide-toolbar eye move into a **…** menu, and at phone width Split screen joins them and the project name shrinks to its icon. Everything in the menu works the same as the button it replaces, and the thread details, terminal and right panel buttons always stay visible.
 
+The floating browser and device windows go anywhere in the Screddy window. Point at the dot in the window's top-right corner and drag. Let go near the chat's bottom-right corner and the window snaps back into place there; drag it away again whenever you like.
+
 ## Download for Apple Silicon
 
 Get the DMG or ZIP from [Screddy Releases](https://github.com/Screddyice/screddys-ide/releases/latest). Download new versions from the same page.

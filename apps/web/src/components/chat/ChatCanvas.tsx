@@ -51,6 +51,7 @@ export function ChatCanvas({
                 bottom: findBarBounds ? findBarBounds.bottom - canvasBounds.top : 0,
               }
             : null,
+        origin: { x: canvasBounds.left, y: canvasBounds.top },
         width: element.clientWidth,
         height: element.clientHeight,
         padding: Number.parseFloat(styles.paddingLeft),
@@ -87,6 +88,7 @@ export function ChatCanvas({
     lane: model.lane,
     layout: model.layout,
     previewKey: preview?.key ?? null,
+    previewDock: model.previewDock,
     registerTimeline,
     measureDetailsCard: store.getState().measureDetailsCard,
     detailsCardTopInset: model.detailsCardTopInset,
