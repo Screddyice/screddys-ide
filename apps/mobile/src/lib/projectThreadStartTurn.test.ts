@@ -68,5 +68,8 @@ describe("project thread title", () => {
     expect(relaunched.titleSeed).toBe(title);
     expect(relaunched.message.text).toBe(wire.text);
     expect(relaunched.message.attachments).toEqual(uploadedAttachments);
+    const continued = buildProjectThreadStartTurnInput({ ...spec, threadTitle: "My title" });
+    expect(continued.bootstrap.createThread.title).toBe("My title");
+    expect(continued).not.toHaveProperty("titleSeed");
   });
 });

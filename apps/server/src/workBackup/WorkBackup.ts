@@ -365,7 +365,7 @@ export const make = Effect.gen(function* () {
         const tree = (yield* run(["rev-parse", `${commit}^{tree}`])).stdout.trim();
         if (tree === here.tree) shared = commit;
       }
-      if (shared === null) return diverged("This checkout changed after the work left it.");
+      if (shared === null) return diverged("Its files also changed while the work was elsewhere.");
       const forward = yield* run(["merge-base", "--is-ancestor", here.base, incoming.base], {
         allowNonZeroExit: true,
       });
