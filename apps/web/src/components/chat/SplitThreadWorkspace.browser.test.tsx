@@ -772,29 +772,21 @@ async function dragPaneHandle(handle: Element, to: { x: number; y: number }, rel
   });
 }
 
-// Slow CI machines draw the 260 ms pane animation over more than a second, the default poll limit.
-const LAYOUT_TRANSITION_TIMEOUT_MS = 5_000;
-
-/** Layout changes run inside a view transition whose overlay swallows hit testing until it ends. */
-async function settleLayoutTransition() {
-  await expect
-    .poll(() => document.getAnimations().filter((a) => a.playState === "running").length, {
-      timeout: LAYOUT_TRANSITION_TIMEOUT_MS,
-    })
-    .toBe(0);
-  // The overlay can outlive the animations it reports, so also wait until hit testing reaches the page.
-  await expect
-    .poll(
-      () => {
-        const pane = document.querySelector<HTMLElement>("[data-split-layout-pane]");
-        if (!pane) return true;
-        const box = pane.getBoundingClientRect();
-        const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
-        return hit !== null && pane.contains(hit);
-      },
-      { timeout: LAYOUT_TRANSITION_TIMEOUT_MS },
-    )
-    .toBe(true);
+/** Waits for each layout change's own view transition to end, however slow the machine is. */
+function trackLayoutTransitions(layout: HTMLElement) {
+  const start = vi.spyOn(
+    layout as HTMLElement & { startViewTransition: (update: () => void) => ViewTransition },
+    "startViewTransition",
+  );
+  let settled = 0;
+  return {
+    settleNext: async () => {
+      expect(start.mock.results).toHaveLength(settled + 1);
+      await start.mock.results[settled]!.value.finished;
+      settled += 1;
+    },
+    [Symbol.dispose]: () => start.mockRestore(),
+  };
 }
 
 async function renderBuildAndReview() {
@@ -822,6 +814,7 @@ it("stacks two panes by dragging a pane to the top or bottom edge and back to si
   await using view = await renderBuildAndReview();
   const { screen, pane } = view;
   const layout = document.querySelector<HTMLElement>("[data-split-layout-active]")!;
+  using transitions = trackLayoutTransitions(layout);
   const build = pane("Build");
   const review = pane("Review");
   const grip = screen.getByRole("button", { name: "Move pane 2", exact: true }).element();
@@ -837,10 +830,8 @@ it("stacks two panes by dragging a pane to the top or bottom edge and back to si
     { x: rect(build).left + rect(build).width / 2, y: rect(build).top + rect(build).height / 2 },
     true,
   );
-  await expect
-    .poll(() => rect(review).left < rect(build).left, { timeout: LAYOUT_TRANSITION_TIMEOUT_MS })
-    .toBe(true);
-  await settleLayoutTransition();
+  await transitions.settleNext();
+  expect(rect(review).left).toBeLessThan(rect(build).left);
   expect(layout.dataset.splitOrientation).toBe("columns");
 
   // Hovering the bottom edge highlights that drop zone only.
@@ -869,10 +860,8 @@ it("stacks two panes by dragging a pane to the top or bottom edge and back to si
     bottomPoint,
     true,
   );
-  await expect
-    .poll(() => layout.dataset.splitOrientation, { timeout: LAYOUT_TRANSITION_TIMEOUT_MS })
-    .toBe("rows");
-  await settleLayoutTransition();
+  await transitions.settleNext();
+  expect(layout.dataset.splitOrientation).toBe("rows");
   expect(window.localStorage.getItem(orientationStorageKey)).toBe('"rows"');
   expect(rect(review).top).toBeGreaterThanOrEqual(rect(build).bottom - 1);
   expect(rect(review).width).toBeCloseTo(rect(build).width, 0);
@@ -921,12 +910,7 @@ it("stacks two panes by dragging a pane to the top or bottom edge and back to si
     { x: rect(build).left + rect(build).width / 2, y: rect(build).top + 24 },
     true,
   );
-  await expect
-    .poll(() => rect(review).top >= rect(build).bottom - 1, {
-      timeout: LAYOUT_TRANSITION_TIMEOUT_MS,
-    })
-    .toBe(false);
-  await settleLayoutTransition();
+  await transitions.settleNext();
   expect(layout.dataset.splitOrientation).toBe("rows");
   expect(rect(review).bottom).toBeLessThanOrEqual(rect(build).top + 1);
 
@@ -936,9 +920,8 @@ it("stacks two panes by dragging a pane to the top or bottom edge and back to si
     { x: rect(build).right - 24, y: rect(build).top + rect(build).height / 2 },
     true,
   );
-  await expect
-    .poll(() => layout.dataset.splitOrientation, { timeout: LAYOUT_TRANSITION_TIMEOUT_MS })
-    .toBe("columns");
+  await transitions.settleNext();
+  expect(layout.dataset.splitOrientation).toBe("columns");
   expect(window.localStorage.getItem(orientationStorageKey)).toBe('"columns"');
   expect(rect(review).left).toBeGreaterThanOrEqual(rect(build).right - 1);
   expect(rect(review).top).toBeCloseTo(rect(build).top, 0);
