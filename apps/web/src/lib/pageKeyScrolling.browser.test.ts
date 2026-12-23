@@ -51,6 +51,18 @@ describe("page keys", () => {
     expect(page.find("content").scrollTop).toBe(0);
   });
 
+  it("stay with the clicked area after its clicked row is gone", () => {
+    using page = mount(
+      scroller("side", '<div><p id="row">Row</p></div>') + main(scroller("content")),
+    );
+    const row = page.find("row");
+    row.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    row.parentElement!.remove();
+    page.find("side").scrollTop = 5000;
+    // The side area is at its end, so only the main page could take this key.
+    expect(press("PageDown")).toBe(false);
+  });
+
   it("chain out of a finished inner area unless it contains its scrolling", () => {
     using page = mount(
       main(
