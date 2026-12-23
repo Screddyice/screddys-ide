@@ -595,6 +595,9 @@ export function EnvironmentProviderSettings({
   const [selectedInstanceId, setSelectedInstanceId] = useState<ProviderInstanceId | null>(
     targetInstanceId ?? null,
   );
+  const [quickSignInInstanceId, setQuickSignInInstanceId] = useState<ProviderInstanceId | null>(
+    null,
+  );
   const [updatingProviderInstanceIds, setUpdatingProviderInstanceIds] = useState<
     ReadonlySet<ProviderInstanceId>
   >(() => new Set());
@@ -848,11 +851,16 @@ export function EnvironmentProviderSettings({
   );
 
   const deleteInstance = useStableCallback(
-    async (instanceId: ProviderInstanceId, instance: ProviderInstanceConfig) => {
-      const confirmed = await confirmProviderInstanceRemoval(
-        `Remove the ${providerInstanceName(instance)} provider instance?`,
-      );
-      if (!confirmed) return;
+    async (
+      instanceId: ProviderInstanceId,
+      instance: ProviderInstanceConfig,
+      isDefault: boolean,
+    ) => {
+      // A built-in slot that is on by default stays listed once its settings are gone, so turn it off.
+      if (isDefault && resolveProviderInstanceEnabled({ driver: instance.driver })) {
+        updateInstance(instanceId, instance, { driver: instance.driver, enabled: false });
+        return;
+      }
       const updateResult = await persistProviderInstance({
         operation: "remove",
         instanceId,
@@ -910,6 +918,21 @@ export function EnvironmentProviderSettings({
     }
   });
 
+  const signIn = useStableCallback(
+    (instanceId: ProviderInstanceId, instance: ProviderInstanceConfig) => {
+      setSelectedInstanceId(instanceId);
+      setQuickSignInInstanceId(instanceId);
+      if (!resolveProviderInstanceEnabled(instance)) {
+        void persistInstance(instanceId, { ...instance, enabled: true });
+      }
+    },
+  );
+
+  const selectInstance = useStableCallback((instanceId: ProviderInstanceId) => {
+    setSelectedInstanceId(instanceId);
+    if (instanceId !== quickSignInInstanceId) setQuickSignInInstanceId(null);
+  });
+
   const writeProjectOverride = useStableCallback(
     (instanceId: ProviderInstanceId, next: boolean | undefined) => {
       updateSettings({
@@ -935,7 +958,9 @@ export function EnvironmentProviderSettings({
     writeProjectOverride,
     updateModelPreferences: stableUpdateModelPreferences,
     toggleModelFavorite: stableToggleModelFavorite,
-    selectInstance: setSelectedInstanceId,
+    selectInstance,
+    signIn,
+    finishQuickSignIn: () => setQuickSignInInstanceId(null),
   };
   // resolveModelPreferences falls back to a fresh `[]`; keep it stable for the rows.
   const favorites = settings.favorites.length > 0 ? settings.favorites : NO_FAVORITES;
@@ -979,6 +1004,7 @@ export function EnvironmentProviderSettings({
         }
         modelPreferences={settings.providerModelPreferences?.[row.instanceId]}
         favorites={favorites}
+        autoStartSignIn={mode === "editor" && quickSignInInstanceId === row.instanceId}
         actions={actions}
       />
     );
@@ -1238,6 +1264,7 @@ interface ProviderInstanceRowActions {
   readonly deleteInstance: (
     instanceId: ProviderInstanceId,
     instance: ProviderInstanceConfig,
+    isDefault: boolean,
   ) => Promise<void>;
   readonly resetDefaultInstance: (driverKind: ProviderDriverKind) => Promise<void>;
   readonly writeProjectOverride: (
@@ -1247,6 +1274,8 @@ interface ProviderInstanceRowActions {
   readonly updateModelPreferences: ReturnType<typeof useUpdateEnvironmentModelPreferences>;
   readonly toggleModelFavorite: ReturnType<typeof useToggleEnvironmentModelFavorite>;
   readonly selectInstance: (instanceId: ProviderInstanceId) => void;
+  readonly signIn: (instanceId: ProviderInstanceId, instance: ProviderInstanceConfig) => void;
+  readonly finishQuickSignIn: () => void;
 }
 
 const NO_MODELS: ReadonlyArray<string> = [];
@@ -1271,6 +1300,7 @@ function ProviderInstanceRow({
   projectOverrideEffectiveEnabled,
   modelPreferences,
   favorites,
+  autoStartSignIn,
   actions,
 }: {
   readonly environmentId: EnvironmentId;
@@ -1293,6 +1323,7 @@ function ProviderInstanceRow({
     | { readonly hiddenModels: ReadonlyArray<string>; readonly modelOrder: ReadonlyArray<string> }
     | undefined;
   readonly favorites: UnifiedSettings["favorites"];
+  readonly autoStartSignIn: boolean;
   readonly actions: ProviderInstanceRowActions;
 }) {
   const allProjects = useProjects();
@@ -1331,6 +1362,20 @@ function ProviderInstanceRow({
     Boolean(liveProvider.compatibilityAdvisory?.message) &&
     Boolean(recommendedVersion) &&
     liveProvider.versionAdvisory?.canInstallVersion === true;
+  const usesInAppSignIn =
+    !readOnly &&
+    liveProvider !== undefined &&
+    driver !== "antigravity" &&
+    codexSetupMode !== "managed" &&
+    (liveProvider.setup?.canAuthenticate === true ||
+      (liveProvider.driver === "acpRegistry" && liveProvider.installed));
+  // Running providers must report being signed out. A switched-off one is switched on first,
+  // except agents, whose sign-in methods are only known once they run.
+  const canQuickSignIn =
+    usesInAppSignIn &&
+    (liveProvider.enabled
+      ? liveProvider.installed && liveProvider.auth.status === "unauthenticated"
+      : liveProvider.driver !== "acpRegistry");
 
   return (
     <ProviderInstanceCard
@@ -1394,11 +1439,7 @@ function ProviderInstanceRow({
               })
             }
           />
-        ) : mode === "editor" &&
-          !readOnly &&
-          liveProvider &&
-          (liveProvider.setup?.canAuthenticate ||
-            (liveProvider.driver === "acpRegistry" && liveProvider.installed)) ? (
+        ) : mode === "editor" && usesInAppSignIn ? (
           <ProviderAuthenticationSection
             key={`${environmentId}:${instanceId}`}
             environmentId={environmentId}
@@ -1406,6 +1447,8 @@ function ProviderInstanceRow({
             instanceId={instanceId}
             provider={liveProvider}
             readOnly={readOnly}
+            autoStart={autoStartSignIn}
+            onAutoStartHandled={actions.finishQuickSignIn}
           />
         ) : mode === "editor" &&
           !readOnly &&
@@ -1419,9 +1462,21 @@ function ProviderInstanceRow({
       }
       onUpdate={(next) => actions.updateInstance(instanceId, instance, next)}
       onDelete={
-        mode === "editor" && !isDefault
-          ? () => actions.deleteInstance(instanceId, instance)
+        mode === "list"
+          ? readOnly
+            ? undefined
+            : () => actions.deleteInstance(instanceId, instance, isDefault)
+          : !isDefault
+            ? () => actions.deleteInstance(instanceId, instance, false)
+            : undefined
+      }
+      deleteHint={
+        isDefault && resolveProviderInstanceEnabled({ driver })
+          ? "Turn off and clear settings"
           : undefined
+      }
+      onSignIn={
+        mode === "list" && canQuickSignIn ? () => actions.signIn(instanceId, instance) : undefined
       }
       headerAction={
         mode === "editor" && isDefault && isDirty ? (
