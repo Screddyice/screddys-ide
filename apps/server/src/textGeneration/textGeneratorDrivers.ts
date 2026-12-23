@@ -1,4 +1,5 @@
 import type { TextGeneratorKind, TextGeneratorModel } from "@t3tools/contracts";
+import { toJsonSchemaObject } from "@t3tools/provider-core/server/textGenerationUtils";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
@@ -19,8 +20,18 @@ export interface TextGeneratorConnection {
 /** Why a model API call failed, worded for the person who configured it. */
 export class TextGeneratorRequestError extends Schema.TaggedError<TextGeneratorRequestError>()(
   "TextGeneratorRequestError",
-  { detail: Schema.String, cause: Schema.optional(Schema.Defect()) },
+  {
+    detail: Schema.String,
+    cause: Schema.optional(Schema.Defect()),
+    status: Schema.optional(Schema.Number),
+  },
 ) {}
+
+/** The operation schema an OpenAI-compatible endpoint should return, when the caller has one. */
+export interface TextGeneratorOutputFormat {
+  readonly name: string;
+  readonly schema: Schema.Top;
+}
 
 export interface TextGeneratorDriver {
   readonly kind: TextGeneratorKind;
@@ -28,6 +39,7 @@ export interface TextGeneratorDriver {
     connection: TextGeneratorConnection,
     model: string,
     prompt: string,
+    format?: TextGeneratorOutputFormat,
   ) => Effect.Effect<string, TextGeneratorRequestError, HttpClient.HttpClient>;
   readonly listModels: (
     connection: TextGeneratorConnection,
@@ -89,6 +101,7 @@ const sendJson = Effect.fn("TextGenerator.sendJson")(function* <S extends Schema
     );
     return yield* new TextGeneratorRequestError({
       detail: describeStatus(label, response.status, message),
+      status: response.status,
     });
   }
   return yield* Schema.decodeUnknownEffect(schema)(body).pipe(
@@ -135,29 +148,90 @@ const OpenAIModelList = Schema.Struct({
   data: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.optional(Schema.String) })),
 });
 
+const readChatText = (
+  label: string,
+  completion: {
+    readonly choices: ReadonlyArray<{
+      readonly finish_reason: string | null;
+      readonly message: { readonly content: string | null };
+    }>;
+  },
+) => {
+  const choice = completion.choices[0];
+  const text = choice?.message.content?.trim();
+  if (choice?.finish_reason === "length") {
+    return Effect.fail(
+      new TextGeneratorRequestError({ detail: `${label} reached its output limit.` }),
+    );
+  }
+  return text
+    ? Effect.succeed(text)
+    : Effect.fail(new TextGeneratorRequestError({ detail: `${label} returned no text.` }));
+};
+
+interface OpenAIJsonSchemaFormat {
+  readonly type: "json_schema";
+  readonly json_schema: {
+    readonly name: string;
+    readonly strict: true;
+    readonly schema: unknown;
+  };
+}
+
+const jsonSchemaFormat = (label: string, format: TextGeneratorOutputFormat) =>
+  Effect.try({
+    try: (): OpenAIJsonSchemaFormat => ({
+      type: "json_schema",
+      json_schema: {
+        name: format.name,
+        strict: true,
+        schema: toJsonSchemaObject(format.schema),
+      },
+    }),
+    catch: (cause) =>
+      new TextGeneratorRequestError({
+        detail: `${label} couldn't describe the structured reply.`,
+        cause,
+      }),
+  });
+
+// 422, or a 400 that names response_format, means this endpoint cannot do json_schema.
+const responseFormatRejected = (error: TextGeneratorRequestError) => {
+  if (error.status !== 400 && error.status !== 422) return false;
+  if (error.status === 422) return true;
+  const detail = error.detail.toLowerCase();
+  return (
+    detail.includes("response_format") ||
+    detail.includes("response format") ||
+    detail.includes("json_schema")
+  );
+};
+
 const openAICompatible: TextGeneratorDriver = {
   kind: "openaiCompatible",
-  generate: (connection, model, prompt) => {
+  generate: (connection, model, prompt, format) => {
     const { label } = connection;
-    let request = HttpClientRequest.post(endpoint(connection, "/chat/completions")).pipe(
-      HttpClientRequest.bodyJsonUnsafe({ model, messages: [{ role: "user", content: prompt }] }),
-    );
-    if (connection.apiKey) request = HttpClientRequest.bearerToken(request, connection.apiKey);
-    return sendJson(label, request, ChatCompletion).pipe(
-      Effect.flatMap((completion) => {
-        const choice = completion.choices[0];
-        const text = choice?.message.content?.trim();
-        if (choice?.finish_reason === "length") {
-          return Effect.fail(
-            new TextGeneratorRequestError({ detail: `${label} reached its output limit.` }),
-          );
-        }
-        return text
-          ? Effect.succeed(text)
-          : Effect.fail(new TextGeneratorRequestError({ detail: `${label} returned no text.` }));
-      }),
-      withTimeout(label, GENERATE_TIMEOUT),
-    );
+    const complete = (responseFormat?: OpenAIJsonSchemaFormat) => {
+      let request = HttpClientRequest.post(endpoint(connection, "/chat/completions")).pipe(
+        HttpClientRequest.bodyJsonUnsafe({
+          model,
+          messages: [{ role: "user", content: prompt }],
+          ...(responseFormat ? { response_format: responseFormat } : {}),
+        }),
+      );
+      if (connection.apiKey) request = HttpClientRequest.bearerToken(request, connection.apiKey);
+      return sendJson(label, request, ChatCompletion).pipe(
+        Effect.flatMap((completion) => readChatText(label, completion)),
+      );
+    };
+    const attempt = format
+      ? jsonSchemaFormat(label, format).pipe(
+          Effect.flatMap((responseFormat) =>
+            complete(responseFormat).pipe(Effect.catchIf(responseFormatRejected, () => complete())),
+          ),
+        )
+      : complete();
+    return attempt.pipe(withTimeout(label, GENERATE_TIMEOUT));
   },
   listModels: (connection) => {
     const { label } = connection;

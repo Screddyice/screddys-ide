@@ -5,7 +5,9 @@ import { managedCapabilityDenial } from "@t3tools/contracts";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
 import { Button } from "../ui/button";
+import { DraftInput } from "../ui/draft-input";
 import { Switch } from "../ui/switch";
+import { formatExcludedNames, parseExcludedNames, parseNames } from "./crossMachineNames";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { searchableSetting } from "./settingsSearch";
@@ -25,6 +27,7 @@ export function LabsSettingsPanel() {
         <PromptSuggestionsRow />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
+        <WorkBackupRow />
       </SettingsSection>
     </SettingsPageContainer>
   );
@@ -260,5 +263,66 @@ function FastWorktreeCheckoutRow() {
         />
       }
     />
+  );
+}
+
+function WorkBackupRow() {
+  const { scope, connectedEnvironments } = useSettingsScope();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  if (
+    scope.kind === "project" ||
+    scope.kind === "checkout" ||
+    connectedEnvironments.length === 0 ||
+    connectedEnvironments.some(
+      (environment) => environment.serverConfig?.environment.capabilities.workBackup !== true,
+    )
+  )
+    return null;
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("work-backup")}
+      settingKeys={["workBackup"]}
+      description="After each turn, save unfinished work to a hidden ref in its own private GitHub repository for your other machines. Files that usually hold secrets stay here."
+      control={
+        <ScopedSwitch
+          settingKeys={["workBackup"]}
+          checked={settings.workBackup}
+          onCheckedChange={(checked) => updateSettings({ workBackup: Boolean(checked) })}
+          aria-label="Back up unfinished work"
+        />
+      }
+    >
+      {settings.workBackup ? (
+        <div className="mt-2 mb-2 grid gap-3 border-l-2 border-border/60 ps-3 sm:grid-cols-2">
+          <label className="grid gap-1 text-xs text-muted-foreground">
+            GitHub accounts allowed, separated by commas
+            <DraftInput
+              value={settings.crossMachineOwners.join(", ")}
+              onCommit={(text) => updateSettings({ crossMachineOwners: parseNames(text) })}
+              autoCapitalize="none"
+              spellCheck={false}
+            />
+          </label>
+          <label className="grid gap-1 text-xs text-muted-foreground">
+            Names that never leave this machine, or none
+            <DraftInput
+              value={formatExcludedNames(settings.crossMachineExcluded)}
+              onCommit={(text) =>
+                updateSettings({ crossMachineExcluded: parseExcludedNames(text) })
+              }
+              autoCapitalize="none"
+              spellCheck={false}
+            />
+          </label>
+          {settings.crossMachineOwners.length === 0 || settings.crossMachineExcluded === null ? (
+            <p role="status" className="text-xs text-warning-foreground sm:col-span-2">
+              Nothing is backed up until both boxes are filled in.
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+    </SettingsRow>
   );
 }

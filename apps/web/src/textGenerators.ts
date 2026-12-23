@@ -28,12 +28,24 @@ import { formatEnvironmentQueryError } from "./state/query";
 import { serverEnvironment } from "./state/server";
 
 export interface TextGeneratorPreset {
-  readonly id: "openai" | "openrouter" | "anthropic" | "custom";
+  readonly id: "openai" | "openrouter" | "anthropic" | "grok-proxy" | "custom";
   readonly label: string;
   readonly kind: TextGeneratorKind;
   /** Empty for a custom server, whose URL the user enters. */
   readonly baseUrl: string;
+  /** Selected for text generation when a new generator's model list includes it. */
+  readonly defaultModel?: string;
+  /** Local and custom endpoints accept a request with no key. */
+  readonly apiKeyOptional?: boolean;
+  /** The base URL is part of setup, for a tunnel or another host. */
+  readonly editableBaseUrl?: boolean;
 }
+
+/** Local grok-proxy. The non-reasoning model stays inside the 12s follow-up draft timeout. */
+export const GROK_PROXY_TEXT_GENERATOR = {
+  baseUrl: "http://127.0.0.1:18656/v1",
+  model: "grok-4.20-0309-non-reasoning",
+} as const;
 
 export const TEXT_GENERATOR_PRESETS: ReadonlyArray<TextGeneratorPreset> = [
   { id: "openai", label: "OpenAI", kind: "openaiCompatible", baseUrl: "https://api.openai.com/v1" },
@@ -49,8 +61,33 @@ export const TEXT_GENERATOR_PRESETS: ReadonlyArray<TextGeneratorPreset> = [
     kind: "anthropic",
     baseUrl: "https://api.anthropic.com/v1",
   },
-  { id: "custom", label: "Custom (OpenAI-compatible)", kind: "openaiCompatible", baseUrl: "" },
+  {
+    id: "grok-proxy",
+    label: "Grok proxy",
+    kind: "openaiCompatible",
+    baseUrl: GROK_PROXY_TEXT_GENERATOR.baseUrl,
+    defaultModel: GROK_PROXY_TEXT_GENERATOR.model,
+    apiKeyOptional: true,
+    editableBaseUrl: true,
+  },
+  {
+    id: "custom",
+    label: "Custom (OpenAI-compatible)",
+    kind: "openaiCompatible",
+    baseUrl: "",
+    apiKeyOptional: true,
+    editableBaseUrl: true,
+  },
 ];
+
+export function defaultTextGeneratorModel(
+  preset: Pick<TextGeneratorPreset, "defaultModel">,
+  models: ReadonlyArray<{ readonly id: string }>,
+): string | null {
+  const model = preset.defaultModel;
+  if (model === undefined || !models.some((entry) => entry.id === model)) return null;
+  return model;
+}
 
 export function textGeneratorDisplayName(config: TextGeneratorConfig): string {
   if (config.label) return config.label;
