@@ -599,6 +599,32 @@ describe("autopilot texts", () => {
       "Billing page: Deploy it now?",
     ]);
   });
+
+  it("asks the real question when one run waits twice, and never sends an empty wait text", async () => {
+    const bridge = autopilot(["ASK Which currency?", "ASK Round up or down?"]);
+    await bridge.check();
+    await bridge.check({ status: "waiting" });
+    await bridge.check({ status: "running" });
+    await bridge.check({ status: "waiting" });
+    await bridge.check();
+    expect(bridge.texts).toEqual(["Billing page: Which currency?", "Round up or down?"]);
+    expect(bridge.notes).toHaveLength(2);
+  });
+
+  it("still says a chat needs you when the assistant cannot read it", async () => {
+    const bridge = autopilot([{ fails: true }]);
+    await bridge.check();
+    await bridge.check({ status: "waiting" });
+    await bridge.check();
+    expect(bridge.texts).toEqual(["Billing page needs you."]);
+  });
+
+  it("says a run failed when the assistant cannot read that either", async () => {
+    const bridge = autopilot([{ fails: true }]);
+    await bridge.check();
+    await bridge.check({ status: "failed" });
+    expect(bridge.texts).toEqual(["Billing page failed its last run."]);
+  });
 });
 
 it("keeps the last topic across a restart", () => {
