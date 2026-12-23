@@ -1,3 +1,4 @@
+import { carryConversation } from "./state/deviceRouting.ts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { ComposerContextId, GuestMessageId, ScheduledTaskId } from "@t3tools/contracts";
@@ -232,5 +233,15 @@ describe("resolveUserMessagePresentation", () => {
         scheduledTaskId: "task:daily-audit",
       });
     }
+  });
+
+  it("shows only the user's words when a thread changed machines", () => {
+    const text = carryConversation({
+      messages: [{ role: "assistant", text: "earlier reply", streaming: false }],
+      request: "keep going",
+      files: true,
+      returning: false,
+    })!;
+    expect(resolveUserMessagePresentation({ role: "user", text }).text).toBe("keep going");
   });
 });

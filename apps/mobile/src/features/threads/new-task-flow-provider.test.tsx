@@ -32,7 +32,9 @@ const mocks = vi.hoisted(() => ({
   retargetDraft: vi.fn(),
   writeSettings: vi.fn(),
   writeText: vi.fn(),
+  machine: vi.fn(),
 }));
+vi.mock("../../state/use-machine-switch", () => ({ useThreadMachine: mocks.machine }));
 vi.mock("../../state/atom-registry", () => ({
   appAtomRegistry: {
     get: (atom: Atom.Atom<unknown>) => mocks.registry().get(atom),
@@ -131,6 +133,7 @@ function setup() {
   mocks.registry.mockReturnValue(registry);
   const projects = [project("one", "a"), project("one", "b"), project("two", "b")];
   mocks.projects.mockReturnValue(projects);
+  mocks.machine.mockReturnValue({ move: null, lookForMac: () => {} });
   mocks.presentation.mockReturnValue({
     isReady: true,
     presentation: { connection: { phase: "connected", error: null } },
@@ -361,4 +364,42 @@ it("uses cached repository capability and branch defaults while offline", async 
   await screen.render(true);
   expect(screen.current.draftKey).toBe(draftKey);
   expect(screen.current.selectedBranchName).toBe("main");
+});
+
+it("starts a new thread on the reachable machine until the user picks one", async () => {
+  using screen = setup();
+  // The Mac ("one") is away, so its project "b" continues on "two".
+  mocks.machine.mockImplementation((selected: EnvironmentProject | null) => ({
+    move: selected === screen.projects[1] ? { target: screen.projects[2] } : null,
+    lookForMac: () => {},
+  }));
+  await screen.render(true);
+  act(() => screen.current.setPrompt("keep this draft"));
+  await act(async () => screen.current.setProject(screen.projects[1]!));
+  expect(screen.current.selectedProject).toEqual(screen.projects[2]);
+  expect(screen.current.prompt).toBe("keep this draft");
+
+  await act(async () => screen.current.switchEnvironment(EnvironmentId.make("one")));
+  expect(screen.current.selectedProject).toEqual(screen.projects[1]);
+});
+
+it("goes back to the Mac only while the draft is empty", async () => {
+  using screen = setup();
+  const lookForMac = vi.fn();
+  const back = { target: screen.projects[1], label: "Mac" };
+  let macIsBack = false;
+  mocks.machine.mockImplementation((selected: EnvironmentProject | null) => ({
+    move: macIsBack && selected === screen.projects[2] ? back : null,
+    lookForMac,
+  }));
+  await screen.render(true);
+  await act(async () => screen.current.setProject(screen.projects[2]!));
+  expect(lookForMac).toHaveBeenCalled();
+  act(() => screen.current.setPrompt("half a sentence"));
+  macIsBack = true;
+  await screen.render(true);
+  expect(screen.current.selectedProject).toEqual(screen.projects[2]);
+
+  await act(async () => screen.current.setPrompt(""));
+  expect(screen.current.selectedProject).toEqual(screen.projects[1]);
 });

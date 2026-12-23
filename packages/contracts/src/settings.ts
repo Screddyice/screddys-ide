@@ -1441,6 +1441,16 @@ export const ServerSettings = Schema.Struct({
   worktreesDirectory: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** macOS only, Labs beta: clone new worktrees from a cached checkout instead of writing every file. */
   fastWorktreeCheckout: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Labs beta: after each turn, save unfinished work to a hidden ref in the repository's remote. */
+  workBackup: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** GitHub owners whose work may leave this machine. */
+  crossMachineOwners: Schema.Array(TrimmedNonEmptyString).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
+  /** Names whose work never leaves this machine. Null means undecided, which lets nothing leave. */
+  crossMachineExcluded: Schema.NullOr(Schema.Array(TrimmedNonEmptyString)).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
   /** Server-maintained history keeps old worktrees eligible for cleanup and review diffs. */
   previousWorktreesDirectories: Schema.Array(TrimmedString).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
@@ -1918,6 +1928,9 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   worktreesDirectory: Schema.optionalKey(TrimmedString),
   fastWorktreeCheckout: Schema.optionalKey(Schema.Boolean),
+  workBackup: Schema.optionalKey(Schema.Boolean),
+  crossMachineOwners: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
+  crossMachineExcluded: Schema.optionalKey(Schema.NullOr(Schema.Array(TrimmedNonEmptyString))),
   responseStreamingMode: Schema.optionalKey(ResponseStreamingMode),
   enableProviderUpdateChecks: Schema.optionalKey(Schema.Boolean),
   autoInstallProviderUpdates: Schema.optionalKey(Schema.Boolean),

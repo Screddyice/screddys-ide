@@ -1,3 +1,4 @@
+import { useThreadMachine } from "../../state/use-machine-switch";
 import * as Dialog from "../../components/ui/Dialog";
 import { useRememberThreadProject } from "./useRememberThreadProject";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
@@ -374,7 +375,22 @@ function ThreadRouteContent(
   const selectedThreadDetail = Option.getOrNull(selectedThreadDetailState.data);
   const { selectedThreadCwd } = useSelectedThreadWorktree();
   const startSideChat = useStartSideChat();
-  const composer = useThreadComposerState({ startSideChat });
+  const navigation = useNavigation();
+  const machine = useThreadMachine(selectedThreadProject, selectedThread);
+  const composer = useThreadComposerState({
+    startSideChat,
+    machine,
+    onMoved: ({ environmentId, threadId }) => {
+      // The user may have left this thread while its work was moving.
+      if (!navigation.isFocused()) return;
+      navigation.dispatch(
+        StackActions.replace("Thread", {
+          environmentId: String(environmentId),
+          threadId: String(threadId),
+        }),
+      );
+    },
+  });
   const gitState = useSelectedThreadGitState();
   const gitActions = useSelectedThreadGitActions();
   const requests = useSelectedThreadRequests();
@@ -425,7 +441,6 @@ function ThreadRouteContent(
       },
     };
   })();
-  const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
   const openPullRequest = useOpenPullRequest();
   const mergeBack = useAtomCommand(threadEnvironment.mergeBack, "merge thread back");
@@ -974,6 +989,8 @@ function ThreadRouteContent(
             )
           }
           canOperateThread={canOperateThread}
+          machine={machine.control}
+          movingMachine={composer.isMoving}
           selectedThread={selectedThreadWithDraftSettings ?? selectedThread}
           selectedThreadDetailRef={selectedThreadDetailRef}
           contentPresentation={contentPresentation}

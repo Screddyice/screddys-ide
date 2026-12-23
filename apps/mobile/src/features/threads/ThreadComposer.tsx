@@ -1,3 +1,5 @@
+import { MachineMenu } from "./MachineMenu";
+import type { MachineSwitchControl } from "../../state/use-machine-switch";
 import { useSidebarWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
@@ -205,6 +207,8 @@ function useCompactComposerEditor(text: ScaledTextRole, value: string) {
 
 export interface ThreadComposerProps {
   readonly isDraft?: boolean;
+  readonly machine: MachineSwitchControl | null;
+  readonly movingMachine: boolean;
   readonly canOperateThread: boolean;
   readonly placeholder: string;
   readonly contentMaxWidth?: number;
@@ -484,7 +488,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     canSteer: props.canSteerActiveTurn,
     followUpBehavior: props.followUpBehavior,
     deliveryDeferred:
-      props.connectionState !== "connected" || props.queueCount > 0 || attachmentsUploading,
+      (props.machine?.route.kind !== "move" && props.connectionState !== "connected") ||
+      props.queueCount > 0 ||
+      attachmentsUploading,
   });
   const sendLabel = sendPresentation.label;
   const currentModelSelection = props.selectedThread.modelSelection;
@@ -871,6 +877,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           >
             {selectedProviderStatus.compatibilityAdvisory.message}
           </Text>
+        ) : null}
+        {props.machine ? (
+          <MachineMenu control={props.machine} moving={props.movingMachine} />
         ) : null}
         {modelUnavailable ? (
           <Button

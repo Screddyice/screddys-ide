@@ -97,7 +97,29 @@ The original thread then shows **Continued on <machine>** above its composer, wi
 
 If the branch on the first machine has commits that are not pushed yet, they are pushed first. That only happens while the first machine's checkout is still on the thread's branch; if it has moved to another branch, nothing is pushed and the message says the branch could not be checked. Uncommitted changes come too: they are committed as one work-in-progress commit on a new branch, which is pushed, and the thread continues on that branch. This moves the first machine's checkout onto the new branch. It only happens while that checkout is still on the thread's branch and has a remote, and the machine doing the push checks the branch again itself before changing anything; otherwise the changes stay behind and the message says so.
 
-It does not yet move a thread when the first machine is switched off. The history is read from the first machine when you send, so that machine has to be reachable at that moment.
+### Back up unfinished work
+
+Three settings in a machine's server settings control it: `workBackup` turns it on, `crossMachineOwners` lists the GitHub accounts whose work may leave the machine, and `crossMachineExcluded` lists names whose work never may. Nothing is saved until all three are set; use an empty list when nothing is excluded. After every turn, that machine saves the thread's commits and uncommitted changes to a hidden ref in the same GitHub repository (`refs/screddy/backup/…`), so the work is there even if a laptop closes suddenly. Your checkout, branch and staged files are not touched, no branch appears on GitHub, and no CI starts. Each thread keeps only its newest backup.
+
+It needs the `gh` command signed in, and only runs for private repositories. An excluded name counts wherever it appears: the repository, the folder, the project or the thread title. Capitals, spaces, dashes and underscores make no difference. New or changed files that usually hold secrets, such as `.env`, `.npmrc` and key files, stay on the machine, and a commit you never pushed that has one of those files stops the backup. Other files are not scanned for secrets, but the repository's own pre-push checks run and can refuse a backup. A backup that fails is written to the server log and never holds up a turn. Anyone with access to the repository can fetch the hidden ref. Nothing picks a backup up by itself yet; to read one, run `git ls-remote origin 'refs/screddy/backup/*'` and fetch it.
+
+A thread can also sit in a folder that holds many repositories, such as `~/projects`. After each turn the machine then looks at what the thread's commands and edits named, helper agents included, and backs up each of those repositories that has unfinished work. The thread stays where it is when an excluded name appears in its messages or commands, when it used a repository from an account that is not allowed, or when it used more than ten. If a repository has unfinished work in two checkouts, neither is backed up, because one would replace the other.
+
+When such a thread moves, the other machine opens each repository in its own worktree, made from the clone it already has in the same folder. On the way back, the work returns to the checkout it was saved from. All repositories are checked first: if one of them also changed here, or another thread is working in it, none of them is touched.
+
+The server can also take a backup over. On a machine that has not seen the thread, it opens the work in a new worktree; on one that has, it moves that checkout forward, commits and uncommitted changes included. It only does so when the checkout still holds work both machines already had. If both changed, or a file is in the way, even an ignored one, it stops and changes nothing. Secret files that stayed on a machine are left as they are. It also waits for other threads: a folder is never moved while one is working in it. Apps can ask for this with the `git.takeOverWork` request, which says why when it stops.
+
+### Let the phone switch between your Mac and the cloud
+
+On the phone, open each machine's settings and choose **Use as my Mac** on one and **Use as my cloud server** on the other. From then on every message goes to the Mac while it is reachable and to the cloud while it is away, for threads you have and for new ones. Above the message box the phone says which machine takes the next message and why; tap it to keep a thread on one machine instead.
+
+A project that is a folder of repositories works the same way: the phone matches it to the folder with the same name on the other machine, such as `projects` with `projects`. A thread there can move once its machine has checked it, which happens after each reply. A new thread can start on either machine. The agent is told which folder each repository continues in, and you are told which repositories had files that could not move.
+
+When a thread changes machines, the conversation goes with your message, and its saved files open in a worktree of their own on the other side. When the Mac comes back, your next message returns to the original thread with the cloud's commits and edits. Nothing starts because a connection changed: a thread only moves when you send, and one that is still working stays where it is.
+
+If it can't move safely, nothing is sent and your message stays in the box with the reason. That happens when both machines changed the files, the original thread went on by itself, the agent is not signed in on the other machine, or the message has attachments. If only the files could not come, for example because the repository is public, the conversation continues and the phone says so.
+
+Both machines need the repository as a project, with **Back up unfinished work** on for files to move. The phone remembers each machine's allowed and excluded lists, so they still apply while that machine is off. If the Mac was away, the phone looks for it again when you open a new thread or start typing, so you don't have to wait for it to notice.
 
 ## Remember which threads were open (ClaudeMem)
 
