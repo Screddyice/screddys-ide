@@ -1,3 +1,4 @@
+import { MachineSwitchSection } from "./MachineSwitchSection";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
@@ -196,6 +197,10 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 onUpdate={connections.onUpdateEnvironment}
               />
             </SettingsSection>
+            <MachineSwitchSection
+              environmentId={environmentId}
+              supported={config === null || capabilities?.workTakeover === true}
+            />
             <EnvironmentRoutesSection
               environmentId={environmentId}
               connected={connected}

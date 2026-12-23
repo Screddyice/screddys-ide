@@ -15,6 +15,8 @@ import { AsyncResult } from "effect/reactivity";
 import { useEffect, useEffectEvent } from "react";
 
 import type { Preferences } from "../persistence/mobile-preferences";
+import { environmentCatalog } from "../connection/catalog";
+import { useAtomCommand } from "./use-atom-command";
 import { useProjects, useServerConfigs, useThreadShells } from "./entities";
 import type { MachineMove } from "./machine-move";
 import { mobilePreferencesAtom, updateMobilePreferencesAtom } from "./preferences";
@@ -78,12 +80,15 @@ export function useThreadMachine(
   readonly control: MachineSwitchControl | null;
   readonly move: MachineMove | null;
   readonly remember: (destination: ScopedThreadRef) => void;
+  /** Tries the Mac at once; a phone that lost it can otherwise wait minutes to try again. */
+  readonly lookForMac: () => void;
 } {
   const { saved, update } = useMachineSwitch();
   const projects = useProjects();
   const threads = useThreadShells();
   const configs = useServerConfigs();
   const { connectedEnvironments } = useRemoteConnectionStatus();
+  const retry = useAtomCommand(environmentCatalog.retryNow, "environment retry");
   const isThisThread = (ref: ScopedThreadRef) =>
     ref.environmentId === thread?.environmentId && ref.threadId === thread.id;
   const mode: RoutingMode = saved?.modes?.find(isThisThread)?.mode ?? "auto";
@@ -133,6 +138,12 @@ export function useThreadMachine(
             threads,
           }
         : null,
+    lookForMac: () => {
+      const mac = connectedEnvironments.find((host) => host.environmentId === saved?.mac);
+      const usesCloud = saved?.cloud !== undefined && project?.environmentId === saved.cloud;
+      if (!usesCloud || mode === "cloud" || !mac?.isEnabled) return;
+      if (mac.connectionState !== "connected") void retry(mac.environmentId);
+    },
     remember: (destination) => {
       if (thread === null) return;
       update((current) => ({
