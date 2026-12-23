@@ -250,12 +250,14 @@ describe("model switching over iMessage", () => {
     const bridge = setup({ threads: [grokChat] });
     bridge.state.set(chat, "op-grok");
 
-    await bridge.text("go get the env file");
+    await bridge.text("check the Calculator window");
 
     const send = bridge.calls.find((call) => call.args[1] === "send");
     expect(send?.stdin).toContain("that text is the approval");
+    expect(send?.stdin).toContain("agent-desktop");
+    expect(send?.stdin).toContain("screddy-computer-use");
     expect(send?.stdin).toContain("Never text him a password, key, token");
-    expect(send?.stdin).toContain("go get the env file");
+    expect(send?.stdin).toContain("check the Calculator window");
   });
 
   it("tries the next model when the first one will not start", async () => {
@@ -488,6 +490,18 @@ it("preserves the unsent tail and new arrivals during delivery", async () => {
   expect(sent).toEqual(["(2/3) details", "(3/3) conclusion", "Next answer"]);
   expect(bridge.state.conversation(chat).turns.map((m: { text: string }) => m.text)).toEqual(sent);
 });
+it("keeps follow-ups bound to the texting assistant after starting work", async () => {
+  const bridge = setup({ threads: [grokChat] });
+  bridge.state.set(chat, "op-grok");
+  await bridge.text("new: Check billing");
+  expect(bridge.state.get(chat)).toBe("op-grok");
+  await bridge.text("Did that finish?");
+  const sent = bridge.calls.filter((c) => c.args[1] === "send").at(-1);
+  expect(sent?.args[2]).toBe("op-grok");
+  expect(sent?.stdin).toContain("new: Check billing");
+  expect(sent?.stdin?.trim().endsWith("My text: Did that finish?")).toBe(true);
+});
+
 it("answers a direct text without leaking silent control markers", async () => {
   const bridge = setup({ threads: [grokChat] });
   bridge.state.set(chat, "op-grok");
