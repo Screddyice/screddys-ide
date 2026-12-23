@@ -9,7 +9,29 @@ import type {
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-vi.mock("electron", () => ({}));
+const { trays, FakeTray } = vi.hoisted(() => {
+  const trays: { title: string; destroyed: boolean }[] = [];
+  class FakeTray {
+    title = "";
+    destroyed = false;
+    constructor() {
+      trays.push(this);
+    }
+    on() {}
+    setToolTip() {}
+    setTitle(title: string) {
+      this.title = title;
+    }
+    destroy() {
+      this.destroyed = true;
+    }
+  }
+  return { trays, FakeTray };
+});
+vi.mock("electron", () => ({
+  Tray: FakeTray,
+  nativeImage: { createFromPath: () => ({ resize: () => ({ isEmpty: () => false }) }) },
+}));
 
 import { formatSwarmRate, buildSwarmView } from "@t3tools/shared/agentSwarm";
 import {
@@ -22,7 +44,9 @@ import {
 
 import {
   TOKEN_MONITOR_OPEN_ARGS,
+  accountUsageShowsMeter,
   compactCount,
+  startTokenUsageTray,
   usageMenuTemplate,
   usageTrayTitle,
   usageTrayTooltip,
@@ -178,6 +202,28 @@ describe("menu bar and Agent Swarm", () => {
         usageTrayTitle(presented),
       );
     }
+  });
+});
+
+describe("one SR meter in the menu bar", () => {
+  it.each([
+    { name: "never written", writtenAt: null, shows: false },
+    { name: "just written", writtenAt: NOW - 5_000, shows: true },
+    { name: "left behind by an app that quit", writtenAt: NOW - 30_000, shows: false },
+  ])("Account Usage's reading $name", ({ writtenAt, shows }) => {
+    expect(accountUsageShowsMeter(writtenAt, NOW)).toBe(shows);
+  });
+
+  it("stays out while Account Usage shows a meter and returns with the current text", () => {
+    trays.length = 0;
+    const tray = startTokenUsageTray("logo.png", { open() {}, refresh() {} }, false)!;
+    tray.update({ loading: false, summary: summary() });
+    expect(trays).toHaveLength(0);
+    tray.setVisible(true);
+    tray.setVisible(true);
+    expect(trays).toMatchObject([{ title: "n/a", destroyed: false }]);
+    tray.setVisible(false);
+    expect(trays).toMatchObject([{ destroyed: true }]);
   });
 });
 
