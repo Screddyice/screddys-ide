@@ -230,11 +230,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
         const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
         return yield* serverEnvironment.getDescriptor;
       }).pipe(Effect.provide(layerServerEnvironment(baseDir)));
+      yield* fileSystem.writeFileString(
+        `${baseDir}/imessage-bridge.json`,
+        '{"operator":true,"autopilot":true}',
+      );
       const second = yield* Effect.gen(function* () {
         const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
         return yield* serverEnvironment.getDescriptor;
       }).pipe(Effect.provide(layerServerEnvironment(baseDir)));
 
+      expect(first.capabilities.threadPromptMode).toBe("standard");
+      expect(second.capabilities.threadPromptMode).toBe("auto");
       expect(first.environmentId).toBe(second.environmentId);
       expect(first.orchestrationProtocolVersion).toBe(ORCHESTRATION_PROTOCOL_VERSION);
       expect(second.capabilities.repositoryIdentity).toBe(true);

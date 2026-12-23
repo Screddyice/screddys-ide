@@ -347,6 +347,10 @@
       "types": "./src/state/threadInbox.ts",
       "default": "./src/state/threadInbox.ts"
     },
+    "./state/thread-prompt-mode": {
+      "types": "./src/state/threadPromptMode.ts",
+      "default": "./src/state/threadPromptMode.ts"
+    },
     "./state/thread-relationships": {
       "types": "./src/state/threadRelationships.ts",
       "default": "./src/state/threadRelationships.ts"

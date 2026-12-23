@@ -785,6 +785,30 @@ describe("autopilot", () => {
     expect(next.seen["t-1"]).toBe("run-1");
   });
 
+  it("leaves a Standard chat to you, and acts only on runs after it goes back to Auto", () => {
+    const seen = { "t-1": "run-1" };
+    const next = autopilotChanges(
+      [thread({ latestRunId: "run-2", promptMode: "standard" })],
+      seen,
+      [],
+    );
+    expect(next.triggers).toEqual([]);
+    expect(next.seen["t-1"]).toBe("run-2");
+  });
+
+  it("gives the server one look to prompt an Auto chat before picking it up", () => {
+    const seen = { "t-1": "run-1" };
+    const finished = [thread({ latestRunId: "run-2", promptMode: "auto" })];
+    const first = autopilotChanges(finished, seen, []);
+    expect(first.triggers).toEqual([]);
+    const unanswered = autopilotChanges(finished, first.seen, [], first.held);
+    expect(unanswered.triggers.map((trigger) => trigger.latestRunId)).toEqual(["run-2"]);
+    const prompted = [thread({ status: "running", latestRunId: "run-3", promptMode: "auto" })];
+    expect(autopilotChanges(prompted, first.seen, [], first.held).triggers).toEqual([]);
+    const waiting = [thread({ status: "waiting", latestRunId: "run-2", promptMode: "auto" })];
+    expect(autopilotChanges(waiting, seen, []).triggers).toHaveLength(1);
+  });
+
   it("never wakes the assistant for internal checks or other texting-assistant chats", () => {
     const titles = [
       "Grok session check (auto test)",

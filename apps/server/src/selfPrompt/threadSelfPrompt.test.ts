@@ -9,6 +9,7 @@ import {
   isTextingAssistantTitle,
   parseImessageLedgerOrigins,
   selfPromptCommandId,
+  selfPromptMode,
   type ContinuationInput,
 } from "./threadSelfPrompt.ts";
 
@@ -20,7 +21,7 @@ const base = (overrides: Partial<ContinuationInput> = {}): ContinuationInput => 
   settled: false,
   snoozed: false,
   archived: false,
-  isImessageOrigin: true,
+  mode: "auto",
   ledgerTaskDone: false,
   providerGoalComplete: false,
   lastAssistantText: "The CLI is signed in. Next I'll store the API key in the Keychain.",
@@ -36,11 +37,20 @@ describe("decideContinuation", () => {
     expect(decision.baseline).toBe("Store the Bitwarden API key in the Keychain.");
   });
 
-  it("never auto-sends a manual IDE thread", () => {
-    expect(decideContinuation(base({ isImessageOrigin: false }))).toMatchObject({
+  it("never auto-sends a Standard thread", () => {
+    expect(decideContinuation(base({ mode: "standard" }))).toMatchObject({
       action: "skip",
       reason: expect.stringContaining("never auto-send"),
     });
+  });
+
+  it.each([
+    ["auto", false, "auto"],
+    ["standard", true, "standard"],
+    [undefined, true, "auto"],
+    [undefined, false, "standard"],
+  ] as const)("a thread set to %s, from iMessage: %s, is %s", (chosen, fromImessage, mode) => {
+    expect(selfPromptMode(chosen, fromImessage)).toBe(mode);
   });
 
   it("skips the Texting assistant and internal checks", () => {

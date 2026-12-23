@@ -1,9 +1,10 @@
 /**
- * Pure decisions for iMessage-origin thread self-prompting: after a turn finishes,
+ * Pure decisions for self-prompting in Auto threads: after a turn finishes,
  * continue toward the stated goal, stop when the goal is met or Shawn is needed,
- * and cap loops that are not making progress. Manual IDE threads never auto-send;
+ * and cap loops that are not making progress. Standard threads never auto-send;
  * they only use followUpSuggestion as Tab-to-accept ghost text.
  */
+import type { ThreadPromptMode } from "@t3tools/contracts";
 import {
   followUpSuggestion,
   looksLikeGoalComplete,
@@ -48,7 +49,7 @@ export interface ContinuationInput {
   readonly settled: boolean;
   readonly snoozed: boolean;
   readonly archived: boolean;
-  readonly isImessageOrigin: boolean;
+  readonly mode: ThreadPromptMode;
   readonly ledgerTaskDone: boolean;
   readonly providerGoalComplete: boolean;
   readonly lastAssistantText: string | null;
@@ -151,14 +152,22 @@ function notifyFor(title: string, kind: "blocked" | "cap" | "no_progress"): stri
   return `${name} stopped because it was repeating the same follow-up without making progress. Open the chat if you want it to keep going.`;
 }
 
+/** The thread's own choice wins; without one, only work texted in from iMessage prompts itself. */
+export function selfPromptMode(
+  chosen: ThreadPromptMode | undefined,
+  isImessageOrigin: boolean,
+): ThreadPromptMode {
+  return chosen ?? (isImessageOrigin ? "auto" : "standard");
+}
+
 const TERMINAL_STATUSES = new Set(["completed", "failed", "waiting", "interrupted"]);
 const BUSY_STATUSES = new Set(["preparing", "queued", "starting", "running"]);
 
 export function decideContinuation(input: ContinuationInput): ContinuationDecision {
-  if (!input.isImessageOrigin) {
+  if (input.mode === "standard") {
     return {
       action: "skip",
-      reason: "manual threads only offer Tab suggestions and never auto-send",
+      reason: "standard threads only offer Tab suggestions and never auto-send",
     };
   }
   if (isTextingAssistantTitle(input.title) || isInternalThreadTitle(input.title)) {

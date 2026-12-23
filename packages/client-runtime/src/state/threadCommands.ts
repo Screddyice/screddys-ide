@@ -47,6 +47,7 @@ import {
   reorderPinnedThread,
   reorderActiveThread,
   setThreadAutoSettle,
+  setThreadPromptMode,
   settleThread,
   snoozeThread,
   startThreadTurn,
@@ -202,6 +203,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     setAutoSettle: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:set-auto-settle",
       execute: setThreadAutoSettle,
+      scheduler,
+      concurrency,
+    }),
+    setPromptMode: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:set-prompt-mode",
+      execute: setThreadPromptMode,
       scheduler,
       concurrency,
     }),
@@ -439,6 +446,10 @@ export function createThreadEnvironmentAtoms<R, E>(
     setAutoSettle: optimistic.wrap(commands.setAutoSettle, (thread, input, now) => ({
       ...thread,
       autoSettleDisabledAt: input.enabled ? null : (thread.autoSettleDisabledAt ?? now),
+    })),
+    setPromptMode: optimistic.wrap(commands.setPromptMode, (thread, input) => ({
+      ...thread,
+      promptMode: input.promptMode,
     })),
     pin: optimistic.wrap(commands.pin, (thread, input, now) => ({
       ...thread,

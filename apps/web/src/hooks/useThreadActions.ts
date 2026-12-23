@@ -15,6 +15,7 @@ import {
   type ScopedThreadRef,
   ThreadId,
   sessionGrantsScope,
+  type ThreadPromptMode,
 } from "@t3tools/contracts";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
@@ -293,6 +294,9 @@ export function useThreadActions() {
     reportFailure: false,
   });
   const unpinThreadMutation = useOrchestrationCommand(threadEnvironment.unpin, {
+    reportFailure: false,
+  });
+  const setThreadPromptModeMutation = useOrchestrationCommand(threadEnvironment.setPromptMode, {
     reportFailure: false,
   });
   const setThreadAutoSettleMutation = useOrchestrationCommand(threadEnvironment.setAutoSettle, {
@@ -727,6 +731,12 @@ export function useThreadActions() {
     });
   };
 
+  const setThreadPromptMode = (target: ScopedThreadRef, promptMode: ThreadPromptMode) =>
+    setThreadPromptModeMutation({
+      environmentId: target.environmentId,
+      input: { threadId: target.threadId, promptMode },
+    });
+
   const pinThread = async (target: ScopedThreadRef, opts: { orderKey?: string } = {}) => {
     if (!readEnvironmentServerConfigLoaded(target.environmentId)) {
       return AsyncResult.failure(
@@ -1005,6 +1015,7 @@ export function useThreadActions() {
     reorderActiveThread,
     markThreadUnread,
     setThreadAutoSettle,
+    setThreadPromptMode,
     turnThreadIntoProject: (target: ScopedThreadRef) =>
       createProjectFromThread({
         environmentId: target.environmentId,

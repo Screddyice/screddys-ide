@@ -4,7 +4,11 @@ import {
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
-import { isFinishedRunStatus, threadNeedsYou } from "@t3tools/shared/followUpSuggestion";
+import {
+  isFinishedRunStatus,
+  looksLikeGoalComplete,
+  threadNeedsYou,
+} from "@t3tools/shared/followUpSuggestion";
 import {
   CommandId,
   isOrchestrationV2WorkActive,
@@ -222,10 +226,9 @@ export function endsWithQuestion(text: string): boolean {
 }
 
 /**
- * Truly done: the latest run completed without error, it produced an answer that is not
- * waiting on the user (same detection as self-prompting), no plan awaits approval, and every
- * pull request it has is merged with passing checks. A branch with no links needs a host lookup
- * (`pullRequestResolved`) before "no pull request" can be trusted.
+ * Truly done: nothing waits on the user, every pull request is merged with passing checks, and a
+ * branch's "no pull request" came from a host lookup (`pullRequestResolved`). An Auto thread must
+ * also say its goal is met, because settling it any earlier stops it from prompting itself.
  */
 export function resolveDoneReason(input: {
   readonly thread: Pick<
@@ -233,6 +236,7 @@ export function resolveDoneReason(input: {
     | "status"
     | "hasActionableProposedPlan"
     | "latestRunFinalAssistantText"
+    | "promptMode"
     | "pullRequests"
     | "linkedPullRequest"
     | "branchPullRequest"
@@ -244,6 +248,9 @@ export function resolveDoneReason(input: {
   const { thread } = input;
   if (thread.status !== "completed") return null;
   if (thread.hasActionableProposedPlan !== false) return null;
+  if (thread.promptMode === "auto" && !looksLikeGoalComplete(thread.latestRunFinalAssistantText)) {
+    return null;
+  }
   if (
     threadNeedsYou({
       lastAssistantText: thread.latestRunFinalAssistantText,

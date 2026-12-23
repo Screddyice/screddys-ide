@@ -69,6 +69,18 @@ const offline = (configError: string | null): ImessageBridgeStatus => ({
   proactive: false,
 });
 
+/** Whether the bridge's Autopilot answers every thread that finishes a turn. */
+export const readAutopilotEnabled = Effect.fn("readAutopilotEnabled")(function* (baseDir: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const summary = yield* fs.readFileString(path.join(baseDir, IMESSAGE_CONFIG_FILE)).pipe(
+    Effect.flatMap(decodeJson),
+    Effect.map(summarizeImessageConfig),
+    Effect.orElseSucceed(() => null),
+  );
+  return typeof summary === "object" && summary?.autopilot === true;
+});
+
 export const readImessageStatus = Effect.fn("readImessageStatus")(function* (baseDir: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;

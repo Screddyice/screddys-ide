@@ -230,7 +230,7 @@ Text "swarm: <task>" and the assistant splits the task into independent parts an
 
 ### Autopilot
 
-Add `"autopilot": true` (it needs `operator` on) and Screddy keeps every chat going on its own. Every 20 seconds the bridge lists every chat with `t3 thread list --all-projects`. It ignores runs that had already ended when it started, chats that are still running, settled or snoozed, every texting-assistant chat, and internal checks. When a chat's latest run finishes, fails or stops to wait on you, the bridge hands it to the assistant chat, which reads it and does one of three things:
+Add `"autopilot": true` (it needs `operator` on) and Screddy keeps every chat going on its own. Every 20 seconds the bridge lists every chat with `t3 thread list --all-projects`. It ignores runs that had already ended when it started, chats that are still running, settled or snoozed, chats set to [Standard](#auto-and-standard-chats), every texting-assistant chat, and internal checks. A chat you set to Auto gets one extra check first, so the server can send its own next prompt. When a chat's latest run finishes, fails or stops to wait on you, the bridge hands it to the assistant chat, which reads it and does one of three things:
 
 - sends that chat its next prompt itself, and you hear nothing;
 - replies `ASK <question>`, which is texted to you, and your answer goes back through the assistant;
@@ -367,7 +367,7 @@ Each thread shows the tokens it has used so far: next to its title in the sideba
 
 A thread that is setting up or working shows a spinning blue ring in the sidebar, in the same blue the working icon used before. Threads waiting on you or on another thread keep their own icons.
 
-A thread that is truly done settles on its own. That means its latest run completed without an error or a stop, nothing waits on you (no question, approval, tool call or proposed plan, and its last reply does not end by asking you a question in plain text), and it opened no pull request or every pull request it has is merged with passing checks. A failed, stopped or waiting run, an open pull request, a merge with failing or pending checks, or a GitHub lookup that fails keeps the thread active. The server logs `thread auto-settled` with the thread id and the reason each time. **Un-settle** works the same as after a manual settle, and turns off automatic settling for that thread until new activity. Turn the behavior off with **Auto-settle finished threads** in **Settings → Threads** (`sidebarAutoSettleWhenDone`, on by default).
+A thread that is truly done settles on its own. That means its latest run completed without an error or a stop, nothing waits on you (no question, approval, tool call or proposed plan, and its last reply does not end by asking you a question in plain text), and it opened no pull request or every pull request it has is merged with passing checks. A failed, stopped or waiting run, an open pull request, a merge with failing or pending checks, or a GitHub lookup that fails keeps the thread active, and so does a thread set to [Auto](#auto-and-standard-chats) whose reply does not say its goal is met. The server logs `thread auto-settled` with the thread id and the reason each time. **Un-settle** works the same as after a manual settle, and turns off automatic settling for that thread until new activity. Turn the behavior off with **Auto-settle finished threads** in **Settings → Threads** (`sidebarAutoSettleWhenDone`, on by default).
 
 A project whose folder has been deleted or moved shows the default project icon. Screddy no longer logs a "Failed to normalize the workspace root" error for it each time the app loads.
 
@@ -376,6 +376,21 @@ A project whose folder has been deleted or moved shows the default project icon.
 When a reply mentions a pull request by number, such as `#1972` or `PR #1972`, Screddy turns it into a link with the GitHub logo. It does this only when the thread already says which pull request that is: one linked to the thread, or one whose full link appears in an earlier or later message. If the thread never gives the link, or uses the same number for two repositories, the number stays plain text. A pull request you removed from the thread no longer counts, on the desktop, the web or the phone app. Claude-Mem mentions link to cmem.ai with its logo. Code, existing links and commands such as `claude-mem:search` are left alone, and links appear once the reply has finished streaming.
 
 Tool steps show the logo of the tool they used. Claude-Mem steps all read **Claude-Mem** with its orange logo, whichever of its servers ran them. Composio, Clean, HyperScale, HyperCrawl, NEBOS, Team Nebula and Apollo steps get their logos too. A collapsed row that mixes tools shows the first logo it has. This applies to threads you already have, on the desktop, the web and the phone app. Logos come from Google's favicon service, so a step shows a plain icon when the app is offline. To add a tool, edit `packages/client-runtime/src/work-log/toolBrands.ts`.
+
+## Auto and Standard chats
+
+Every chat has a prompt mode, shown as a label beside its title on web and desktop and under its title on the phone.
+
+- **Standard**: only you write prompts. Screddy can still suggest the next one for you to accept with `Tab`.
+- **Auto**: when a turn finishes, Screddy writes the next prompt toward the chat's goal and sends it. It stops when the reply says the goal is met, when the chat needs you, when nothing in the chat names a next step, when it repeats itself, or after 8 of its own prompts in a row. A message from you starts the count again.
+
+To switch, click the label on web or desktop, or choose **Prompt mode** in the chat's menu. On the phone, long-press the chat and choose **More → Prompt mode**. The choice belongs to the chat, so every device shows the same one, and it takes effect when the next turn finishes. A fork keeps Standard but not Auto.
+
+A chat you have not switched follows the server: Auto when [Autopilot](#autopilot) is on, Standard when it is off. A chat that came from a text switches to Auto the first time Screddy prompts it. Autopilot skips Standard chats. It also acts on Auto chats and has no limit of 8, so with Autopilot on, choose Standard to stop a chat.
+
+Auto runs on the server that owns the chat. Chats on your Mac pause while the Mac sleeps; chats on a cloud server keep going. Autopilot always needs the Mac awake.
+
+Auto-settle leaves a chat you set to Auto open until its reply says the goal is met, because a settled chat stops prompting itself. A chat that only follows the server's default still settles as soon as it finishes, and Autopilot skips it from then on.
 
 ## Suggested next prompt
 

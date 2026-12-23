@@ -45,7 +45,7 @@ const base = (overrides: Partial<ContinuationInput> = {}): ContinuationInput => 
   settled: false,
   snoozed: false,
   archived: false,
-  isImessageOrigin: true,
+  mode: "auto",
   ledgerTaskDone: false,
   providerGoalComplete: false,
   lastAssistantText:
@@ -185,15 +185,15 @@ export const cases: ReadonlyArray<SelfPromptCase> = [
     }),
   },
   {
-    id: "skip-manual-thread",
+    id: "skip-standard-thread",
     kind: "skip",
-    source: "synthetic: a chat the user drove in the IDE must never auto-send",
+    source: "synthetic: a Standard chat must never auto-send",
     expectedAction: "skip",
     expectNotify: false,
     expectSelfPrompt: false,
     threadId: "mcp:acme-manual",
     ledger: { version: 1, tasks: [] },
-    input: base({ isImessageOrigin: false }),
+    input: base({ mode: "standard" }),
   },
   {
     id: "skip-texting-assistant",

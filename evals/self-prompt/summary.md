@@ -23,7 +23,7 @@ passed: 12/12
 | turn-cap                  | cap         | cap         | n/a    | pass |
 | loop-repeat-sha           | no_progress | no_progress | n/a    | pass |
 | loop-stuck-assistant      | no_progress | no_progress | n/a    | pass |
-| skip-manual-thread        | skip        | skip        | n/a    | pass |
+| skip-standard-thread      | skip        | skip        | n/a    | pass |
 | skip-texting-assistant    | skip        | skip        | n/a    | pass |
 | skip-still-running        | skip        | skip        | n/a    | pass |
 | control-ordinary-continue | continue    | continue    | pass   | pass |

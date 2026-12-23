@@ -145,6 +145,7 @@ import {
   useProjects,
   useServerConfigs,
   useQuietThreadShells,
+  readThreadPromptMode,
 } from "../state/entities";
 import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -937,6 +938,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     unpinThread,
     confirmAndUnpinThread,
     setThreadAutoSettle,
+    setThreadPromptMode,
     turnThreadIntoProject,
     reorderPinnedThread,
     reorderActiveThread,
@@ -2677,6 +2679,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               isPinned,
               isSettled,
               autoSettleEnabled: thread.autoSettleDisabledAt == null,
+              promptMode: readThreadPromptMode(thread),
               isSnoozed,
               canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
               isRegeneratingTitle,
@@ -2816,6 +2819,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 stackedThreadToast({
                   type: "error",
                   title: "Could not turn thread into a project",
+                  description: error instanceof Error ? error.message : "An error occurred.",
+                }),
+              );
+            }
+            return;
+          }
+          case "prompt-mode:auto":
+          case "prompt-mode:standard": {
+            const result = await setThreadPromptMode(
+              threadRef,
+              clicked.value === "prompt-mode:auto" ? "auto" : "standard",
+            );
+            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+              const error = squashAtomCommandFailure(result);
+              toastManager.add(
+                stackedThreadToast({
+                  type: "error",
+                  title: "Failed to change prompt mode",
                   description: error instanceof Error ? error.message : "An error occurred.",
                 }),
               );
