@@ -377,6 +377,8 @@ it.layer(layerGit)("WorkBackup", (it) => {
       assert.strictEqual(yield* at(["status", "--porcelain"]), "?? new.txt");
       assert.strictEqual(yield* at(["log", "-1", "--format=%s"]), "mac");
       assert.strictEqual(yield* at(["branch", "--show-current"]), opened.branch);
+      // A phone that lost the answer asks again.
+      assert.deepEqual(yield* cloud.open, opened);
       assert.strictEqual(yield* cloud.read("file.txt"), "someone else's work\n");
     }).pipe(Effect.scoped),
   );

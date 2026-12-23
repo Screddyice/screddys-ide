@@ -176,6 +176,31 @@ export const GitPreparePullRequestThreadInput = Schema.Struct({
 });
 export type GitPreparePullRequestThreadInput = typeof GitPreparePullRequestThreadInput.Type;
 
+/** Continues `from`, a thread on another machine, as `threadId` in a project here. */
+export const GitTakeOverWorkInput = Schema.Struct({
+  projectId: ProjectId,
+  from: ThreadId,
+  threadId: ThreadId,
+});
+export type GitTakeOverWorkInput = typeof GitTakeOverWorkInput.Type;
+
+export const GitTakeOverWorkResult = Schema.Union([
+  /** The work is here; a thread that is new to this machine starts in the named worktree. */
+  Schema.Struct({
+    status: Schema.Literal("received"),
+    commit: Schema.String,
+    worktreePath: Schema.optionalKey(TrimmedNonEmptyStringSchema),
+    branch: Schema.optionalKey(TrimmedNonEmptyStringSchema),
+  }),
+  Schema.Struct({ status: Schema.Literal("current"), commit: Schema.String }),
+  /** The other machine saved nothing, or this machine may not take it. The thread can still go on. */
+  Schema.Struct({ status: Schema.Literal("missing") }),
+  Schema.Struct({ status: Schema.Literal("skipped"), reason: Schema.String }),
+  /** Continuing could lose work, so the message must not be sent. Nothing was changed. */
+  Schema.Struct({ status: Schema.Literal("stopped"), reason: Schema.String }),
+]);
+export type GitTakeOverWorkResult = typeof GitTakeOverWorkResult.Type;
+
 export const VcsRemoveWorktreeInput = Schema.Struct({
   cwd: TrimmedNonEmptyStringSchema,
   path: TrimmedNonEmptyStringSchema,
