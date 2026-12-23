@@ -306,6 +306,8 @@ For any other loopback OpenAI-compatible server, choose **Add local model** and 
 
 For titles, commit messages, and similar text tasks, choose **Settings → Providers → Text generators → Add generator → Custom (OpenAI-compatible)**. Enter the base URL of a running local model server, such as `http://127.0.0.1:11434/v1` for Ollama.
 
+To use a local Grok proxy, choose **Grok proxy** instead. It starts with `http://127.0.0.1:18656/v1` and needs no key; change the URL if the proxy runs on another machine. When the proxy lists `grok-4.20-0309-non-reasoning`, Screddy selects it for all text generation, including the prompts it drafts for itself.
+
 ## Scrolling with Page Up and Page Down
 
 Page Up and Page Down glide one page and settle softly, in chat, the sidebar, Settings, Mission Control, diffs and open files. Press again mid-glide and Screddy adds another page without slowing down. Hold the key to keep scrolling, and let go to coast to a stop. A scroll, a click or a touch takes over at once. The keys move the area that has focus, or the one you last clicked. If neither can scroll, they move the main page, so they work in a chat before you click into it.

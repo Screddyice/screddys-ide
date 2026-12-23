@@ -1018,7 +1018,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Text generators",
     to: "/settings/providers",
     searchTerms: [
-      "model api api key openai openrouter anthropic ollama lm studio custom endpoint base url thread titles commit messages",
+      "model api api key openai openrouter anthropic grok proxy ollama lm studio custom endpoint base url thread titles commit messages",
     ],
     providerSettingsOnly: true,
     textGeneratorsOnly: true,
