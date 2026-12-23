@@ -7198,9 +7198,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const started = Exit.isSuccess(initialExit)
           ? initialExit.value
           : yield* Effect.gen(function* () {
-              if (Exit.isSuccess(initialExit)) {
-                return initialExit.value;
-              }
               const resumeSessionId = input.initialNativeThreadId;
               const stale =
                 resumeSessionId === undefined ? undefined : staleAcpSessionError(initialExit.cause);

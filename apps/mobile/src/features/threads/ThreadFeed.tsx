@@ -37,6 +37,11 @@ import { useViewabilityAmount, type LegendListRef } from "@legendapp/list/react-
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
 import {
+  threadMentionFinder,
+  type ThreadMentionFinder,
+} from "@t3tools/client-runtime/thread-mention-links";
+import { linkReferenceAutolinks } from "../pull-requests/pullRequestAutolinks";
+import {
   IDLE_COMPACTING_LABELS,
   resolveUserMessageFileCards,
   resolveUserMessagePresentation,
@@ -59,6 +64,7 @@ import {
   type RunId,
   type ScheduledTaskId,
   type ScopedThreadRef,
+  type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import { renderAssistantCitationsAsText } from "@t3tools/shared/assistantCitations";
@@ -320,6 +326,8 @@ export interface ThreadFeedProps {
   readonly threadTitle: string;
   readonly workspaceRoot?: string | null;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
+  /** Pull requests attached to the thread, which replies may name by number alone. */
+  readonly linkedPullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
   readonly pendingHandoff?: HandoffEndpoints | null;
   readonly contentPresentation: ThreadContentPresentation;
   readonly latestRun: ThreadFeedLatestRun | null;
@@ -1647,6 +1655,7 @@ function renderFeedEntry(
     readonly onPressPreview: (source: FilePreviewSource) => void;
     readonly onPlaybackStart: () => void;
     readonly markdownLinkHandlers: MarkdownLinkHandlers;
+    readonly findMentions: ThreadMentionFinder;
     readonly renderMarkdownImage: MarkdownImageRenderer;
     readonly renderViewedImage: MarkdownImageRenderer;
     readonly renderReasoning: (text: string) => ReactNode;
@@ -2244,7 +2253,11 @@ function renderFeedEntry(
         {renderedText.trim().length > 0 ? (
           <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
             <AssistantMarkdownContent
-              markdown={renderedText}
+              markdown={
+                message.streaming || props.findMentions(renderedText).length === 0
+                  ? renderedText
+                  : linkReferenceAutolinks(renderedText, props.findMentions)
+              }
               environmentId={props.environmentId}
               markdownStyles={styles}
               linkHandlers={props.markdownLinkHandlers}
@@ -3325,6 +3338,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     (entry) => (entry.type === "message" ? entry.id : null),
     { anchorOffset: anchorTopInset + CHAT_LIST_ANCHOR_OFFSET },
   );
+  const findMentions = threadMentionFinder(
+    props.feed.flatMap((entry) => (entry.type === "message" ? [entry.message] : [])),
+    props.linkedPullRequests,
+  );
   const failedRunIds = failedFeedRunIds(props.feed, props.latestRun);
   const terminalAssistantMessageIds = (() => {
     const terminalIdsByTurn = new Map<RunId, string>();
@@ -3626,6 +3643,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             onPressPreview,
             onPlaybackStart: onInlinePlaybackStart,
             markdownLinkHandlers,
+            findMentions,
             renderMarkdownImage,
             renderViewedImage,
             renderReasoning,

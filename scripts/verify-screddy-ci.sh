@@ -26,4 +26,6 @@ pnpm --filter @t3tools/web exec vp test run --project browser --no-file-parallel
   src/components/chat/ComposerPendingUserInputPanel.layout.browser.test.tsx \
   src/components/chat/QueuedRunsControl.browser.test.tsx \
   src/components/chat/MessagesTimeline.browser.test.tsx \
-  src/components/WorkspaceChromeHideButton.browser.test.tsx
+  src/components/WorkspaceChromeHideButton.browser.test.tsx \
+  src/lib/pageKeyScrolling.browser.test.ts
+pnpm --filter @t3tools/web exec vp test run --project unit src/components/chat/pageScrollController.test.ts
