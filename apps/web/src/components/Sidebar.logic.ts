@@ -579,7 +579,7 @@ export function isSidebarHiddenThread(
   thread: Pick<SidebarThreadSummary, "lineage"> & { readonly title?: string },
 ): boolean {
   return (
-    (thread.title !== undefined && isTextingAssistantThread(thread)) ||
+    (thread.title !== undefined && isTextingAssistantThread({ title: thread.title })) ||
     !isListedThreadLineage(thread.lineage)
   );
 }
@@ -1463,7 +1463,7 @@ export function sortLogicalProjectsForSidebar<
 export function sortSidebarV2ProjectGroups<
   TProject extends LogicalSidebarProject,
   TThread extends ScopedSidebarThread &
-    Pick<SidebarThreadSummary, "environmentId" | "id" | "lineage">,
+    Pick<SidebarThreadSummary, "environmentId" | "id" | "lineage" | "title">,
 >(
   projects: readonly TProject[],
   threads: readonly TThread[],

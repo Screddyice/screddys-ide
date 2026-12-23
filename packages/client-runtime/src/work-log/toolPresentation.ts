@@ -7,6 +7,8 @@ import type {
   ToolActivitySurface,
 } from "@t3tools/contracts";
 
+import { brandToolSource } from "./toolBrands.ts";
+
 export interface ExtractedToolActivityPresentation {
   readonly viewedImagePath?: string;
   readonly toolSurface?: ToolActivitySurface;
@@ -127,7 +129,10 @@ export function extractToolActivityPresentation(
   const toolSource =
     toolSurface === "computer" && retainedSource?.kind !== "computer"
       ? COMPUTER_USE_TOOL_SOURCE
-      : retainedSource;
+      : brandToolSource(
+          retainedSource,
+          payload?.type === "dynamic_tool" ? trimmedString(payload.toolName, 512) : undefined,
+        );
   const toolIcon = activityIcon(payload?.toolIcon);
   const viewedImagePath = trimmedString(payload?.viewedImagePath, 4096);
   return {

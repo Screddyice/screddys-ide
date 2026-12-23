@@ -10,7 +10,7 @@ import type {
   ProviderInstanceId,
   ServerProvider,
 } from "@t3tools/contracts";
-import { lazy, Suspense, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 import { CopyIcon } from "lucide-react";
 
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
@@ -33,12 +33,17 @@ export function ProviderAuthenticationSection({
   instanceId,
   provider,
   readOnly,
+  autoStart = false,
+  onAutoStartHandled,
 }: {
   readonly environmentId: EnvironmentId;
   readonly environmentLabel: string;
   readonly instanceId: ProviderInstanceId;
   readonly provider: ServerProvider;
   readonly readOnly: boolean;
+  /** Start sign-in as soon as the provider can, then open its sign-in page when it arrives. */
+  readonly autoStart?: boolean;
+  readonly onAutoStartHandled?: () => void;
 }) {
   const target = { environmentId, input: { instanceId } };
   const query = useEnvironmentQuery(serverEnvironment.providerAuthState(target));
@@ -52,6 +57,7 @@ export function ProviderAuthenticationSection({
   const [draft, setDraft] = useState({ id: "", values: {} as Record<string, string> });
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [autoOpenFlowId, setAutoOpenFlowId] = useState<string | null>(null);
   const pendingRef = useRef(false);
   const terminalQueue = useRef<ProviderAuthRespondInput[]>([]);
   const terminalSending = useRef(false);
@@ -105,6 +111,21 @@ export function ProviderAuthenticationSection({
     interaction?.type === "browser" || interaction?.type === "deviceCode"
       ? interaction.url
       : auth?.authorizationUrl;
+  const consentRequired = interaction?.type === "browser" && interaction.requiresConsent;
+  const canStart =
+    !disabled &&
+    !active &&
+    !needsExternalSetup &&
+    provider.setup?.canAuthenticate !== false &&
+    provider.enabled &&
+    provider.installed &&
+    auth !== undefined &&
+    auth !== null;
+  // Links the agent asked to open still wait for the user's explicit Open browser.
+  const autoOpenUrl =
+    autoOpenFlowId !== null && auth?.flowId === autoOpenFlowId && active && !consentRequired
+      ? (url ?? null)
+      : null;
 
   async function run(command: () => Promise<AtomCommandResult<unknown, unknown>>) {
     if (pendingRef.current) return false;
@@ -141,12 +162,11 @@ export function ProviderAuthenticationSection({
 
   async function openBrowser() {
     if (!url || readOnly) return;
-    const requiresConsent = interaction?.type === "browser" && interaction.requiresConsent;
     // Reserve tabs before awaiting consent; browsers block later opens.
-    const pending = requiresConsent && !window.desktopBridge ? window.open("", "_blank") : null;
+    const pending = consentRequired && !window.desktopBridge ? window.open("", "_blank") : null;
     if (pending) pending.opener = null;
     try {
-      if (requiresConsent && !(await send({ type: "browser", action: "accept" }))) {
+      if (consentRequired && !(await send({ type: "browser", action: "accept" }))) {
         pending?.close();
         return;
       }
@@ -158,6 +178,44 @@ export function ProviderAuthenticationSection({
       setError("Could not open the sign-in page. Copy the link and open it in your browser.");
     }
   }
+
+  async function startSignIn(openWhenReady: boolean) {
+    await run(async () => {
+      const result = await start({
+        environmentId,
+        input: {
+          instanceId,
+          ...(methodId && auth?.methods?.some((method) => method.id === methodId)
+            ? { methodId }
+            : {}),
+        },
+      });
+      if (openWhenReady && result._tag === "Success") setAutoOpenFlowId(result.value.flowId);
+      return result;
+    });
+  }
+
+  const startAutomatically = useEffectEvent(() => {
+    onAutoStartHandled?.();
+    if (!signedIn) void startSignIn(true);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- signs in once the server reports the provider ready
+  useEffect(() => {
+    // oxlint-disable-next-line react/set-state-in-effect -- Starting sign-in dispatches a server command, which marks itself pending before it awaits.
+    if (autoStart && canStart) startAutomatically();
+  }, [autoStart, canStart]);
+
+  const openAutomatically = useEffectEvent((target: string) => {
+    setAutoOpenFlowId(null);
+    void ensureLocalApi()
+      .shell.openExternal(target)
+      .catch(() => setError("Could not open the sign-in page. Use Open browser or copy the link."));
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the sign-in page when its link arrives from the server
+  useEffect(() => {
+    // oxlint-disable-next-line react/set-state-in-effect -- Clearing the flow after opening its page keeps a refresh from opening it twice.
+    if (autoOpenUrl) openAutomatically(autoOpenUrl);
+  }, [autoOpenUrl]);
 
   function updateDraft(name: string, value: string) {
     setDraft({ id: draftId, values: { ...values, [name]: value } });
@@ -280,20 +338,8 @@ export function ProviderAuthenticationSection({
               <Button
                 size="sm"
                 variant="outline"
-                disabled={disabled || !provider.enabled || !provider.installed || !auth}
-                onClick={() =>
-                  void run(() =>
-                    start({
-                      environmentId,
-                      input: {
-                        instanceId,
-                        ...(methodId && auth?.methods?.some((method) => method.id === methodId)
-                          ? { methodId }
-                          : {}),
-                      },
-                    }),
-                  )
-                }
+                disabled={!canStart}
+                onClick={() => void startSignIn(false)}
               >
                 {signedIn
                   ? "Change account"

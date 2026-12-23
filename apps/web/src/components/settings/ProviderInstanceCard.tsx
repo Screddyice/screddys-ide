@@ -8,6 +8,7 @@ import {
   DownloadIcon,
   ExternalLinkIcon,
   LayersIcon,
+  LogInIcon,
   PlusIcon,
   Trash2Icon,
   XIcon,
@@ -673,6 +674,9 @@ interface ProviderInstanceCardProps {
   readonly canWriteSettings?: boolean;
   readonly onUpdate: (nextInstance: ProviderInstanceConfig) => void;
   readonly onDelete?: (() => void) | undefined;
+  /** Tooltip for the list row's delete button when deleting does more than remove the row. */
+  readonly deleteHint?: string | undefined;
+  readonly onSignIn?: (() => void) | undefined;
   readonly headerAction?: ReactNode | undefined;
   readonly setup?: ReactNode;
   readonly runtime?: ReactNode;
@@ -720,6 +724,8 @@ export function ProviderInstanceCard({
   canWriteSettings = true,
   onUpdate,
   onDelete,
+  deleteHint = "Delete",
+  onSignIn,
   headerAction,
   setup,
   runtime,
@@ -1154,6 +1160,43 @@ export function ProviderInstanceCard({
                 onClick={projectOverride.onReset}
               />
             </span>
+          ) : null}
+          {onSignIn ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    size="icon-micro"
+                    variant="ghost-muted"
+                    onClick={onSignIn}
+                    aria-label={`Sign in to ${displayName}`}
+                  />
+                }
+              >
+                <LogInIcon />
+              </TooltipTrigger>
+              <TooltipPopup side="top">Sign in</TooltipPopup>
+            </Tooltip>
+          ) : null}
+          {onDelete ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    size="icon-micro"
+                    variant="ghost-destructive"
+                    disabled={readOnly}
+                    onClick={onDelete}
+                    aria-label={`Delete ${displayName}`}
+                  />
+                }
+              >
+                <Trash2Icon />
+              </TooltipTrigger>
+              <TooltipPopup side="top">{deleteHint}</TooltipPopup>
+            </Tooltip>
           ) : null}
           {/* The policy refuses switching it on; switching it off stays the user's call. */}
           <ManagedControl reason={enabled ? undefined : managedDriverReason}>
