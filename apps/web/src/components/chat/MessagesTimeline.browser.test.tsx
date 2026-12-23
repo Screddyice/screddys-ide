@@ -442,6 +442,22 @@ describe("MessagesTimeline work rows", () => {
 });
 
 describe("MessagesTimeline messages", () => {
+  it("links the pull requests and Claude-Mem a reply names, with their logos", async () => {
+    setup();
+    const url = "https://github.com/team/repo/pull/12";
+    await using screen = await renderTimeline([
+      message(`Opened [#12](${url}).`, { role: "assistant" }, "opened"),
+      message("Merged #12, not #13. Saved to Claude-Mem. `#12`", { role: "assistant" }, "merged"),
+    ]);
+    const links = [...screen.container.querySelectorAll<HTMLAnchorElement>("a[href]")]
+      .filter((link) => link.closest('[data-timeline-row-id="entry-merged"]'))
+      .map((link) => [link.textContent, link.href, link.querySelector("svg, img") !== null]);
+    expect(links).toEqual([
+      ["#12", url, true],
+      ["Claude-Mem", "https://cmem.ai/", true],
+    ]);
+  });
+
   it("settles when equally long messages have very different rendered heights", async () => {
     const props = baseProps();
     const tall = message("a\n\n".repeat(6000), { role: "assistant" }, "tall");

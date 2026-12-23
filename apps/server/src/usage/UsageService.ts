@@ -72,6 +72,12 @@ import {
   type IdeLevelSample,
 } from "./ideSwarm.ts";
 import {
+  parseTokenMonitorHistory,
+  TOKEN_MONITOR_HISTORY_FILE,
+  TOKEN_MONITOR_PROVIDERS,
+  type TokenMonitorDay,
+} from "./tokenMonitorHistory.ts";
+import {
   claudeSubagentDirectory,
   codexRolloutDayFolders,
   isClaudeSubagentTranscript,
@@ -83,7 +89,12 @@ import {
   workingSwarmSessions,
   type SwarmTokenSample,
 } from "./swarm.ts";
-import { canonicalModelFilter, resolveModelAliases, UsageAggregator } from "./usageAggregation.ts";
+import {
+  canonicalModelFilter,
+  makeDayFormatter,
+  resolveModelAliases,
+  UsageAggregator,
+} from "./usageAggregation.ts";
 import { createOverrideRateTable, parseRateTable, type RateTable } from "./usagePricing.ts";
 import {
   listTranscriptFiles,
@@ -116,6 +127,7 @@ const MTIME_SLACK_MS = 36 * 60 * 60 * 1000;
 const MAX_HOURLY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 const CACHE_RETENTION_DAYS = 92;
+const MAX_TOKEN_MONITOR_HISTORY_BYTES = 32 * 1024 * 1024;
 const STALE_TEMP_DIRECTORY_MS = 60 * 60 * 1000;
 // Longer than Agent Sync lists a working session, so a long turn still matches its thread.
 const SCREDDY_SESSION_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -254,6 +266,29 @@ export const make = Effect.gen(function* () {
       events.push(...cached.events);
     }
     return events;
+  });
+
+  const tokenMonitorDir = tokenMonitorDirectory({
+    platform: yield* HostProcess.Platform,
+    homeDirectory: yield* HostProcess.HomeDirectory,
+    env: hostEnvironment,
+  });
+  let tokenMonitorHistory: { readonly key: string; readonly days: TokenMonitorDay[] } | null = null;
+  /** Token Monitor's days in this zone, parsed again only when its file changes. */
+  const readTokenMonitorDays = Effect.fn("UsageService.readTokenMonitorDays")(function* (
+    timeZone: string,
+  ) {
+    const filePath = path.join(tokenMonitorDir, TOKEN_MONITOR_HISTORY_FILE);
+    const info = yield* fileSystem.stat(filePath).pipe(Effect.option);
+    if (Option.isNone(info) || info.value.size > MAX_TOKEN_MONITOR_HISTORY_BYTES) return [];
+    const mtimeMs = Option.getOrUndefined(info.value.mtime)?.getTime() ?? 0;
+    const key = `${timeZone}:${info.value.size}:${mtimeMs}`;
+    if (tokenMonitorHistory?.key !== key) {
+      const text = yield* fileSystem.readFileString(filePath).pipe(Effect.option);
+      if (Option.isNone(text)) return [];
+      tokenMonitorHistory = { key, days: parseTokenMonitorHistory(text.value, timeZone) };
+    }
+    return tokenMonitorHistory.days;
   });
 
   const ratesCachePath = path.join(config.stateDir, "usage-model-rates.json");
@@ -1054,6 +1089,36 @@ export const make = Effect.gen(function* () {
       });
     }
 
+    if (hourlyWindow === null) {
+      const toDay = makeDayFormatter(input.timeZone);
+      const ownDays = new Set<string>();
+      for (const { records } of filesByDir.flat()) {
+        for (const { provider, timestampMs } of records) {
+          if (TOKEN_MONITOR_PROVIDERS.some((kind) => kind === provider))
+            ownDays.add(`${provider}:${toDay(timestampMs)}`);
+        }
+      }
+      const filled = new Set<UsageProviderKind>();
+      for (const { provider, day, records } of yield* readTokenMonitorDays(input.timeZone)) {
+        if (ownDays.has(`${provider}:${day}`)) continue;
+        for (const record of records) {
+          if (aggregator.add(record, tokenMonitorDir)) filled.add(provider);
+        }
+      }
+      for (const provider of filled) {
+        sources.push({
+          fingerprint: { hostId, provider, resolvedHomePath: tokenMonitorDir, volumeId: "" },
+          status: "ok",
+          scannedFiles: 1,
+          skippedFiles: 0,
+          malformedRecords: 0,
+          distinctSessions: 0,
+          message: "Daily totals from Token Monitor, for days Screddy could not read itself.",
+          account: "Token Monitor",
+        });
+      }
+    }
+
     const pruned = pruneScanCache(fileCache, retentionCutoffMs);
     if (pruned > 0) cacheDirty = true;
 
@@ -1277,13 +1342,7 @@ export const make = Effect.gen(function* () {
       : null;
     if (snapshotText === null) approval = { checkedAt: Number.NEGATIVE_INFINITY, waiting: false };
     else if (nowMs - approval.checkedAt >= SPEEDOMETER_APPROVAL_CHECK_MS) {
-      const waiting = yield* speedometerAwaitingApproval(
-        tokenMonitorDirectory({
-          platform: yield* HostProcess.Platform,
-          homeDirectory: yield* HostProcess.HomeDirectory,
-          env: hostEnvironment,
-        }),
-      ).pipe(
+      const waiting = yield* speedometerAwaitingApproval(tokenMonitorDir).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
       );
