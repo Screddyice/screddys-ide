@@ -167,8 +167,8 @@ goal is met, the thread needs you, it has no clear next step, or it has sent 8 i
 the label to switch, or use **Prompt mode** in the thread's menu. On mobile, long-press the
 thread and choose **More → Prompt mode**.
 
-A switch applies when the next turn finishes. An Auto thread settles as finished only once
-its reply says the goal is met. Auto works while the machine that runs the
+A switch applies when the next turn finishes. With **Auto-settle finished threads** on, an Auto
+thread settles only once its reply says the goal is met. Auto works while the machine that runs the
 thread is awake.
 
 ## Settle finished work
@@ -197,22 +197,23 @@ settle every thread in that section between it and the one you release on.
 The **Un-settle** and **Wake** buttons work the same way in their sections.
 Press `Escape` while dragging to cancel.
 
-By default, environments settle a thread as soon as it is finished, settle
-inactive threads after seven days, and settle threads whose pull request merged.
-A thread counts as finished when its latest run completed without an error or a
-stop, no question, approval, or proposed plan waits on you, its last reply doesn't
-end with a question to you, and it either opened no
-pull request or every pull request it has merged with passing checks. A failed,
-stopped, or still-open pull request keeps it active, and so does a host that can't
-be reached to confirm the pull request state. Turn this off with **Auto-settle
-finished threads** in **Settings → Threads**. A closed pull request can also settle an idle
-thread. An empty thread's inactivity counts from when it was created.
-Work in progress, pending questions or approvals, and background work the agent
-is waiting on prevent automatic settlement. An open pull request does not prevent inactivity
-settlement unless you turn on **Keep threads with a PR** in **Settings → Threads**,
-but an old closed or merged pull request does not settle work you
-resumed after it closed. Only your own messages count as resuming. A turn that
-finished background work or a pull request watch starts on its own does not.
+By default, a thread settles on its own only when its pull request merges into `main` or
+`master`. Finished runs, quiet threads, pull requests closed without merging, and merges into
+other branches stay in the active list until you settle them. When a thread has several pull
+requests, none may still be open and at least one must have merged into `main` or `master`.
+A merge does not settle work you resumed after it. Only your own messages count as resuming; a
+turn that finished background work or a pull request watch starts on its own does not. Work in
+progress, a question, approval, or proposed plan that waits on you, and background work the agent
+is waiting on also prevent automatic settlement. Agents settle a thread only when you ask them to.
+
+Two more rules in **Settings → Threads** are off until you turn them on:
+
+- **Auto-settle finished threads** settles a thread when its latest run completed without an
+  error or a stop, nothing waits on you, and it has no pull request or all of them merged with
+  passing checks.
+- **Auto-settle inactive threads** settles a thread after the number of days you choose, seven to
+  start with. An empty thread's inactivity counts from when it was created. Turn on **Keep threads
+  with a PR** to leave out threads that have a pull request.
 
 To keep one thread out of the settled shelf no matter how long it sits idle, open its menu,
 choose **Auto-settle behavior**, and pick **Never**. The current option is checked. Pick

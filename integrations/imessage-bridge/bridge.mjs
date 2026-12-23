@@ -875,6 +875,7 @@ export async function handle(context, incoming) {
         threads: ideState.allThreads ?? ideState.threads ?? [],
         assistantIds: operatorIds,
         now: Date.now(),
+        autopilot: config.autopilot,
       });
       context.ledger.write(tick.ledger);
       summary = ledgerStatusState(tick.ledger, ideState);
