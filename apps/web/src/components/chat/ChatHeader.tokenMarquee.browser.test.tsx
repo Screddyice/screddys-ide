@@ -43,7 +43,7 @@ const translateX = (element: HTMLElement) =>
   new DOMMatrixReadOnly(getComputedStyle(element).transform).m41;
 
 it("scrolls the overflowing header token counter right to left as a seamless one-way ticker", async () => {
-  await using _view = await mount(330);
+  await using _view = await mount(200);
   await expect.poll(() => counter().getAttribute("data-overflow-marquee")).toBe("scrolling");
   const style = getComputedStyle(track());
   expect(style.animationName).toBe("overflow-marquee");
@@ -60,10 +60,11 @@ it("scrolls the overflowing header token counter right to left as a seamless one
   const gap = copies[1]!.getBoundingClientRect().left - copies[0]!.getBoundingClientRect().right;
   const distance = Number.parseFloat(track().style.getPropertyValue("--overflow-marquee-distance"));
   expect(distance).toBeCloseTo(copies[0]!.getBoundingClientRect().width + gap, 0);
-  // The counter stays inside the breadcrumb and never runs under the split button.
-  const split = document.querySelector<HTMLElement>('button[aria-label="Split screen"]')!;
+  // The counter stays inside the breadcrumb and never runs under the "..." menu, the first button here.
+  const menu = document.querySelector<HTMLElement>("[data-split-chrome-overflow]")!;
+  expect(menu.getBoundingClientRect().width).toBeGreaterThan(0);
   expect(counter().getBoundingClientRect().right).toBeLessThanOrEqual(
-    split.getBoundingClientRect().left + 0.5,
+    menu.getBoundingClientRect().left + 0.5,
   );
   // The text keeps moving left.
   const first = translateX(track());
@@ -95,7 +96,7 @@ it("falls back to an ellipsis with reduced motion", async () => {
         } as MediaQueryList)
       : media(query)) as typeof window.matchMedia;
   try {
-    await using _view = await mount(330);
+    await using _view = await mount(200);
     await expect.poll(() => counter().getAttribute("data-overflow-marquee")).toBe("truncated");
     expect(track().classList.contains("overflow-marquee-track")).toBe(false);
     expect(getComputedStyle(track()).textOverflow).toBe("ellipsis");
