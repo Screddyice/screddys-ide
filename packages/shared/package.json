@@ -263,6 +263,10 @@
       "types": "./src/keybindingMatching.ts",
       "import": "./src/keybindingMatching.ts"
     },
+    "./crossMachineWork": {
+      "types": "./src/crossMachineWork.ts",
+      "import": "./src/crossMachineWork.ts"
+    },
     "./threadTranscript": {
       "types": "./src/threadTranscript.ts",
       "import": "./src/threadTranscript.ts"
