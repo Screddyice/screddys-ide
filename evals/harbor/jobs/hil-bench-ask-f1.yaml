@@ -1,0 +1,17 @@
+# HiL-Bench Ask-F1 hook for minimal-HITL calibration.
+# Ask-F1 is the harmonic mean of question precision and blocker recall.
+# Run the ask_human slice; do not treat a baseline-only run as an Ask-F1 score.
+job_name: hil-bench-ask-f1-starter
+n_attempts: 1
+agents:
+  - name: claude-code
+    model_name: anthropic/claude-sonnet-5-6
+environment:
+  type: docker
+  delete: true
+datasets:
+  - name: scale-ai/hil-bench
+    task_names:
+      - "*-ask_human"
+orchestrator:
+  n_concurrent_trials: 2

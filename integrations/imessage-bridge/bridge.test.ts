@@ -2,10 +2,17 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { bridgeIo, bridgeState, flushHeldTexts, handle, withRevision } from "./bridge.mjs";
-import { loadConfig, sentMessageLog } from "./core.mjs";
+import {
+  bridgeIo,
+  bridgeState,
+  flushHeldTexts,
+  handle,
+  startAutopilot,
+  withRevision,
+} from "./bridge.mjs";
+import { SHORT_TEXT_RULE, loadConfig, sentMessageLog } from "./core.mjs";
 import { openLedger } from "./ledger.mjs";
 import { heldTexts } from "./guard.mjs";
 
@@ -250,12 +257,16 @@ describe("model switching over iMessage", () => {
     const bridge = setup({ threads: [grokChat] });
     bridge.state.set(chat, "op-grok");
 
-    await bridge.text("go get the env file");
+    await bridge.text("check the Calculator window");
 
     const send = bridge.calls.find((call) => call.args[1] === "send");
     expect(send?.stdin).toContain("that text is the approval");
+    expect(send?.stdin).toContain(SHORT_TEXT_RULE);
+    expect(send?.stdin).not.toMatch(/directly and completely|a few complete sentences/);
+    expect(send?.stdin).toContain("agent-desktop");
+    expect(send?.stdin).toContain("screddy-computer-use");
     expect(send?.stdin).toContain("Never text him a password, key, token");
-    expect(send?.stdin).toContain("go get the env file");
+    expect(send?.stdin).toContain("check the Calculator window");
   });
 
   it("tries the next model when the first one will not start", async () => {
@@ -310,8 +321,8 @@ describe("model switching over iMessage", () => {
     await bridge.text("status");
 
     const all = bridge.texts.join("\n");
-    expect(all).toContain("One agent is running. Billing page is still running.");
-    expect(all).toContain("Nothing needs you right now.");
+    expect(all).toContain("Running — Billing page");
+    expect(all).not.toContain("Nothing needs you right now.");
     expect(all).not.toMatch(/texting assistant|untitled/i);
   });
 });
@@ -439,4 +450,186 @@ describe("conversation-owned work", () => {
       globalThis.fetch = original;
     }
   });
+});
+
+it("drops the reply to a text that a newer one replaced while the agent ran", async () => {
+  const bridge = setup({ threads: [grokChat] });
+  bridge.state.set(chat, "op-grok");
+  const requests: string[] = [];
+  using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    requests.push(String(input));
+    return Response.json({ data: { guid: chat } });
+  });
+  // A fresh module has an unused send limit, so only the newer text can stop the reply.
+  vi.resetModules();
+  const fresh = await import("./bridge.mjs");
+  let newer = true;
+  fresh.bridgeIo.runT3 = async (config, args, stdin) => {
+    if (args[1] === "send" && newer) bridge.state.accept(chat, "correction");
+    return bridgeIo.runT3(config, args, stdin);
+  };
+  const receive = (guid: string) =>
+    fresh.handleRevision(bridge.context, chat, bridge.state.accept(chat, guid), {
+      guid,
+      text: "Check billing",
+      sender: "+15555550123",
+      chatGuid: chat,
+    });
+  await receive("first");
+  expect(bridge.calls.some((call) => call.args[1] === "send")).toBe(true);
+  expect(requests).toEqual([]);
+  newer = false;
+  await receive("second");
+  expect(requests.length).toBeGreaterThan(0);
+});
+
+it("preserves the unsent tail and new arrivals during delivery", async () => {
+  const bridge = setup({ threads: [] });
+  const box = heldTexts();
+  box.add(chat, "(2/3) details", chat);
+  box.add(chat, "(3/3) conclusion", chat);
+  const check = { check: () => ({ ok: true }), record: () => {} };
+  const sent: string[] = [];
+  const send = async (_c: unknown, _p: unknown, _chat: unknown, text: string) => {
+    sent.push(text);
+    if (sent.length === 1) box.add(chat, "Next answer", chat);
+    return true;
+  };
+  for (let i = 0; i < 3; i++) await flushHeldTexts(bridge.context, { box, check, send });
+  expect(sent).toEqual(["(2/3) details", "(3/3) conclusion", "Next answer"]);
+  expect(bridge.state.conversation(chat).turns.map((m: { text: string }) => m.text)).toEqual(sent);
+});
+it("keeps follow-ups bound to the texting assistant after starting work", async () => {
+  const bridge = setup({ threads: [grokChat] });
+  bridge.state.set(chat, "op-grok");
+  await bridge.text("new: Check billing");
+  expect(bridge.state.get(chat)).toBe("op-grok");
+  await bridge.text("Did that finish?");
+  const sent = bridge.calls.filter((c) => c.args[1] === "send").at(-1);
+  expect(sent?.args[2]).toBe("op-grok");
+  expect(sent?.stdin).toContain("new: Check billing");
+  expect(sent?.stdin?.trim().endsWith("My text: Did that finish?")).toBe(true);
+});
+
+it("answers a direct text without leaking silent control markers", async () => {
+  const bridge = setup({ threads: [grokChat] });
+  bridge.state.set(chat, "op-grok");
+  const fake = bridgeIo.runT3;
+  bridgeIo.runT3 = async (config, args, stdin) =>
+    args[1] === "send"
+      ? { code: 0, stdout: JSON.stringify({ status: "completed", reply: "NONE" }), stderr: "" }
+      : fake(config, args, stdin);
+  await bridge.text("How did it go?");
+  expect(bridge.texts).toEqual([expect.stringContaining("can’t confirm")]);
+});
+
+describe("autopilot texts", () => {
+  const work = {
+    threadId: "work-1",
+    title: "Billing page",
+    status: "running",
+    latestRunId: "run-1",
+    updatedAt: "2026-12-15T20:00:00.000Z",
+  };
+
+  /** Runs the real 20-second autopilot check against a list of chats the test can change. */
+  function autopilot(replies: Array<string | { fails: true }>) {
+    vi.useFakeTimers({ now: Date.UTC(2026, 11, 15, 20) });
+    const list: Array<typeof work> = [{ ...work }];
+    const bridge = setup({ threads: list });
+    Object.assign(bridge.context, {
+      config: {
+        ...bridge.context.config,
+        autopilot: true,
+        proactive: true,
+        replyTo: "+15555550123",
+      },
+      ledger: openLedger(NodePath.join(NodePath.dirname(bridge.statePath), "ledger.json")),
+    });
+    bridge.state.set(chat, "op-grok");
+    const notes: string[] = [];
+    let minutes = 0;
+    const fake = bridgeIo.runT3;
+    bridgeIo.runT3 = async (config, args, stdin) => {
+      if (args[1] === "show") return { code: 0, stdout: "{}", stderr: "" };
+      if (args[1] !== "send") return fake(config, args, stdin);
+      notes.push(stdin ?? "");
+      const reply = replies.shift() ?? "NONE";
+      if (typeof reply !== "string") return { code: 1, stdout: "", stderr: "Provider is down\n" };
+      return {
+        code: 0,
+        stdout: JSON.stringify({ threadId: args[2], runId: "r", status: "completed", reply }),
+        stderr: "",
+      };
+    };
+    startAutopilot(bridge.context, (_key: string, job: () => Promise<void>) => job());
+    const check = (change: Partial<typeof work> = {}) => {
+      minutes += 1;
+      const updatedAt = `2026-12-15T20:${String(minutes).padStart(2, "0")}:00.000Z`;
+      Object.assign(list[0]!, change, { updatedAt });
+      return vi.advanceTimersByTimeAsync(20_000);
+    };
+    return { ...bridge, notes, check };
+  }
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
+
+  it("names the chat once, then drops the title while it is still the topic", async () => {
+    const bridge = autopilot(["DONE: The invoice total is fixed.", "ASK Deploy it now?"]);
+    await bridge.check();
+    await bridge.check({ status: "completed" });
+    await bridge.check({ latestRunId: "run-2" });
+    expect(bridge.texts).toEqual(["Billing page: The invoice total is fixed.", "Deploy it now?"]);
+  });
+
+  it("names the chat again after a text about something else", async () => {
+    const bridge = autopilot([
+      "DONE: The invoice total is fixed.",
+      "Your flight is at nine.",
+      "ASK Deploy it now?",
+    ]);
+    await bridge.check();
+    await bridge.check({ status: "completed" });
+    await bridge.text("When is my flight?");
+    await bridge.check({ latestRunId: "run-2" });
+    expect(bridge.texts.slice(1)).toEqual([
+      "Your flight is at nine.",
+      "Billing page: Deploy it now?",
+    ]);
+  });
+
+  it("asks the real question when one run waits twice, and never sends an empty wait text", async () => {
+    const bridge = autopilot(["ASK Which currency?", "ASK Round up or down?"]);
+    await bridge.check();
+    await bridge.check({ status: "waiting" });
+    await bridge.check({ status: "running" });
+    await bridge.check({ status: "waiting" });
+    await bridge.check();
+    expect(bridge.texts).toEqual(["Billing page: Which currency?", "Round up or down?"]);
+    expect(bridge.notes).toHaveLength(2);
+  });
+
+  it("still says a chat needs you when the assistant cannot read it", async () => {
+    const bridge = autopilot([{ fails: true }]);
+    await bridge.check();
+    await bridge.check({ status: "waiting" });
+    await bridge.check();
+    expect(bridge.texts).toEqual(["Billing page needs you."]);
+  });
+
+  it("says a run failed when the assistant cannot read that either", async () => {
+    const bridge = autopilot([{ fails: true }]);
+    await bridge.check();
+    await bridge.check({ status: "failed" });
+    expect(bridge.texts).toEqual(["Billing page failed its last run."]);
+  });
+});
+
+it("keeps the last topic across a restart", () => {
+  const bridge = setup({ threads: [] });
+  const lastTopic = { threadId: "work-1", text: "Which currency?", at: 1 };
+  bridge.state.setProactive({ ...bridge.state.proactive(), lastTopic });
+  expect(bridgeState(bridge.statePath).proactive().lastTopic).toEqual(lastTopic);
 });
