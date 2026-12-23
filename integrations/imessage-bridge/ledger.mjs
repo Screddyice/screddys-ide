@@ -878,7 +878,11 @@ const cap = (s) => (s ? s.replace(/^\w/u, (c) => c.toUpperCase()) : s);
  * Four-part status texts, built from the ledger plus live IDE state so
  * queued work, progress and blockers show up without inventing a second count.
  */
-export function ledgerStatusTexts(ledger, ideState, { now = Date.now } = {}) {
+export function ledgerStatusTexts(...args) {
+  return naturalStatusTexts(ledgerStatusState(...args));
+}
+
+export function ledgerStatusState(ledger, ideState, { now = Date.now } = {}) {
   const at = asTime(now);
   const tasks = (ledger?.tasks ?? []).filter(
     (task) => !task.sourceChatKey || task.threadId || task.status !== "queued",
@@ -940,6 +944,7 @@ export function ledgerStatusTexts(ledger, ideState, { now = Date.now } = {}) {
     work: [...workByTitle.values()],
     agentCount: ideState?.agentCount,
     waiting: waitingTasks.map((task) => ({
+      threadId: task.threadId,
       title: task.title,
       need:
         task.blockerNote || (task.status === "blocked" ? "it is stuck" : "it's waiting for you"),
@@ -947,6 +952,7 @@ export function ledgerStatusTexts(ledger, ideState, { now = Date.now } = {}) {
     finished: [
       ...(ideState?.finished ?? []),
       ...finished.map((task) => ({
+        threadId: task.threadId,
         title: task.title,
         outcome: `${humanizeTitle(task.title)} finished`,
       })),
@@ -972,7 +978,7 @@ export function ledgerStatusTexts(ledger, ideState, { now = Date.now } = {}) {
       return match ? { ...thread, progressNote: match.progressNote } : thread;
     });
   }
-  return naturalStatusTexts(state);
+  return state;
 }
 
 export function sampleTrackerText() {
