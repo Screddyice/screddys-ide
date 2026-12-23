@@ -8,12 +8,15 @@ import { WorkspaceChromeHideButton } from "./WorkspaceChromeHideButton";
 export function WorkspacePageHeader({
   electron = false,
   reserveNativeControls = electron,
+  besidePanelToggle = false,
   className,
   children,
   ...props
 }: ComponentPropsWithoutRef<"header"> & {
   readonly electron?: boolean;
   readonly reserveNativeControls?: boolean;
+  /** The window's right panel toggle sits in this header's corner, so the eye goes to its left. */
+  readonly besidePanelToggle?: boolean;
 }) {
   const [hidden] = useWorkspaceChromeHidden();
   if (hidden) return null;
@@ -33,6 +36,8 @@ export function WorkspacePageHeader({
         className={cn(
           "absolute top-1/2 right-[var(--workspace-gutter-end)] z-10 flex -translate-y-1/2 items-center [-webkit-app-region:no-drag]",
           reserveNativeControls && "wco:right-[var(--workspace-native-controls-inset)]",
+          besidePanelToggle &&
+            "right-[calc(var(--workspace-controls-right)+2.375rem)] wco:right-[calc(var(--workspace-controls-right)+2.375rem)]",
         )}
       >
         <WorkspaceChromeHideButton />

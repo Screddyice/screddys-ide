@@ -24,6 +24,7 @@ import {
   useTextGenerationTargets,
   useTextGeneratorModels,
   TEXT_GENERATOR_PRESETS,
+  defaultTextGeneratorModel,
   type TextGeneratorPreset,
   textGeneratorBrand,
   textGeneratorDisplayName,
@@ -178,9 +179,14 @@ export function TextGeneratorsSettings({
           editing={editing}
           providers={providers}
           onClose={() => setEditing(null)}
-          onSave={(id, config) =>
+          onSave={(id, config, model) =>
             updateSettings(
-              { textGenerators: { [id]: config } },
+              {
+                textGenerators: { [id]: config },
+                ...(model === undefined
+                  ? {}
+                  : { textGenerationModelSelection: createModelSelection(id, model) }),
+              },
               { onSaved: () => rereadTextGeneratorModels(environmentId, id) },
             )
           }
@@ -257,7 +263,7 @@ function TextGeneratorWizard({
   readonly editing: Editing;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly onClose: () => void;
-  readonly onSave: (id: ProviderInstanceId, config: TextGeneratorConfig) => void;
+  readonly onSave: (id: ProviderInstanceId, config: TextGeneratorConfig, model?: string) => void;
   readonly newId: (preset: TextGeneratorPreset) => ProviderInstanceId;
 }) {
   const existing = editing === "new" ? null : editing.config;
@@ -289,11 +295,11 @@ function TextGeneratorWizard({
     apiKey,
     enabled: existing?.enabled ?? true,
   });
-  const keyRequired = existing === null && preset.id !== "custom";
-  // Presets know their URL; only a custom endpoint, or one already saved as such, asks for it.
+  const keyRequired = existing === null && preset.apiKeyOptional !== true;
+  // Presets know their URL; a proxy, a custom endpoint, or one already saved as such asks for it.
   const showBaseUrl =
     existing === null
-      ? preset.id === "custom"
+      ? preset.editableBaseUrl === true
       : !["openai", "anthropic", "openrouter"].includes(textGeneratorBrand(existing));
   const canConnect = keyValid && Option.isSome(config) && (!keyRequired || apiKey !== "");
   const name = Option.isSome(config) ? textGeneratorDisplayName(config.value) : preset.label;
@@ -310,7 +316,11 @@ function TextGeneratorWizard({
       setCheckError(result.error);
       return;
     }
-    onSave(id, config.value);
+    const model =
+      existing === null && savedId === null
+        ? (defaultTextGeneratorModel(preset, result.models) ?? undefined)
+        : undefined;
+    onSave(id, config.value, model);
     setSavedId(id);
     setModelCount(result.models.length);
     setStep(1);
@@ -351,7 +361,7 @@ function TextGeneratorWizard({
                     <div
                       role="radiogroup"
                       aria-label="Service"
-                      className="grid grid-cols-2 gap-2 sm:grid-cols-4"
+                      className="grid grid-cols-2 gap-2 sm:grid-cols-3"
                     >
                       {TEXT_GENERATOR_PRESETS.map((candidate) => {
                         const selected = candidate.id === preset.id;
@@ -386,6 +396,13 @@ function TextGeneratorWizard({
                         );
                       })}
                     </div>
+                    {preset.id === "grok-proxy" ? (
+                      <p className="text-sm text-muted-foreground">
+                        No API key. {preset.defaultModel} is selected for text generation when the
+                        proxy lists it, so follow-up drafts finish within 12 seconds. Change the URL
+                        for a tunnel or another host.
+                      </p>
+                    ) : null}
                   </div>
                 ) : null}
                 {showBaseUrl ? (
@@ -400,7 +417,7 @@ function TextGeneratorWizard({
                         setCheckError(null);
                       }}
                       spellCheck={false}
-                      autoFocus={existing === null && preset.id === "custom"}
+                      autoFocus={existing === null && preset.editableBaseUrl === true}
                     />
                   </div>
                 ) : null}
@@ -419,7 +436,7 @@ function TextGeneratorWizard({
                       setCheckError(null);
                     }}
                     onSecretChange={(secret) => setKeyDraft(secret ?? "")}
-                    autoFocus={existing === null && preset.id !== "custom"}
+                    autoFocus={existing === null && preset.editableBaseUrl !== true}
                     onValidityChange={setKeyValid}
                   />
                 </div>
@@ -430,7 +447,7 @@ function TextGeneratorWizard({
                     placeholder={
                       existing !== null
                         ? textGeneratorDisplayName(existing)
-                        : preset.id === "custom"
+                        : preset.editableBaseUrl === true
                           ? "e.g. My local model"
                           : preset.label
                     }

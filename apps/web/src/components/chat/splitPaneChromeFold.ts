@@ -7,12 +7,17 @@ import type { SplitPaneCount } from "./SplitThreadButton";
  * the lower-priority icons leave the header and move into the pane's "..." menu. The CSS and the
  * menu share these numbers so an icon is never both shown and listed, or neither.
  */
-const PANE_FOLD_APPEARANCE_REM = 36;
-const PANE_FOLD_SPLIT_REM = 24;
+const PANE_FOLD = { appearanceRem: 36, splitRem: 24 };
+/** The single-pane header folds on its own content width, after the space its panel toggles take. */
+export const CHAT_HEADER_FOLD = { appearanceRem: 26, splitRem: 16 };
 
 /** Tailwind container-query classes keyed to the thresholds above (pane container `chat-pane`). */
 export const FOLD_HIDE_BELOW_APPEARANCE_CLASS = "@max-[36rem]/chat-pane:hidden";
 export const FOLD_HIDE_BELOW_SPLIT_CLASS = "@max-[24rem]/chat-pane:hidden";
+/** The same for the single-pane header (container `chat-header`), whose split button drops its label first. */
+export const CHAT_HEADER_HIDE_SPLIT_LABEL_CLASS = "@max-[30rem]/chat-header:hidden";
+export const CHAT_HEADER_HIDE_APPEARANCE_CLASS = "@max-[26rem]/chat-header:hidden";
+export const CHAT_HEADER_NARROWEST_HIDDEN_CLASS = "@max-[16rem]/chat-header:hidden";
 
 const PANE_CHROME_MENU_PREFIX = "pane-chrome:";
 
@@ -23,11 +28,15 @@ export interface FoldedChrome {
   readonly split: boolean;
 }
 
-export function foldedChromeForWidth(paneWidthPx: number, rootFontPx: number): FoldedChrome {
-  const rem = paneWidthPx / (rootFontPx > 0 ? rootFontPx : 16);
+export function foldedChromeForWidth(
+  widthPx: number,
+  rootFontPx: number,
+  fold = PANE_FOLD,
+): FoldedChrome {
+  const rem = widthPx / (rootFontPx > 0 ? rootFontPx : 16);
   return {
-    appearanceAndToolbar: rem < PANE_FOLD_APPEARANCE_REM,
-    split: rem < PANE_FOLD_SPLIT_REM,
+    appearanceAndToolbar: rem < fold.appearanceRem,
+    split: rem < fold.splitRem,
   };
 }
 

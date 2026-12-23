@@ -4,6 +4,7 @@ import type { ContextMenuItem } from "@t3tools/contracts";
 import { SplitContext } from "../components/chat/SplitThreadButton";
 import {
   buildFoldedChromeItems,
+  CHAT_HEADER_FOLD,
   foldedChromeForWidth,
   parsePaneChromeMenuId,
 } from "../components/chat/splitPaneChromeFold";
@@ -11,8 +12,8 @@ import { useWorkspaceChromeHidden } from "../workspaceChromeHidden";
 import { useTheme } from "./useTheme";
 
 /**
- * The header icons a split pane folded into its "..." menu, measured from the pane header that was
- * clicked so the menu always lists exactly the icons the CSS hid at that width.
+ * The icons a chat header folded into its "..." menu, measured from the header that was clicked so
+ * the menu always lists exactly the icons the CSS hid at that width.
  */
 export function useSplitPaneChromeMenu() {
   const split = use(SplitContext);
@@ -22,10 +23,22 @@ export function useSplitPaneChromeMenu() {
 
   return {
     items(anchor: HTMLElement | null): ReadonlyArray<ContextMenuItem<string>> {
+      const rootFont = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+      const single = anchor?.closest<HTMLElement>("[data-single-pane-header]");
+      if (single) {
+        const { paddingLeft, paddingRight } = getComputedStyle(single);
+        const width =
+          single.clientWidth - Number.parseFloat(paddingLeft) - Number.parseFloat(paddingRight);
+        return buildFoldedChromeItems({
+          folded: foldedChromeForWidth(width, rootFont, CHAT_HEADER_FOLD),
+          hasSplitControl: true,
+          nextAppearance,
+          paneCount: split?.paneCount ?? null,
+        });
+      }
       const header = anchor?.closest<HTMLElement>("[data-split-pane-header]") ?? null;
       const pane = header?.closest<HTMLElement>("[data-split-layout-pane]") ?? header;
       if (!pane || !split) return [];
-      const rootFont = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
       return buildFoldedChromeItems({
         folded: foldedChromeForWidth(pane.getBoundingClientRect().width, rootFont),
         hasSplitControl: header?.hasAttribute("data-split-pane-leading") ?? false,
