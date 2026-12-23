@@ -9,7 +9,7 @@ SELF_PROMPT="off"
 SUITE="all"
 DRY_RUN=0
 AGENT="${HARBOR_AGENT:-claude-code}"
-MODEL="${HARBOR_MODEL:-anthropic/claude-sonnet-4}"
+MODEL="${HARBOR_MODEL:-anthropic/claude-sonnet-5-6}"
 
 usage() {
   cat <<'EOF'
