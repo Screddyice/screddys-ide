@@ -452,6 +452,37 @@ describe("conversation-owned work", () => {
   });
 });
 
+it("drops the reply to a text that a newer one replaced while the agent ran", async () => {
+  const bridge = setup({ threads: [grokChat] });
+  bridge.state.set(chat, "op-grok");
+  const requests: string[] = [];
+  using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    requests.push(String(input));
+    return Response.json({ data: { guid: chat } });
+  });
+  // A fresh module has an unused send limit, so only the newer text can stop the reply.
+  vi.resetModules();
+  const fresh = await import("./bridge.mjs");
+  let newer = true;
+  fresh.bridgeIo.runT3 = async (config, args, stdin) => {
+    if (args[1] === "send" && newer) bridge.state.accept(chat, "correction");
+    return bridgeIo.runT3(config, args, stdin);
+  };
+  const receive = (guid: string) =>
+    fresh.handleRevision(bridge.context, chat, bridge.state.accept(chat, guid), {
+      guid,
+      text: "Check billing",
+      sender: "+15555550123",
+      chatGuid: chat,
+    });
+  await receive("first");
+  expect(bridge.calls.some((call) => call.args[1] === "send")).toBe(true);
+  expect(requests).toEqual([]);
+  newer = false;
+  await receive("second");
+  expect(requests.length).toBeGreaterThan(0);
+});
+
 it("preserves the unsent tail and new arrivals during delivery", async () => {
   const bridge = setup({ threads: [] });
   const box = heldTexts();
