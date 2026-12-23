@@ -12,6 +12,15 @@ export type WorkStaysReason = "undecided" | "owner" | "excluded";
 /** "Acme-1", "acme 1" and "ACME_1" are the same name. */
 const comparable = (value: string) => value.toLowerCase().replace(/[-_\s]/g, "");
 
+/** Whether a name whose work never moves appears in any of the texts. */
+export function hasExcludedName(
+  excluded: ReadonlyArray<string>,
+  texts: ReadonlyArray<string>,
+): boolean {
+  const names = excluded.map(comparable).filter((name) => name !== "");
+  return texts.map(comparable).some((text) => names.some((name) => text.includes(name)));
+}
+
 /**
  * Why work must stay on its machine, or null when it may move. `names` holds every place an
  * excluded name may show: the repository, its folder, the project and the thread title.
@@ -25,7 +34,5 @@ export function whyWorkStays(
   if (!owner || !policy.owners.some((allowed) => allowed.toLowerCase() === owner)) {
     return "owner";
   }
-  const names = work.names.map(comparable);
-  const excluded = policy.excluded.map(comparable).filter((name) => name !== "");
-  return excluded.some((name) => names.some((value) => value.includes(name))) ? "excluded" : null;
+  return hasExcludedName(policy.excluded, work.names) ? "excluded" : null;
 }
