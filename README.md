@@ -107,13 +107,13 @@ The server can also take a backup over. On a machine that has not seen the threa
 
 ### Let the phone switch between your Mac and the cloud
 
-On the phone, open each machine's settings and choose **Use as my Mac** on one and **Use as my cloud server** on the other. From then on every message goes to the Mac while it is reachable and to the cloud while it is away. Above the message box the phone says which machine takes the next message and why; tap it to keep a thread on one machine instead.
+On the phone, open each machine's settings and choose **Use as my Mac** on one and **Use as my cloud server** on the other. From then on every message goes to the Mac while it is reachable and to the cloud while it is away, for threads you have and for new ones. Above the message box the phone says which machine takes the next message and why; tap it to keep a thread on one machine instead.
 
 When a thread changes machines, the conversation goes with your message, and its saved files open in a worktree of their own on the other side. When the Mac comes back, your next message returns to the original thread with the cloud's commits and edits. Nothing starts because a connection changed: a thread only moves when you send, and one that is still working stays where it is.
 
 If it can't move safely, nothing is sent and your message stays in the box with the reason. That happens when both machines changed the files, the original thread went on by itself, the agent is not signed in on the other machine, or the message has attachments. If only the files could not come, for example because the repository is public, the conversation continues and the phone says so.
 
-Both machines need the repository as a project, with **Back up unfinished work** on for files to move. The phone remembers each machine's allowed and excluded lists, so they still apply while that machine is off. If the Mac was away, the phone looks for it again when you start typing, so you don't have to wait for it to notice.
+Both machines need the repository as a project, with **Back up unfinished work** on for files to move. The phone remembers each machine's allowed and excluded lists, so they still apply while that machine is off. If the Mac was away, the phone looks for it again when you open a new thread or start typing, so you don't have to wait for it to notice.
 
 ## Remember which threads were open (ClaudeMem)
 
