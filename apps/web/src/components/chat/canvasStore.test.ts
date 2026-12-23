@@ -13,6 +13,7 @@ const threadRef = {
 };
 const otherThreadRef = { ...threadRef, threadId: ThreadId.make("thread-2") };
 const measurements = (width: number, height = 900): ChatCanvasMeasurements => ({
+  origin: { x: 260, y: 40 },
   width,
   height,
   padding: 48,
@@ -55,6 +56,26 @@ describe("chat canvas model", () => {
     const model = resolve(400);
     expect(model.layout.overlapsDetailsCard).toBe(true);
     expect(model.detailsCardMode).toBe("popover");
+  });
+
+  it("leaves the chat alone while the preview floats, and keeps its dock in window coordinates", () => {
+    const resolve = (canvasPreview: ChatCanvasPreview | null) =>
+      resolveChatCanvasModel({
+        measurements: measurements(1100),
+        detailsCardMeasurement: null,
+        threadRef,
+        preview: canvasPreview,
+        detailsCardInlineOpen: false,
+      });
+    const docked = resolve(preview);
+    const floating = resolve({ ...preview, floating: true });
+    expect(floating.layout).toEqual(resolve(null).layout);
+    expect(docked.layout.chat).not.toEqual(floating.layout.chat);
+    expect(floating.previewDock).toEqual({
+      ...docked.layout.frame,
+      x: docked.layout.frame!.x + 260,
+      y: docked.layout.frame!.y + 40,
+    });
   });
 
   it("ignores a details card measured for another thread", () => {

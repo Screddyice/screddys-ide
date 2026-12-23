@@ -19,9 +19,10 @@ Each device opens in its own tab. Use **+ → Device** to open another, and
 double-click a tab name or choose **Rename** from its context menu to rename it.
 Only the visible tab streams video; switching tabs keeps both devices running.
 Choose **Float device over chat** in the toolbar to keep watching and tapping the
-device in a small window while the right panel shows something else; drag the
-window by its handle, resize it from any edge, and use **Open in right panel**
-to bring it back.
+device in a small window while the right panel shows something else. Drag it by
+the dot in its top-right corner to anywhere in the app window, or near the
+chat's bottom-right corner to snap it back into place. Resize it from any edge,
+and use **Open in right panel** to bring it back.
 Turn off **Use devices** in **Settings → Devices** to stop the
 helper processes; simulators and emulators keep running until you power them
 off.

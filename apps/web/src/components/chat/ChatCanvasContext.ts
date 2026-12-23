@@ -2,6 +2,7 @@ import { createContext, useContext } from "react";
 import type { resolveChatCanvasLayout } from "./chatCanvasLayout";
 import type { resolveThreadDetailsCardLayout } from "./threadDetailsCardLayout";
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { PreviewMiniPlayerFrame } from "../preview/previewMiniPlayerLayout";
 
 /** The inline details card's measured full-density height at a card width. */
 export interface DetailsCardMeasurement {
@@ -15,6 +16,8 @@ export const ChatCanvasContext = createContext<{
   lane: { padding: number; minChatWidth: number };
   layout: ReturnType<typeof resolveChatCanvasLayout>;
   previewKey: string | null;
+  /** The mini player's corner spot in window coordinates. */
+  previewDock: PreviewMiniPlayerFrame | null;
   registerTimeline: (element: HTMLElement | null) => void;
   measureDetailsCard: (measurement: DetailsCardMeasurement) => void;
   detailsCardTopInset: number;
