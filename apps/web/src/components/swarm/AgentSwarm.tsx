@@ -2,6 +2,7 @@ import type { SwarmModelFamily } from "@t3tools/contracts";
 import {
   buildSwarmView,
   formatSwarmRate,
+  formatAgentRate,
   formatTokensPerSecond,
   SWARM_FAMILY_LABELS,
   swarmBurnLevel,
@@ -138,7 +139,7 @@ function AgentRow({ agent }: { readonly agent: SwarmViewAgent }) {
             flowing ? "text-foreground" : "text-muted-foreground",
           )}
         >
-          {formatTokensPerSecond(agent.outputTokensPerSecond)}
+          {formatAgentRate(agent)}
         </span>
         <span className="block text-2xs text-muted-foreground">
           {agent.sessionTokens === null

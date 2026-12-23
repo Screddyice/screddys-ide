@@ -17,6 +17,7 @@ import {
   observeTimelineRun,
   type TimelineRunObservation,
 } from "./timelineScrollAnchoring";
+import { registerTimelinePageScroller } from "~/lib/pageKeyScrolling";
 import { createPageScrollController, type PageScrollKey } from "./pageScrollController";
 import {
   FOLLOWING,
@@ -305,6 +306,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   const scrollToEnd = (animated: boolean = false) => {
     // Stops a running position restore; follow itself is re-armed below.
     viewportRef.current?.navigate({ releasesFollow: false });
+    pageScrollControllerRef.current?.cancel();
     followStore.dispatch(visit, { type: "followEnd" });
     visitScroll().showScrollDebouncer.cancel();
     setShowScrollToBottom(false);
@@ -360,9 +362,11 @@ export function useTimelineFollow(input: TimelineFollowInput) {
       onScrollStart: handlePageScrollStart,
     });
     pageScrollControllerRef.current = controller;
+    const unregisterPageScroll = registerTimelinePageScroller(viewport.scrollNode, controller);
     return () => {
       unsubscribe();
-      controller.dispose();
+      unregisterPageScroll();
+      controller.cancel();
       if (pageScrollControllerRef.current === controller) pageScrollControllerRef.current = null;
       if (viewportRef.current === viewport) viewportRef.current = null;
       const scroll = visitScrollRef.current;
