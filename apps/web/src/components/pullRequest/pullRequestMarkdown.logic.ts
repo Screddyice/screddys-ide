@@ -24,7 +24,10 @@ type MarkdownNode = {
 const AUTOLINK_IGNORED_TYPES = new Set(["link", "linkReference"]);
 
 export function remarkPullRequestAutolinks(options: {
-  readonly autolinks: (text: string) => ReadonlyArray<ReferenceAutolink>;
+  /** A link without a kind is drawn as an ordinary link, with its site's logo. */
+  readonly autolinks: (
+    text: string,
+  ) => ReadonlyArray<Omit<ReferenceAutolink, "kind"> & Partial<Pick<ReferenceAutolink, "kind">>>;
 }) {
   const visit = (node: MarkdownNode): void => {
     const children = node.children;
@@ -48,7 +51,7 @@ export function remarkPullRequestAutolinks(options: {
         replacements.push({
           type: "link",
           url: link.url,
-          data: { hProperties: { dataPullRequestAutolink: link.kind } },
+          ...(link.kind ? { data: { hProperties: { dataPullRequestAutolink: link.kind } } } : {}),
           children: [{ type: "text", value: link.label }],
         });
         start = link.index + link.text.length;
