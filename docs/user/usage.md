@@ -8,7 +8,7 @@ On mobile, choose **Usage** in the workspace navigation.
 
 ## Understand your usage
 
-**Usage** combines Codex, Claude Code, Grok Build, OpenCode, Antigravity, Pi, Muse Code, and Cursor history
+**Usage** combines Codex, Claude Code, Grok Build, OpenCode, Antigravity, Pi, Muse Code, Cursor, and Devin history
 from your connected environments. It shows token use, cache savings, model breakdowns, and estimated API-equivalent
 cost, split by token type and by speed. These estimates are not your subscription bill.
 **Premium** is what Fast and Ultrafast requests cost above standard rates. Cost that cannot be
@@ -28,6 +28,10 @@ Cursor reads account usage from Cursor's API for the account you signed in with 
 `CURSOR_API_KEY`. This includes headless T3 sessions and desktop usage across machines; the same
 account counts once across connected environments. T3 does not estimate missing tokens from
 conversation text.
+
+If Token Monitor is installed on the server, its daily totals fill in Cursor and Devin days that
+have no usage here, so both count without a Cursor sign-in. Those tokens are missing from 24-hour
+views, because Token Monitor saves whole days.
 
 Usage includes each configured account's history, including disabled accounts. Custom homes follow
 the account's home setting or its `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, or `GROK_HOME` environment
