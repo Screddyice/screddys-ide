@@ -2,7 +2,6 @@ import { isQuietHours, splitPlainTexts } from "./core.mjs";
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 const MAX_CHARS = 480;
-const MAX_PARTS = 3;
 
 /**
  * Local apps text the owner via POST /bluebubbles/<webhookToken>/notify {"text", "source"}; the
@@ -38,7 +37,7 @@ export function notifyHandler({
     while (sentAt.length && sentAt[0] < hourAgo) sentAt.shift();
     if (sentAt.length >= perHour)
       return { status: 429, body: { error: "too many texts this hour" } };
-    const parts = splitPlainTexts(text).slice(0, MAX_PARTS);
+    const parts = [splitPlainTexts(text).join("\n\n")].filter(Boolean);
     if (parts.length === 0) return { status: 400, body: { error: "text is empty after cleanup" } };
     sentAt.push(at.getTime());
     try {

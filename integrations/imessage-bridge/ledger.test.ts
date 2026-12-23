@@ -83,6 +83,9 @@ describe("shouldIntake and splitTasks", () => {
       "I'll keep track of the weekly harness check and text you when it is done, or right away if it needs you.",
       "Four things are waiting on you. I need you to check on it; the last run failed for the weekly harness check.",
       "Just a reminder: the weekly harness check work is stuck. I need you to check on it for the weekly harness check.",
+      "Weekly harness check needs you: approve Calendar access.",
+      "Weekly harness check failed its last run.",
+      "Two things need you. Weekly harness check needs you. Task tracking needs you.",
     ]) {
       expect(shouldIntake(text), text).toBe(false);
       expect(splitTasks(text), text).toEqual([]);
@@ -422,7 +425,7 @@ describe("reminders, quiet hours and idle nudges", () => {
     );
     const text = formatWaiting(second.ledger.tasks, { reminder: true });
     expect(text.startsWith("Just a reminder:")).toBe(true);
-    expect(text).toMatch(/two things are waiting/i);
+    expect(text).toMatch(/two things need you/i);
     assertPlain(text);
   });
 
@@ -531,8 +534,23 @@ describe("plain-language texts", () => {
         blockerNote: "approve Calendar access",
       },
     ]);
-    expect(waiting).toMatch(/waiting on you/i);
-    expect(waiting).toMatch(/approve Calendar access/i);
+    expect(waiting).toBe("Weekly harness check needs you: approve Calendar access.");
+    const vague = formatWaiting([
+      { title: "Weekly harness check", status: "waiting_on_shawn", blockerNote: "step in" },
+    ]);
+    expect(vague).toBe("Weekly harness check needs you.");
+    const failed = formatWaiting([
+      {
+        title: "Weekly harness check",
+        status: "blocked",
+        blockerNote: "check on it; the last run failed",
+      },
+    ]);
+    expect(failed).toBe("Weekly harness check failed its last run.");
+    const question = formatWaiting([
+      { title: "Task tracking", status: "waiting_on_shawn", blockerNote: "Which list first?" },
+    ]);
+    expect(question).toBe("Task tracking needs you: Which list first?");
     const idle = formatIdleNudge({
       reason: "stuck",
       task: { title: "Weekly harness check" },

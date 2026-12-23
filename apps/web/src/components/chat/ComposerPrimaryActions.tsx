@@ -50,6 +50,8 @@ interface ComposerPrimaryActionsProps {
   preserveComposerFocusOnPointerDown?: boolean;
   isEditingQueuedMessage?: boolean;
   onSubmitMessage?: MouseEventHandler<HTMLButtonElement>;
+  /** Sends with the action the main button does not show; omit to hide that second button. */
+  onSubmitAlternate?: MouseEventHandler<HTMLButtonElement>;
   onResume?: () => void;
   onPreviousPendingQuestion: () => void;
   onInterrupt: () => void;
@@ -103,6 +105,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   preserveComposerFocusOnPointerDown = false,
   isEditingQueuedMessage = false,
   onSubmitMessage,
+  onSubmitAlternate,
   onResume,
   onPreviousPendingQuestion,
   onInterrupt,
@@ -230,6 +233,8 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       ? formatContextWindowTokens(compactBeforeSendTokens)
       : null;
   const compactsBeforeSend = compactTokens !== null && !keepFullHistory;
+  const showsFollowUpLabel =
+    isRunning && !showResume && !isEditingQueuedMessage && compactTokens === null;
 
   const submitLabel = showResume
     ? "Resume thread"
@@ -264,7 +269,10 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     <button
       type={showResume ? "button" : "submit"}
       className={cn(
-        "relative isolate flex h-9 w-9 items-center justify-center overflow-hidden rounded-full shadow-xs transition-all duration-150 enabled:cursor-pointer enabled:inset-shadow-control-highlight hover:scale-105 active:inset-shadow-control-pressed active:shadow-none disabled:pointer-events-none disabled:shadow-none disabled:hover:scale-100 sm:h-8 sm:w-8 [&_svg]:pointer-events-none",
+        "relative isolate flex h-9 items-center justify-center overflow-hidden rounded-full shadow-xs transition-all duration-150 enabled:cursor-pointer enabled:inset-shadow-control-highlight hover:scale-105 active:inset-shadow-control-pressed active:shadow-none disabled:pointer-events-none disabled:shadow-none disabled:hover:scale-100 sm:h-8 [&_svg]:pointer-events-none",
+        showsFollowUpLabel
+          ? "shrink-0 gap-1.5 px-3 text-base font-medium sm:text-sm"
+          : "w-9 sm:w-8",
         stageBackdropVariant
           ? "bg-transparent text-white enabled:shadow-black/24 enabled:hover:brightness-110 disabled:opacity-64"
           : "glass-tint glass-specular [--glass-tint:var(--message-action)] text-message-action-foreground disabled:[--glass-tint:color-mix(in_oklab,var(--foreground)_12%,transparent)] disabled:text-muted-foreground",
@@ -305,6 +313,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
           />
         </svg>
       )}
+      {showsFollowUpLabel ? (isQueuing ? "Queue" : "Steer") : null}
     </button>
   );
 
@@ -314,10 +323,39 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       <TooltipPopup>{submitTooltip}</TooltipPopup>
     </Tooltip>
   );
+  const alternateLabel = isQueuing ? "Steer" : "Queue";
+  const alternateSubmit =
+    showsFollowUpLabel && canSteer && onSubmitAlternate ? (
+      <Tooltip key="submit-alternate">
+        <TooltipTrigger render={<span className="inline-flex" />}>
+          <Button
+            size="sm-pill"
+            variant="glass"
+            {...pointerFocusProps}
+            disabled={
+              isSendBusy || isSendDisabled || isEnvironmentUnavailable || !hasSendableContent
+            }
+            aria-label={`${alternateLabel} message`}
+            onClick={onSubmitAlternate}
+          >
+            {isQueuing ? (
+              <CornerUpRightIcon aria-hidden="true" />
+            ) : (
+              <ListPlusIcon aria-hidden="true" />
+            )}
+            <span className="@max-[360px]/composer-surface:hidden">{alternateLabel}</span>
+          </Button>
+        </TooltipTrigger>
+        <TooltipPopup>
+          {isQueuing ? "Send into the current turn" : "Send after the current turn"}
+        </TooltipPopup>
+      </Tooltip>
+    ) : null;
   if (compactTokens === null) {
     return (
       <>
         {children}
+        {alternateSubmit}
         {submit}
       </>
     );

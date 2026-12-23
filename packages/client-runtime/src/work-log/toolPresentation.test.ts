@@ -77,4 +77,50 @@ describe("extractToolActivityPresentation", () => {
       }),
     ).toEqual({});
   });
+
+  // Not every brand serves /favicon.ico, which is where a "website" icon looks: cmem.ai returns 404.
+  const logo = (domain: string) => ({
+    _tag: "themed-logo",
+    logoUrl: `https://www.google.com/s2/favicons?domain=${domain}&sz=64`,
+  });
+
+  it("names and brands every Claude-Mem server the same way", () => {
+    const claudeMem = {
+      key: "mcp:claude-mem",
+      name: "Claude-Mem",
+      kind: "integration",
+      icon: logo("cmem.ai"),
+    };
+    for (const [key, name] of [
+      ["mcp:mcp-search", "mcp search"],
+      ["mcp:plugin_claude-mem_mcp-search", "claude-mem"],
+      ["mcp:cmem", "cmem"],
+      ["mcp:screddy-memory", "screddy memory"],
+      ["mcp:asdk_app_6adf", "CMEM"],
+    ])
+      expect(
+        extractToolActivityPresentation({ toolSource: { key, name, kind: "integration" } }),
+      ).toEqual({ toolSource: claudeMem });
+    expect(
+      extractToolActivityPresentation({
+        type: "dynamic_tool",
+        toolName: "claude-mem__work_state_write",
+      }),
+    ).toEqual({ toolSource: claudeMem });
+  });
+
+  it("adds a known brand's logo without renaming the tool or replacing a logo it came with", () => {
+    const composio = { key: "mcp:composio-tmn", name: "composio tmn", kind: "integration" };
+    expect(extractToolActivityPresentation({ toolSource: composio })).toEqual({
+      toolSource: { ...composio, icon: logo("composio.dev") },
+    });
+    const icon = { _tag: "themed-logo", logoUrl: "https://example.com/logo.png" };
+    expect(extractToolActivityPresentation({ toolSource: { ...composio, icon } })).toEqual({
+      toolSource: { ...composio, icon },
+    });
+    const unknown = { key: "mcp:corpus", name: "corpus", kind: "integration" };
+    expect(extractToolActivityPresentation({ toolSource: unknown })).toEqual({
+      toolSource: unknown,
+    });
+  });
 });

@@ -1,0 +1,13 @@
+job_name: terminal-bench-2-starter
+n_attempts: 1
+agents:
+  - name: claude-code
+    model_name: anthropic/claude-sonnet-5-6
+environment:
+  type: docker
+  delete: true
+datasets:
+  - name: terminal-bench
+    version: "2.0"
+orchestrator:
+  n_concurrent_trials: 2

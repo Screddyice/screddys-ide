@@ -1,5 +1,6 @@
 import { createRef } from "react";
 import { expect, it } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { render } from "../../test/render";
@@ -81,4 +82,21 @@ it("keeps a one-line placeholder at the compact split composer height", async ()
     editor.getBoundingClientRect().bottom - 1,
   );
   expect(editor.getBoundingClientRect().height).toBeLessThan(40);
+});
+
+it.each([
+  ["one-line", "Ask anything"],
+  ["multi-line", LONG],
+] as const)("types into the editor after a click on a %s placeholder", async (_name, text) => {
+  // No route is involved; the editor only reads its props.
+  await using _screen = await render(<Harness split={false} width={700} placeholder={text} />, {
+    router: false,
+  });
+  const editor = document.querySelector<HTMLElement>("[data-testid=composer-editor]")!;
+  const placeholder = document.querySelector<HTMLElement>("[data-tab-hint]")!.parentElement!;
+  const box = placeholder.getBoundingClientRect();
+  const hit = document.elementFromPoint(box.left + 20, box.top + 8) as HTMLElement;
+  await userEvent.click(hit);
+  await userEvent.keyboard("steer this");
+  await expect.element(editor).toHaveTextContent("steer this");
 });

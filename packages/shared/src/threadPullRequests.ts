@@ -1,9 +1,9 @@
 import type { ThreadLinkedPullRequest, ThreadPullRequestLink } from "@t3tools/contracts";
 
 /** Tombstones prevent sync from re-adding hidden members. */
-export function visibleThreadPullRequests(
-  links: ReadonlyArray<ThreadPullRequestLink>,
-): ReadonlyArray<ThreadPullRequestLink> {
+export function visibleThreadPullRequests<Link extends Pick<ThreadPullRequestLink, "source">>(
+  links: ReadonlyArray<Link>,
+): ReadonlyArray<Link> {
   return links.filter((link) => link.source !== "stack-dismissed");
 }
 

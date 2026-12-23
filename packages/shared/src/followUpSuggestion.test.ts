@@ -136,6 +136,31 @@ describe("followUpSuggestion", () => {
 });
 
 describe("extractNextAction", () => {
+  it("never offers a status bullet from a report as the next action", () => {
+    const report = [
+      "**Deploy**",
+      "- **Live commit:** `f7ea8705`, which is #653's merge commit. `main` had nothing newer, so nothing else shipped.",
+      "- **Restart:** 00:51:16 UTC, healthy in about 4 seconds.",
+      "- **Settings:** unchanged.",
+      "- Build: passed on the first run",
+      "- Test results: 12 passed, none skipped",
+      "- The previous build is saved on the server",
+    ].join("\n");
+    expect(extractNextAction(report)).toBeNull();
+    expect(followUpSuggestion({ title: "Stop false alerts", lastAssistant: report })).toBeNull();
+  });
+
+  it("still offers a bullet written as an instruction, without its bold markers", () => {
+    expect(
+      extractNextAction(
+        "- **Live:** yes\n- **Deploy #654** once its checks pass\n- Rollback saved",
+      ),
+    ).toBe("Deploy #654 once its checks pass");
+    expect(extractNextAction("**Next step:** run the desktop install.")).toBe(
+      "run the desktop install",
+    );
+  });
+
   it("reads a clearly marked next step and skips past-tense bullets", () => {
     expect(extractNextAction("All set for now.\nNext step: run the desktop install.")).toBe(
       "run the desktop install",
