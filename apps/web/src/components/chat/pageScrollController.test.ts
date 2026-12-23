@@ -199,6 +199,15 @@ describe("page scroll motion", () => {
     expect(isAnimating()).toBe(false);
   });
 
+  test("reaches the end when the content grows during the glide", () => {
+    const { container, run, tap } = setup({ scrollTop: 1000, scrollHeight: 2500 });
+    tap("PageDown");
+    run(15);
+    container.scrollHeight += 100;
+    run(120);
+    expect(container.scrollTop).toBe(1600);
+  });
+
   test("moves with content that shifts during the glide", () => {
     const { container, run, tap } = setup({ scrollTop: 5000 });
     tap("PageUp");

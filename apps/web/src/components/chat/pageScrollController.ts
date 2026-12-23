@@ -125,6 +125,7 @@ function getDefaultEnv(): PageScrollEnv {
 
 interface Glide {
   position: number;
+  /** May lie past the content, so a glide to the end still reaches it when the content grows. */
   target: number;
   velocity: number;
   /** What scrollTop read back after our last write; any difference is someone else's scroll. */
@@ -206,10 +207,10 @@ export function createPageScrollController({
       glide.target += speed * elapsed * direction(activeKey);
     }
     const maxScrollTop = Math.max(0, container.scrollHeight - container.clientHeight);
-    glide.target = Math.min(maxScrollTop, Math.max(0, glide.target));
+    const goal = Math.min(maxScrollTop, Math.max(0, glide.target));
 
     // Critically damped spring, solved exactly so the motion is the same at any frame rate.
-    const offset = glide.position - glide.target;
+    const offset = glide.position - goal;
     const impulse = glide.velocity + GLIDE_OMEGA_PER_MS * offset;
     const decay = Math.exp(-GLIDE_OMEGA_PER_MS * elapsed);
     const nextOffset = (offset + impulse * elapsed) * decay;
@@ -220,11 +221,11 @@ export function createPageScrollController({
       Math.abs(nextOffset) < GLIDE_REST_PX &&
       Math.abs(glide.velocity) < GLIDE_REST_PX_PER_MS
     ) {
-      container.scrollTop = glide.target;
+      container.scrollTop = goal;
       stopGlide();
       return;
     }
-    glide.position = Math.min(maxScrollTop, Math.max(0, glide.target + nextOffset));
+    glide.position = Math.min(maxScrollTop, Math.max(0, goal + nextOffset));
     container.scrollTop = glide.position;
     glide.written = container.scrollTop;
     glide.frame = env.requestAnimationFrame((time) => step(container, time));
