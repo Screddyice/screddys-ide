@@ -1,5 +1,7 @@
 import {
+  type CarriedFiles,
   carryConversation,
+  folderOf,
   type MachineLink,
   returnThread,
 } from "@t3tools/client-runtime/state/device-routing";
@@ -15,6 +17,7 @@ import {
   type ServerConfig,
   ThreadId,
 } from "@t3tools/contracts";
+import { hasExcludedName } from "@t3tools/shared/crossMachineWork";
 
 import { isModelSelectionUnavailable } from "../lib/modelOptions";
 import { scopedThreadKey } from "../lib/scopedEntities";
@@ -26,6 +29,8 @@ export interface MachineMove {
   readonly target: EnvironmentProject;
   readonly label: string;
   readonly config: ServerConfig | null;
+  /** Names whose work stays on its machine, from both machines. */
+  readonly excluded: readonly string[];
   readonly links: readonly MachineLink[];
   readonly threads: readonly EnvironmentThreadShell[];
 }
@@ -65,6 +70,12 @@ export async function prepareMachineMove(input: {
   const { target, label, config } = move;
   const returning = returnThread(thread, target, move.links, move.threads);
   if ("stop" in returning) return returning;
+  const isFolder = folderOf(target) !== null;
+  // The other machine judged the thread after its last reply, so it has not seen this message.
+  const texts = [input.text, ...input.messages.map((message) => message.text)];
+  if (isFolder && hasExcludedName(move.excluded, texts)) {
+    return { stop: "This conversation mentions work that never moves between machines." };
+  }
   const { instanceId, model } = input.modelSelection;
   const provider = config?.providers.find((candidate) => candidate.instanceId === instanceId);
   if (
@@ -80,11 +91,11 @@ export async function prepareMachineMove(input: {
   ) {
     return { stop: `The agent for ${model} is not installed or signed in on the ${label}.` };
   }
-  const carry = (filesMoved: boolean) =>
+  const carry = (files: CarriedFiles) =>
     carryConversation({
       messages: input.messages,
       request: input.text,
-      filesMoved,
+      files,
       returning: returning.threadId !== null,
     });
   if (carry(true) === null) {
@@ -99,12 +110,20 @@ export async function prepareMachineMove(input: {
     return { stop: `The thread on the ${label} still has messages waiting to send.` };
   }
 
+  const repositories = thread.folderWork?.saved.map((saved) => saved.repository) ?? [];
   let work: GitTakeOverWorkResult = {
     status: "skipped",
     reason: `The ${label} needs a newer version of Screddy to take over files.`,
   };
-  if (config?.environment.capabilities.workTakeover === true) {
-    const result = await input.takeOver({ projectId: target.id, from: thread.id, threadId });
+  if (isFolder && repositories.length === 0) {
+    work = { status: "folder", opened: [], stayed: [] };
+  } else if (config?.environment.capabilities.workTakeover === true) {
+    const result = await input.takeOver({
+      projectId: target.id,
+      from: thread.id,
+      threadId,
+      ...(isFolder ? { repositories } : {}),
+    });
     if (result === null) {
       return { stop: `The ${label} could not fetch this thread's work. Try again in a moment.` };
     }
@@ -114,14 +133,22 @@ export async function prepareMachineMove(input: {
     const here = label === "Mac" ? "Cloud" : "Mac";
     return { stop: `${work.reason} To go on where you are, choose Always ${here}.` };
   }
-  const filesMoved = work.status === "received" || work.status === "current";
-  const text = carry(filesMoved)!;
+  const stayed = [
+    ...(thread.folderWork?.left ?? []),
+    ...(work.status === "folder" ? work.stayed : isFolder ? repositories : []),
+  ];
+  const files: CarriedFiles = isFolder
+    ? { opened: work.status === "folder" ? work.opened : [], stayed }
+    : work.status === "received" || work.status === "current";
+  const text = carry(files)!;
   const filesStayed =
     work.status === "skipped"
       ? work.reason
       : work.status === "missing"
         ? "No backup of this thread's files was found."
-        : null;
+        : stayed.length > 0
+          ? `Files in ${stayed.join(", ")} did not move.`
+          : null;
   newThreadIds.delete(sourceKey);
   if (returning.threadId !== null) return { destination, text, filesStayed };
   const opened = work.status === "received" ? work : null;

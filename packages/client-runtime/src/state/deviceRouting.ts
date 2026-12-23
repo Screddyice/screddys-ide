@@ -6,7 +6,11 @@ import {
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
-import { type CrossMachinePolicy, whyWorkStays } from "@t3tools/shared/crossMachineWork";
+import {
+  type CrossMachinePolicy,
+  hasExcludedName,
+  whyWorkStays,
+} from "@t3tools/shared/crossMachineWork";
 
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 import {
@@ -33,6 +37,7 @@ export interface RoutingHost {
 type RoutingThread = Pick<
   EnvironmentThreadShell,
   | "title"
+  | "folderWork"
   | "hasPendingApprovals"
   | "hasPendingUserInput"
   | "pendingSubagentRequest"
@@ -79,6 +84,18 @@ function repositoryOf(
   return host === "github.com" && owner && name && rest.length === 0 ? { key, owner, name } : null;
 }
 
+/** The name of a project that is a folder of repositories, such as `~/projects`. */
+export function folderOf(project: EnvironmentProject): string | null {
+  if (project.repositoryIdentity || project.archivedAt || project.isScratch) return null;
+  return project.workspaceRoot.split(/[\\/]/).findLast((part) => part !== "") ?? null;
+}
+
+/** What two machines must share for work in the project to move between them. */
+const matchKeyOf = (project: EnvironmentProject) => {
+  const folder = folderOf(project);
+  return folder === null ? repositoryOf(project)?.key : `folder ${folder.toLowerCase()}`;
+};
+
 const whyProjectStays = (
   machine: Machine,
   host: RoutingHost,
@@ -87,18 +104,24 @@ const whyProjectStays = (
 ) => {
   const label = machineLabel[machine];
   const repository = repositoryOf(project);
-  if (repository === null) return "Only a GitHub project can move.";
+  const folder = folderOf(project);
+  if (repository === null && folder === null) return "Only a GitHub project can move.";
   if (host.policy === null) {
     return `The ${label}'s settings have not loaded, or it needs a newer version of Screddy.`;
   }
-  const stays = whyWorkStays(host.policy, {
-    owner: repository.owner,
-    names: [repository.name, project.workspaceRoot, project.title, title],
-  });
+  const { excluded } = host.policy;
+  const names = [project.workspaceRoot, project.title, title];
+  const stays = repository
+    ? whyWorkStays(host.policy, { owner: repository.owner, names: [repository.name, ...names] })
+    : excluded === null
+      ? "undecided"
+      : hasExcludedName(excluded, names)
+        ? "excluded"
+        : null;
   if (stays === null) return null;
   return {
     undecided: `The ${label}'s settings do not say which work must stay on it.`,
-    owner: `${repository.owner} is not on the ${label}'s list of allowed accounts.`,
+    owner: `${repository?.owner} is not on the ${label}'s list of allowed accounts.`,
     excluded: `This work is on the ${label}'s list of names that never leave.`,
   }[stays];
 };
@@ -148,15 +171,22 @@ export function chooseRoute(input: {
     const title = thread?.title ?? "";
     const stays = whyProjectStays(current, hosts[current], project, title);
     if (stays !== null) return stays;
-    const key = repositoryOf(project)?.key;
+    const isFolder = folderOf(project) !== null;
+    if (isFolder && thread !== null) {
+      if (!thread.folderWork) {
+        return `The ${machineLabel[current]} has not checked this thread's files yet. It does so after each reply.`;
+      }
+      if (thread.folderWork.stays !== null) return thread.folderWork.stays;
+    }
+    const key = matchKeyOf(project);
+    const what = isFolder ? "folder" : "repository";
     const matches = input.projects.filter(
       (candidate) =>
-        candidate.environmentId === host.environmentId && repositoryOf(candidate)?.key === key,
+        candidate.environmentId === host.environmentId && matchKeyOf(candidate) === key,
     );
-    if (matches.length === 0)
-      return `This repository is not set up on the ${machineLabel[wanted]}.`;
+    if (matches.length === 0) return `This ${what} is not set up on the ${machineLabel[wanted]}.`;
     if (matches.length > 1) {
-      return `This repository is set up more than once on the ${machineLabel[wanted]}.`;
+      return `This ${what} is set up more than once on the ${machineLabel[wanted]}.`;
     }
     return whyProjectStays(wanted, host, matches[0]!, title) ?? matches[0]!;
   };
@@ -236,10 +266,37 @@ type Turn = Pick<
 
 const CONTINUED = "Screddy continued this conversation from another machine.";
 const REQUEST = "\nCurrent request:\n";
-const historyHeader = (filesMoved: boolean) =>
-  filesMoved
-    ? "Its commits and unfinished changes are in this folder, except files that usually hold secrets. The conversation so far follows as history only."
-    : "Its unpushed files did not move, so check the folder and branch before editing. The conversation so far follows as history only.";
+const HISTORY_FOLLOWS = "The conversation so far follows as history only.";
+
+/** Where the thread's files are now: here or not, or one folder for each repository it used. */
+export type CarriedFiles =
+  | boolean
+  | {
+      readonly opened: ReadonlyArray<{ readonly repository: string; readonly path: string }>;
+      readonly stayed: ReadonlyArray<string>;
+    };
+
+const historyHeader = (files: CarriedFiles) => {
+  if (files === true) {
+    return `Its commits and unfinished changes are in this folder, except files that usually hold secrets. ${HISTORY_FOLLOWS}`;
+  }
+  if (files === false) {
+    return `Its unpushed files did not move, so check the folder and branch before editing. ${HISTORY_FOLLOWS}`;
+  }
+  const { opened, stayed } = files;
+  return [
+    "Folder paths in the conversation belong to the other machine.",
+    ...(opened.length === 0
+      ? []
+      : [
+          `Its commits and unfinished changes are in the folders listed here, except files that usually hold secrets, so continue each repository there: ${opened.map(({ repository, path }) => `${repository} in ${path}`).join("; ")}.`,
+        ]),
+    ...(stayed.length === 0
+      ? []
+      : [`Unfinished changes did not move for ${stayed.join(", ")}, so check before editing.`]),
+    HISTORY_FOLLOWS,
+  ].join(" ");
+};
 
 /** Splits a message built by `carryConversation`; null for any other text. */
 export function readCarriedConversation(
@@ -248,7 +305,7 @@ export function readCarriedConversation(
   const boundary = text.indexOf(REQUEST);
   if (boundary < 0 || !text.startsWith(`${CONTINUED}\n`)) return null;
   const [, header, ...history] = text.slice(0, boundary).split("\n");
-  if (header !== historyHeader(true) && header !== historyHeader(false)) return null;
+  if (!header?.endsWith(HISTORY_FOLLOWS)) return null;
   if (history.length === 0 || !history.every((line) => line.startsWith("> "))) return null;
   return {
     history: history.map((line) => line.slice(2)).join("\n"),
@@ -264,13 +321,14 @@ export function readCarriedConversation(
 export function carryConversation(input: {
   readonly messages: readonly Turn[];
   readonly request: string;
-  readonly filesMoved: boolean;
+  readonly files: CarriedFiles;
   readonly returning: boolean;
 }): string | null {
   const lines: string[] = [];
+  const header = historyHeader(input.files);
   let remaining = Math.min(
     40_000,
-    PROVIDER_SEND_TURN_MAX_INPUT_CHARS - input.request.length - 1500,
+    PROVIDER_SEND_TURN_MAX_INPUT_CHARS - input.request.length - header.length - 1000,
   );
   // Quoting adds two characters to every line, so count them as they are added.
   const add = (text: string) => {
@@ -290,5 +348,5 @@ export function carryConversation(input: {
     if (!complete || carried) break;
   }
   if (lines.length === 0) return null;
-  return `${[CONTINUED, historyHeader(input.filesMoved), ...lines.reverse()].join("\n")}${REQUEST}${input.request}`;
+  return `${[CONTINUED, header, ...lines.reverse()].join("\n")}${REQUEST}${input.request}`;
 }

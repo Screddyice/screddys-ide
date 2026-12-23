@@ -113,6 +113,8 @@ The server can also take a backup over. On a machine that has not seen the threa
 
 On the phone, open each machine's settings and choose **Use as my Mac** on one and **Use as my cloud server** on the other. From then on every message goes to the Mac while it is reachable and to the cloud while it is away, for threads you have and for new ones. Above the message box the phone says which machine takes the next message and why; tap it to keep a thread on one machine instead.
 
+A project that is a folder of repositories works the same way: the phone matches it to the folder with the same name on the other machine, such as `projects` with `projects`. A thread there can move once its machine has checked it, which happens after each reply. A new thread can start on either machine. The agent is told which folder each repository continues in, and you are told which repositories had files that could not move.
+
 When a thread changes machines, the conversation goes with your message, and its saved files open in a worktree of their own on the other side. When the Mac comes back, your next message returns to the original thread with the cloud's commits and edits. Nothing starts because a connection changed: a thread only moves when you send, and one that is still working stays where it is.
 
 If it can't move safely, nothing is sent and your message stays in the box with the reason. That happens when both machines changed the files, the original thread went on by itself, the agent is not signed in on the other machine, or the message has attachments. If only the files could not come, for example because the repository is public, the conversation continues and the phone says so.

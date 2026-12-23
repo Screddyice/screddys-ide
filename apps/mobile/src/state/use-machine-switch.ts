@@ -134,6 +134,9 @@ export function useThreadMachine(
             target: route.target,
             label: machineName(route.machine),
             config: configs.get(route.target.environmentId) ?? null,
+            excluded: connectedEnvironments.flatMap(
+              (host) => policyFor(host.environmentId)?.excluded ?? [],
+            ),
             links: saved?.links ?? [],
             threads,
           }
