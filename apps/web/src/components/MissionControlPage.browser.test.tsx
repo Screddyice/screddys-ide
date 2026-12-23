@@ -1,11 +1,15 @@
 import type { DesktopBridge } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { render, stubGlobal } from "../../test/render";
+import { removeLocalStorageItem, writeLocalStorageValue } from "../hooks/useLocalStorage";
+import { WORKSPACE_CHROME_HIDDEN_STORAGE_KEY } from "../workspaceChromeHidden";
 import { MissionControlConnectionsPage } from "./MissionControlConnectionsPage";
 import { MissionControlPage } from "./MissionControlPage";
+import { WorkspaceChromeRevealLayer } from "./WorkspaceChromeHideButton";
 
 it("defaults to Top priorities and shows the selected view beneath the Mission Control heading", async () => {
   const viewport = { width: window.innerWidth, height: window.innerHeight };
@@ -73,6 +77,45 @@ it("defaults to Top priorities and shows the selected view beneath the Mission C
   await tab("Top priorities").click();
   await expect.element(tab("Top priorities")).toHaveAttribute("aria-pressed", "true");
   await expect.element(screen.getByRole("heading", { name: "Top priorities" })).toBeVisible();
+});
+
+it.each([
+  ["Mission Control", MissionControlPage],
+  ["Connections", MissionControlConnectionsPage],
+])("starts %s below the floating buttons while the toolbar is hidden", async (title, Page) => {
+  using _bridge = stubGlobal("desktopBridge", {
+    getMissionControl: async () => ({
+      configured: true,
+      fetchedAt: null,
+      mailboxes: [],
+      items: [],
+      sources: [],
+      context: null,
+      nextCursor: null,
+    }),
+    getMissionControlAgentActivity: async () => ({ checkedAt: null, rows: [], sources: [] }),
+    getMissionControlConnectors: async () => [],
+    getClientSettings: async () => null,
+    getLocalEnvironmentEnabled: () => false,
+    getLocalEnvironmentBootstraps: () => [],
+  } satisfies Partial<DesktopBridge>);
+  writeLocalStorageValue(WORKSPACE_CHROME_HIDDEN_STORAGE_KEY, true, false, Schema.Boolean);
+  using _pref = {
+    [Symbol.dispose]: () => removeLocalStorageItem(WORKSPACE_CHROME_HIDDEN_STORAGE_KEY),
+  };
+  await using screen = await render(
+    <>
+      <Page />
+      <WorkspaceChromeRevealLayer />
+    </>,
+  );
+  const reveal = screen.getByRole("button", { name: "Show toolbar" });
+  await expect.element(reveal).toBeVisible();
+  const heading = screen.getByRole("heading", { name: title, exact: true });
+  await expect.element(heading).toBeVisible();
+  const top = (heading.element().closest("header") ?? heading.element()).getBoundingClientRect()
+    .top;
+  expect(top).toBeGreaterThan(reveal.element().getBoundingClientRect().bottom);
 });
 
 it("counts agents running outside Screddy in the Running tile and lists them", async () => {

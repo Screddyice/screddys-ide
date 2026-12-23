@@ -6,8 +6,8 @@ import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 
 /**
- * "..." that appears only once a pane header has folded icons away, for headers that have no
- * thread actions menu of their own. It lists exactly the icons hidden at the pane's current width.
+ * "..." that appears only once a pane header has folded icons away, for headers with no
+ * visible thread actions button. It lists exactly the icons hidden at the pane's current width.
  */
 export function SplitPaneChromeOverflowButton({ className }: { readonly className?: string }) {
   const menu = useSplitPaneChromeMenu();
@@ -19,8 +19,8 @@ export function SplitPaneChromeOverflowButton({ className }: { readonly classNam
       aria-haspopup="menu"
       data-split-chrome-overflow
       className={cn(
-        // Keep in step with PANE_FOLD_APPEARANCE_REM in splitPaneChromeFold.ts.
-        "hidden shrink-0 [-webkit-app-region:no-drag] @max-[36rem]/chat-pane:inline-flex",
+        // Keep in step with PANE_FOLD and CHAT_HEADER_FOLD in splitPaneChromeFold.ts.
+        "hidden shrink-0 [-webkit-app-region:no-drag] @max-[36rem]/chat-pane:inline-flex @max-[26rem]/chat-header:inline-flex",
         className,
       )}
       onClick={(event) => {

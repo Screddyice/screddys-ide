@@ -9,12 +9,14 @@ import {
   textGeneratorForSelection,
 } from "@t3tools/contracts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
+import { extractJsonObject } from "@t3tools/shared/schemaJson";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import type * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient } from "effect/http";
 
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
@@ -45,6 +47,35 @@ interface CachedModels {
   readonly config: TextGeneratorConfig;
   readonly models: ReadonlyArray<TextGeneratorModel>;
 }
+
+const jsonObjectReply = (text: string) => {
+  const extracted = extractJsonObject(text);
+  if (!extracted.startsWith("{")) return false;
+  try {
+    const value: unknown = JSON.parse(extracted);
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+  } catch {
+    return false;
+  }
+};
+
+// Transcription is a string wrapper, so prose still decodes. Any other schema must match.
+const decodeReply = <S extends Schema.Top>(
+  request: TextGenerationOperations.Request<S>,
+  label: string,
+  text: string,
+) =>
+  TextGenerationOperations.decodeJsonReply(request, label, text).pipe(
+    Effect.catchIf(
+      () => request.operation === "generateTranscriptionPostProcessing" && !jsonObjectReply(text),
+      () =>
+        TextGenerationOperations.decodeJsonReply(
+          request,
+          label,
+          JSON.stringify({ transcription: text.trim() }),
+        ),
+    ),
+  );
 
 /** The generator's name for messages: its label, else the host it reaches. */
 const generatorLabel = (config: TextGeneratorConfig) => {
@@ -91,7 +122,10 @@ export const make = Effect.gen(function* () {
       const label = generatorLabel(config);
       return connect(config).pipe(
         Effect.flatMap((connection) =>
-          driver.generate(connection, request.modelSelection.model, request.prompt),
+          driver.generate(connection, request.modelSelection.model, request.prompt, {
+            name: request.operation,
+            schema: request.outputSchema,
+          }),
         ),
         Effect.provideService(HttpClient.HttpClient, http),
         Effect.mapError(
@@ -102,7 +136,7 @@ export const make = Effect.gen(function* () {
               cause: error,
             }),
         ),
-        Effect.flatMap((text) => TextGenerationOperations.decodeJsonReply(request, label, text)),
+        Effect.flatMap((text) => decodeReply(request, label, text)),
       );
     };
 

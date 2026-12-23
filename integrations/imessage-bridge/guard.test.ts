@@ -5,6 +5,7 @@ import {
   FIRST_PAUSE_MS,
   HOUR_LIMIT,
   MAX_PAUSE_MS,
+  MIN_INTERVAL_MS,
   heldTexts,
   packParts,
   sendGuard,
@@ -62,7 +63,11 @@ describe("sendGuard", () => {
   it("caps bursts and hourly volume", () => {
     const time = clock();
     const guard = sendGuard({ now: time.now });
-    for (let i = 0; i < BURST_LIMIT; i++) expect(guard.check("chat", `text ${i}`).ok).toBe(true);
+    for (let i = 0; i < BURST_LIMIT; i++) {
+      expect(guard.check("chat", `text ${i}`).ok).toBe(true);
+      expect(guard.check("chat", "immediate").reason).toMatch(/20 seconds/);
+      time.advance(MIN_INTERVAL_MS);
+    }
     expect(guard.check("chat", "one more")).toEqual({
       ok: false,
       hold: true,
@@ -73,6 +78,7 @@ describe("sendGuard", () => {
       time.advance(5 * 60 * 1000);
       for (let i = 0; i < BURST_LIMIT && sent < HOUR_LIMIT; i++, sent++) {
         expect(guard.check("chat", `later ${sent}`).ok).toBe(true);
+        time.advance(MIN_INTERVAL_MS);
       }
     }
     time.advance(5 * 60 * 1000);
@@ -141,13 +147,22 @@ describe("heldTexts", () => {
     expect(box.memoryKeys("chat")).toEqual([]);
   });
 
-  it("keeps the newest updates when they do not all fit", () => {
+  it("drains oldest first across batches without losing text", () => {
     const box = heldTexts({ maxChars: 80 });
     for (let i = 1; i <= 5; i++) box.add("chat", `Update ${i} ${"x".repeat(10)}`);
-    const text = box.peek("chat");
-    expect(text.length).toBeLessThanOrEqual(80 + 40);
-    expect(text).toMatch(/older ones left out/);
-    expect(text).toContain("Update 5");
-    expect(text).not.toContain("Update 1 ");
+    const batches = [];
+    while (box.size("chat")) {
+      const batch = box.batch("chat");
+      expect(batch.text.length).toBeLessThanOrEqual(80);
+      batches.push(batch.text);
+      box.ack("chat", batch);
+    }
+    expect(batches.join(" ").match(/Update \d/g)).toEqual([
+      "Update 1",
+      "Update 2",
+      "Update 3",
+      "Update 4",
+      "Update 5",
+    ]);
   });
 });

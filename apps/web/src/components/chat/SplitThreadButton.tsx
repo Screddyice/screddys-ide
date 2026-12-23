@@ -32,9 +32,11 @@ export const SplitContext = createContext<LayoutControl | null>(null);
 export function SplitThreadButton({
   layout,
   compact = false,
+  labelClassName,
 }: {
   readonly layout?: LayoutControl;
   readonly compact?: boolean;
+  readonly labelClassName?: string;
 } = {}) {
   const workspace = use(SplitContext);
   const split = layout ?? workspace;
@@ -53,7 +55,7 @@ export function SplitThreadButton({
         }
       >
         <Columns2Icon aria-hidden="true" />
-        {compact ? null : "Split screen"}
+        {compact ? null : <span className={labelClassName}>Split screen</span>}
       </MenuTrigger>
       <MenuPopup align="end">
         <MenuRadioGroup
