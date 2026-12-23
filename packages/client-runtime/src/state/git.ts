@@ -23,5 +23,9 @@ export function createGitEnvironmentAtoms<R, E>(
       onSettled: ({ environmentId, input }, registry) =>
         invalidateCachedVcsRefs(registry, { environmentId, cwd: input.cwd }),
     }),
+    takeOverWork: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:git:take-over-work",
+      tag: WS_METHODS.gitTakeOverWork,
+    }),
   };
 }

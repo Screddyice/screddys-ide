@@ -132,6 +132,7 @@ import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
 import * as WorkBackup from "./workBackup/WorkBackup.ts";
 import * as WorkBackupWorker from "./workBackup/WorkBackupWorker.ts";
+import * as WorkTakeover from "./workBackup/WorkTakeover.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "./vcs/VcsDriverRegistry.ts";
 import * as VcsProjectConfig from "./vcs/VcsProjectConfig.ts";
@@ -610,6 +611,12 @@ const layerWorkBackupWorker = Layer.effectDiscard(
   WorkBackupWorker.make.pipe(Effect.flatMap((worker) => worker.start())),
 ).pipe(Layer.provide(WorkBackup.layer), Layer.provide(ProcessRunner.layer));
 
+const layerWorkTakeover = WorkTakeover.layer.pipe(
+  Layer.provide(WorkBackup.layer),
+  Layer.provide(ProcessRunner.layer),
+  Layer.provide(ProjectionStoreV2.layer),
+);
+
 const layerProviderInstallationRefresh = Layer.effectDiscard(
   Effect.gen(function* () {
     const antigravity = yield* AntigravityInstallation.AntigravityInstallation;
@@ -671,6 +678,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ),
   layerThreadPullRequestWorker,
   layerWorkBackupWorker,
+  layerWorkTakeover,
   DelegatedTaskAnalytics.layer,
   Layer.effectDiscard(
     Effect.gen(function* () {
