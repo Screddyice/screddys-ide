@@ -361,7 +361,7 @@ It does not switch when you tapped **Resume at reset** or **Snooze until reset**
 
 Type while an agent is working and the composer shows two buttons. **Steer** sends your message into the turn that is running. **Queue** holds it until that turn ends. Enter uses the one set in **Settings → Chat → Follow-up behavior**, and that one is the larger button. When the agent can't be steered, such as while it compacts its history, only **Queue** shows.
 
-An agent reads a steer between steps, so it may finish the command it is running first. A queued message waits in the chat with a dashed outline, where you can send it now, edit it or remove it.
+Claude stops what it is doing to read a steer, including a long stretch of thinking, and picks up from there. If it is compacting its context, the steer waits until that finishes. Other agents read a steer between steps, so they may finish the command they are running first. While Claude thinks, the chat shows how long it has been at it (**Thinking for 2m 14s**); use **Queue** if you do not want to cut that short. A queued message waits in the chat with a dashed outline, where you can send it now, edit it or remove it.
 
 ## Thread status in the sidebar
 
