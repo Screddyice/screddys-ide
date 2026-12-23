@@ -1,8 +1,7 @@
 name: Package Screddy for Apple Silicon
 
-# Crow CI checks every pull request. This workflow starts only by hand, so a commit is
-# never built twice: to package a preview, or to recheck one commit (fallback_sha) when
-# Crow is down.
+# ci.yml checks every pull request. This workflow starts only by hand: to package a
+# preview, or to check one commit (fallback_sha) on macOS.
 on:
   workflow_dispatch:
     inputs:
@@ -12,7 +11,7 @@ on:
         default: 0.1.42-preview.20261122.1
         type: string
       fallback_sha:
-        description: PR head commit SHA to verify if Crow cannot report
+        description: PR head commit SHA to verify on macOS
         required: false
         type: string
 

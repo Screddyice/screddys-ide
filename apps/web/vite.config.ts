@@ -141,7 +141,7 @@ const browserTestProject = {
       enabled: true,
       headless: true,
       provider: playwright(),
-      // A cold dependency cache on a busy Crow runner can outlast the 60s default.
+      // A cold dependency cache on a busy CI runner can outlast the 60s default.
       connectTimeout: 180_000,
       instances: [{ browser: "chromium" }],
       screenshotFailures: false,
