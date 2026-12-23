@@ -83,7 +83,11 @@ import {
   extendReplacementRangeForTrailingSpace,
   replaceTextRange,
 } from "../../composer-logic";
-import { DEFAULT_COMPOSER_PLACEHOLDER } from "../../composerPlaceholder";
+import {
+  DEFAULT_COMPOSER_PLACEHOLDER,
+  QUEUE_ONLY_PLACEHOLDER,
+  STEER_OR_QUEUE_PLACEHOLDER,
+} from "../../composerPlaceholder";
 import { deriveComposerSendState, getAntigravitySendBlockReason } from "../ChatView.logic";
 import {
   dataTransferHasComposerMention,
@@ -2201,19 +2205,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       );
     },
   });
-  const handleSubmitMessage = (event: React.MouseEvent<HTMLButtonElement>) => {
+  const submitFromButton = (event: React.MouseEvent<HTMLButtonElement>, alternate: boolean) => {
     event.preventDefault();
     submitComposer(
       event,
       resolveComposerDispatchMode({
         running: phase === "running",
-        alternateModifier: event.metaKey || event.ctrlKey,
+        // Holding the modifier swaps the two buttons' labels, so it swaps their actions too.
+        alternateModifier: (event.metaKey || event.ctrlKey) !== alternate,
         activeTurnDefault: followUpBehavior,
         canSteer: canSteerFollowUp,
       }),
     );
   };
-  const handleSubmitMessageStable = useStableCallback(handleSubmitMessage);
+  const handleSubmitMessageStable = useStableCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => submitFromButton(event, false),
+  );
+  const handleSubmitAlternateStable = useStableCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => submitFromButton(event, true),
+  );
   const submitCitationAndSend = () => {
     return submitComposer(
       undefined,
@@ -3514,7 +3524,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                             ? "Choose a project above to start a thread"
                             : showProviderUnavailable
                               ? "Enable a provider in Settings to send a message"
-                              : (offeredPromptSuggestion ?? DEFAULT_COMPOSER_PLACEHOLDER)
+                              : (offeredPromptSuggestion ??
+                                (phase !== "running" || isEditingQueuedMessage
+                                  ? DEFAULT_COMPOSER_PLACEHOLDER
+                                  : canSteerFollowUp
+                                    ? STEER_OR_QUEUE_PLACEHOLDER
+                                    : QUEUE_ONLY_PLACEHOLDER))
                     }
                     placeholderSuffix={
                       offeredPromptSuggestion !== null ? (
@@ -3648,6 +3663,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     preserveComposerFocusOnPointerDown={isMobileViewport}
                     isEditingQueuedMessage={isEditingQueuedMessage}
                     onSubmitMessage={handleSubmitMessageStable}
+                    onSubmitAlternate={handleSubmitAlternateStable}
                     onResume={onResume}
                     onPreviousPendingQuestion={onPreviousActivePendingUserInputQuestion}
                     onInterrupt={handleInterruptPrimaryActionStable}

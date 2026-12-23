@@ -772,20 +772,28 @@ async function dragPaneHandle(handle: Element, to: { x: number; y: number }, rel
   });
 }
 
+// Slow CI machines draw the 260 ms pane animation over more than a second, the default poll limit.
+const LAYOUT_TRANSITION_TIMEOUT_MS = 5_000;
+
 /** Layout changes run inside a view transition whose overlay swallows hit testing until it ends. */
 async function settleLayoutTransition() {
   await expect
-    .poll(() => document.getAnimations().filter((a) => a.playState === "running").length)
+    .poll(() => document.getAnimations().filter((a) => a.playState === "running").length, {
+      timeout: LAYOUT_TRANSITION_TIMEOUT_MS,
+    })
     .toBe(0);
   // The overlay can outlive the animations it reports, so also wait until hit testing reaches the page.
   await expect
-    .poll(() => {
-      const pane = document.querySelector<HTMLElement>("[data-split-layout-pane]");
-      if (!pane) return true;
-      const box = pane.getBoundingClientRect();
-      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
-      return hit !== null && pane.contains(hit);
-    })
+    .poll(
+      () => {
+        const pane = document.querySelector<HTMLElement>("[data-split-layout-pane]");
+        if (!pane) return true;
+        const box = pane.getBoundingClientRect();
+        const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+        return hit !== null && pane.contains(hit);
+      },
+      { timeout: LAYOUT_TRANSITION_TIMEOUT_MS },
+    )
     .toBe(true);
 }
 
@@ -829,7 +837,9 @@ it("stacks two panes by dragging a pane to the top or bottom edge and back to si
     { x: rect(build).left + rect(build).width / 2, y: rect(build).top + rect(build).height / 2 },
     true,
   );
-  await expect.poll(() => rect(review).left < rect(build).left).toBe(true);
+  await expect
+    .poll(() => rect(review).left < rect(build).left, { timeout: LAYOUT_TRANSITION_TIMEOUT_MS })
+    .toBe(true);
   await settleLayoutTransition();
   expect(layout.dataset.splitOrientation).toBe("columns");
 
@@ -859,7 +869,9 @@ it("stacks two panes by dragging a pane to the top or bottom edge and back to si
     bottomPoint,
     true,
   );
-  await expect.poll(() => layout.dataset.splitOrientation).toBe("rows");
+  await expect
+    .poll(() => layout.dataset.splitOrientation, { timeout: LAYOUT_TRANSITION_TIMEOUT_MS })
+    .toBe("rows");
   await settleLayoutTransition();
   expect(window.localStorage.getItem(orientationStorageKey)).toBe('"rows"');
   expect(rect(review).top).toBeGreaterThanOrEqual(rect(build).bottom - 1);
@@ -909,7 +921,11 @@ it("stacks two panes by dragging a pane to the top or bottom edge and back to si
     { x: rect(build).left + rect(build).width / 2, y: rect(build).top + 24 },
     true,
   );
-  await expect.poll(() => rect(review).top >= rect(build).bottom - 1).toBe(false);
+  await expect
+    .poll(() => rect(review).top >= rect(build).bottom - 1, {
+      timeout: LAYOUT_TRANSITION_TIMEOUT_MS,
+    })
+    .toBe(false);
   await settleLayoutTransition();
   expect(layout.dataset.splitOrientation).toBe("rows");
   expect(rect(review).bottom).toBeLessThanOrEqual(rect(build).top + 1);
@@ -920,7 +936,9 @@ it("stacks two panes by dragging a pane to the top or bottom edge and back to si
     { x: rect(build).right - 24, y: rect(build).top + rect(build).height / 2 },
     true,
   );
-  await expect.poll(() => layout.dataset.splitOrientation).toBe("columns");
+  await expect
+    .poll(() => layout.dataset.splitOrientation, { timeout: LAYOUT_TRANSITION_TIMEOUT_MS })
+    .toBe("columns");
   expect(window.localStorage.getItem(orientationStorageKey)).toBe('"columns"');
   expect(rect(review).left).toBeGreaterThanOrEqual(rect(build).right - 1);
   expect(rect(review).top).toBeCloseTo(rect(build).top, 0);
