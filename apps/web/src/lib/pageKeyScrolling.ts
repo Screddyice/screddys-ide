@@ -105,7 +105,8 @@ function mainContentElement(): Element | null {
  * else the one last clicked, else the main chat or page.
  */
 export function installPageKeyScrolling(): () => void {
-  let lastPressed: Element | null = null;
+  // With its ancestors: virtual lists drop the pressed row once it scrolls away.
+  let lastPressed: EventTarget[] = [];
   let active: PageScrollController | null = null;
   const release = () => {
     active?.releaseActiveKey();
@@ -117,8 +118,7 @@ export function installPageKeyScrolling(): () => void {
   window.addEventListener(
     "pointerdown",
     (event) => {
-      const target = event.composedPath()[0];
-      lastPressed = target instanceof Element ? target : null;
+      lastPressed = event.composedPath();
     },
     options,
   );
@@ -141,8 +141,10 @@ export function installPageKeyScrolling(): () => void {
           focused === document.documentElement;
         if (!unfocused && ownsPageKeys(focused)) return false;
 
-        const start = unfocused ? (lastPressed?.isConnected ? lastPressed : null) : focused;
-        let scroller = start ? findPageScroller(start, key) : undefined;
+        const start = unfocused
+          ? lastPressed.find((target) => target instanceof Element && target.isConnected)
+          : focused;
+        let scroller = start instanceof Element ? findPageScroller(start, key) : undefined;
         if (scroller === undefined) {
           const main = mainContentElement();
           scroller = main ? findPageScroller(main, key) : undefined;

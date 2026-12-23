@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildSwarmView,
+  formatAgentRate,
   formatSwarmRate,
   formatTokensPerSecond,
   swarmBurnLevel,
@@ -213,6 +214,20 @@ describe("burn presentation", () => {
     expect(formatTokensPerSecond(4.25)).toBe("4.3 tok/s");
     expect(formatTokensPerSecond(312.4)).toBe("312 tok/s");
     expect(formatTokensPerSecond(1_250)).toBe("1.3k tok/s");
+  });
+
+  it("says a quiet agent is working instead of showing a zero rate", () => {
+    const quiet = { finishing: false, sessionTokens: 9_000 };
+    expect(formatAgentRate({ ...quiet, outputTokensPerSecond: 42 })).toBe("42 tok/s");
+    expect(formatAgentRate({ ...quiet, outputTokensPerSecond: 0 })).toBe("Working");
+    expect(formatAgentRate({ ...quiet, outputTokensPerSecond: null })).toBe("Working");
+    // No token source at all, such as Cursor, is not the same as a quiet agent.
+    expect(
+      formatAgentRate({ finishing: false, sessionTokens: null, outputTokensPerSecond: null }),
+    ).toBe("n/a");
+    expect(formatAgentRate({ ...quiet, finishing: true, outputTokensPerSecond: 0 })).toBe(
+      "0 tok/s",
+    );
   });
 
   it("counts a just-finished agent's last reply in the rate but not as running", () => {
