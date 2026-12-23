@@ -300,6 +300,18 @@ export function formatTokensPerSecond(rate: number | null): string {
 }
 
 /**
+ * One agent's row. Token counts arrive when a reply ends, so a running agent that is thinking or
+ * waiting on a tool has no current rate. That is "Working", not a speed of zero.
+ */
+export function formatAgentRate(
+  agent: Pick<SwarmViewAgent, "finishing" | "outputTokensPerSecond" | "sessionTokens">,
+): string {
+  const rate = agent.outputTokensPerSecond;
+  if (!agent.finishing && !rate && agent.sessionTokens !== null) return "Working";
+  return formatTokensPerSecond(rate);
+}
+
+/**
  * The one active-throughput string. The menu bar title and the Agent Swarm
  * sidebar both render this, so a snapshot cannot produce two different rates.
  */

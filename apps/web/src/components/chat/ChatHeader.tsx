@@ -58,6 +58,7 @@ import {
 } from "./splitPaneChromeFold";
 import { useSplitPaneChromeMenu } from "~/hooks/useSplitPaneChromeMenu";
 import { GuestShareIndicator } from "./GuestShareControls";
+import { OverflowMarquee } from "./OverflowMarquee";
 import { useQuietThreadProjection } from "../../state/entities";
 import { runningAgents, runningAgentsLabel } from "./runningAgents";
 
@@ -94,10 +95,10 @@ function ThreadTokenTotal({ tokens }: { readonly tokens: number }) {
     <Tooltip>
       <TooltipTrigger
         render={
-          <span className="shrink-0 whitespace-nowrap text-muted-foreground text-xs tabular-nums" />
+          <span className="min-w-0 max-w-full overflow-hidden whitespace-nowrap text-muted-foreground text-xs tabular-nums" />
         }
       >
-        {formatTokens(tokens)} tokens
+        <OverflowMarquee>{formatTokens(tokens) + " tokens"}</OverflowMarquee>
       </TooltipTrigger>
       <TooltipPopup side="top">
         {formatCount(tokens)} tokens used in this thread, input (including cache) plus output.
