@@ -711,19 +711,34 @@ export function isConfidentCommand(resultText) {
 const AUTOPILOT_STATUSES = new Set(["completed", "waiting", "failed"]);
 
 /**
- * Chats whose latest run ended (finished, failed or waiting on you) since the last look.
- * With no earlier look (`seen` null) it only records where every chat is, so a restart doesn't
- * act on old runs. Running, settled and snoozed chats and those in `skip` are left alone.
+ * Chats whose latest run is new since the last look. The first look only records, so a restart
+ * never acts on old runs. The server prompts a chat set to Auto itself within seconds, so its run
+ * is `held` for one look and picked up only if nothing answered it.
  */
-export function autopilotChanges(threads, seen, skip) {
+export function autopilotChanges(threads, seen, skip, held = new Set()) {
   const next = { ...seen };
   const triggers = [];
+  const holding = new Set();
   for (const thread of threads) {
     if (!thread.latestRunId || thread.settled || thread.snoozed || skip.includes(thread.threadId)) {
       continue;
     }
     if (!AUTOPILOT_STATUSES.has(thread.status)) continue;
-    if (seen && seen[thread.threadId] !== thread.latestRunId && !isInternalWork(thread.title)) {
+    if (
+      seen &&
+      seen[thread.threadId] !== thread.latestRunId &&
+      thread.promptMode !== "standard" &&
+      !isInternalWork(thread.title)
+    ) {
+      // A chat waiting on you gets no server prompt, so there is nothing to hold for.
+      if (
+        thread.promptMode === "auto" &&
+        thread.status !== "waiting" &&
+        !held.has(thread.latestRunId)
+      ) {
+        holding.add(thread.latestRunId);
+        continue;
+      }
       triggers.push({
         threadId: thread.threadId,
         title: thread.title,
@@ -733,7 +748,7 @@ export function autopilotChanges(threads, seen, skip) {
     }
     next[thread.threadId] = thread.latestRunId;
   }
-  return { triggers, seen: next };
+  return { triggers, seen: next, held: holding };
 }
 
 /**

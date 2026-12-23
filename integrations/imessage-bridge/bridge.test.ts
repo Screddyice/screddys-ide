@@ -530,6 +530,7 @@ describe("autopilot texts", () => {
     status: "running",
     latestRunId: "run-1",
     updatedAt: "2026-12-15T20:00:00.000Z",
+    promptMode: undefined as string | undefined,
   };
 
   /** Runs the real 20-second autopilot check against a list of chats the test can change. */
@@ -609,6 +610,14 @@ describe("autopilot texts", () => {
     await bridge.check();
     expect(bridge.texts).toEqual(["Billing page: Which currency?", "Round up or down?"]);
     expect(bridge.notes).toHaveLength(2);
+  });
+
+  it("tells you a Standard chat needs you without handing it to the assistant", async () => {
+    const bridge = autopilot([]);
+    await bridge.check({ promptMode: "standard" });
+    await bridge.check({ status: "waiting" });
+    expect(bridge.notes).toEqual([]);
+    expect(bridge.texts).toEqual(["Billing page needs you."]);
   });
 
   it("still says a chat needs you when the assistant cannot read it", async () => {

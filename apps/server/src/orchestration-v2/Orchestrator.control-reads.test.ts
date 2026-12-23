@@ -599,6 +599,19 @@ it.effect(
         assert.ok(shell);
         assert.equal(shell.autoSettleDisabledAt == null, enabled);
       }
+      const beforePromptMode = yield* projections.getThreadShell(threadId);
+      for (const promptMode of ["auto", "standard"] as const) {
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`prompt-mode-${promptMode}`),
+          threadId,
+          promptMode,
+        });
+        const shell = yield* projections.getThreadShell(threadId);
+        assert.equal(shell?.promptMode, promptMode);
+        // Switching is not activity, so the thread keeps its place in the list.
+        assert.deepEqual(shell?.updatedAt, beforePromptMode?.updatedAt);
+      }
       yield* sql`INSERT INTO orchestration_v2_projection_messages
       (message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json)
       VALUES ('obsolete', ${threadId}, NULL, NULL, 'assistant', 0, ${DateTime.formatIso(now)}, ${DateTime.formatIso(now)}, '{"obsolete":true}')`;

@@ -17,7 +17,8 @@ import {
   parseThreadKey,
   threadKey,
 } from "@t3tools/client-runtime/state/entities";
-import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
+import { threadPromptMode } from "@t3tools/client-runtime/state/thread-prompt-mode";
+import type { ScopedProjectRef, ScopedThreadRef, ThreadPromptMode } from "@t3tools/contracts";
 import type {
   EnvironmentId,
   OrchestrationV2ProjectedTurnItem,
@@ -361,6 +362,14 @@ export function readEnvironmentSupportsAutoSettleOptOut(environmentId: Environme
   return (
     appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
       .threadAutoSettleOptOut === true
+  );
+}
+
+export function readThreadPromptMode(thread: EnvironmentThreadShell): ThreadPromptMode | null {
+  return threadPromptMode(
+    thread,
+    appAtomRegistry.get(environmentServerConfigsAtom).get(thread.environmentId)?.environment
+      .capabilities,
   );
 }
 

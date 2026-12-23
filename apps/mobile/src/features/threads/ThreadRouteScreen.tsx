@@ -5,6 +5,10 @@ import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { makeTurnCommandMetadata } from "../../lib/commandMetadata";
 import { buildProjectThreadStartTurnInput } from "../../lib/projectThreadStartTurn";
 import { useWorktreeSetup } from "./use-worktree-setup";
+import {
+  THREAD_PROMPT_MODES,
+  threadPromptMode,
+} from "@t3tools/client-runtime/state/thread-prompt-mode";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { replaceRetiredModelSelection } from "@t3tools/shared/modelPicker";
 import { AppBar } from "../../components/ui/AppBar";
@@ -528,7 +532,14 @@ function ThreadRouteContent(
       : scopeThreadRef(delegatedFrom.environmentId, delegatedFrom.threadId);
   // The title it had at delegation, until this client sees the parent itself.
   const delegatedFromThread = useThreadShell(delegatedFromRef);
+  const promptMode = selectedThread
+    ? threadPromptMode(
+        selectedThread,
+        routeEnvironmentRuntime?.serverConfig?.environment.capabilities,
+      )
+    : null;
   const headerSubtitle = [
+    THREAD_PROMPT_MODES.find((option) => option.mode === promptMode)?.label ?? null,
     selectedThreadProject?.title ?? null,
     selectedEnvironmentConnection?.environmentLabel ?? null,
     // A linked environment's delegated task names its parent; other linked work its origin.

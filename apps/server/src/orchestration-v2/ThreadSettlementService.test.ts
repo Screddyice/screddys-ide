@@ -521,6 +521,16 @@ describe("resolveAutoSettlement when done", () => {
       "done-without-pull-request",
     ],
     [
+      "an Auto thread whose reply says the goal is met",
+      {
+        ...finished,
+        promptMode: "auto" as const,
+        latestRunFinalAssistantText: "The task is complete.",
+      },
+      {},
+      "done-without-pull-request",
+    ],
+    [
       "a final reply whose only question mark is in code",
       {
         ...finished,
@@ -622,6 +632,15 @@ describe("resolveAutoSettlement when done", () => {
     [
       "a finished turn whose reply is only whitespace",
       { ...finished, latestRunFinalAssistantText: "   " },
+      {},
+    ],
+    [
+      "an Auto thread that still has a next prompt to send",
+      {
+        ...finished,
+        promptMode: "auto" as const,
+        latestRunFinalAssistantText: "Signed in. Next I'll store the key.",
+      },
       {},
     ],
     ["the setting turned off", finished, { autoSettleWhenDone: false }],

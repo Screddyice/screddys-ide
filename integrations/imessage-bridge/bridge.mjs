@@ -1013,7 +1013,13 @@ async function trackLedger(context, chatGuid, list) {
   let next = tick.ledger;
   // Everything this check has to say goes out as one text, not one text per kind.
   const updates = [];
-  const unread = tick.waiting.filter((task) => task.threadId && isVagueNeed(task));
+  const standard = new Set(
+    list.filter((thread) => thread.promptMode === "standard").map((thread) => thread.threadId),
+  );
+  // The assistant may answer a chat it reads, so a Standard chat goes straight to you.
+  const unread = tick.waiting.filter(
+    (task) => task.threadId && isVagueNeed(task) && !standard.has(task.threadId),
+  );
   const known = tick.waiting.filter((task) => !unread.includes(task));
   if (known.length) updates.push(formatWaiting(known));
   if (tick.waiting.length) {
@@ -1033,7 +1039,7 @@ async function trackLedger(context, chatGuid, list) {
     await sendLedgerTexts(context, chatGuid, [updates.join("\n\n")]);
   }
   for (const item of tick.resumes) {
-    if (!currentTurn() || !item.threadId) continue;
+    if (!currentTurn() || !item.threadId || standard.has(item.threadId)) continue;
     log("resumed an idle chat that still had open work");
     await bridgeIo.runT3(
       config,
@@ -1067,6 +1073,7 @@ export function startAutopilot(context, enqueue) {
   let seen = threads.proactive?.().seen ?? null;
   let busy = false;
   let lastError = "";
+  let held = new Set();
   let lastAssistantRun;
   // Assistant runs already texted, or there before the bridge started; null until first read.
   let reported = null;
@@ -1241,8 +1248,10 @@ export function startAutopilot(context, enqueue) {
       list.filter((thread) => !isOperatorThread(thread, operatorIds)),
       seen,
       operatorIds,
+      held,
     );
     if (!currentTurn()) return;
+    held = next.held;
     if (!seen) seen = next.seen;
     const memory = threads.conversation?.(chatGuid);
     const triggers = withWaitingChats(next.triggers, unread, list);

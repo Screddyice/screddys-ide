@@ -49,12 +49,14 @@ import { WorkspaceChromeHideButton } from "../WorkspaceChromeHideButton";
 import { AppearanceToggleButton } from "./AppearanceToggleButton";
 import { SplitContext, SplitThreadButton } from "./SplitThreadButton";
 import { PrimarySplitPaneMoveContext, SplitPaneMoveHandle } from "./SplitPaneMoveHandle";
+import { PromptModeControl } from "./PromptModeControl";
 import { SplitPaneChromeOverflowButton } from "./SplitPaneChromeOverflowButton";
 import {
   CHAT_HEADER_HIDE_APPEARANCE_CLASS,
   CHAT_HEADER_NARROWEST_HIDDEN_CLASS,
   CHAT_HEADER_HIDE_SPLIT_LABEL_CLASS,
   FOLD_HIDE_BELOW_APPEARANCE_CLASS,
+  FOLD_HIDE_BELOW_SPLIT_CLASS,
 } from "./splitPaneChromeFold";
 import { useSplitPaneChromeMenu } from "~/hooks/useSplitPaneChromeMenu";
 import { GuestShareIndicator } from "./GuestShareControls";
@@ -347,6 +349,11 @@ export const ChatHeader = memo(function ChatHeader({
       >
         {movePane && <SplitPaneMoveHandle move={movePane} title={activeThreadTitle} />}
         {titleEditor || splitPaneControls}
+        {isServerThread ? (
+          <span className={cn("flex shrink-0", FOLD_HIDE_BELOW_SPLIT_CLASS)}>
+            <PromptModeControl threadRef={activeThreadRef} />
+          </span>
+        ) : null}
         <span className={cn("flex shrink-0", FOLD_HIDE_BELOW_APPEARANCE_CLASS)}>
           <WorkspaceChromeHideButton />
         </span>
@@ -510,6 +517,11 @@ export const ChatHeader = memo(function ChatHeader({
                 Started by an agent on {activeThreadLinkOrigin} through a linked environment.
               </TooltipPopup>
             </Tooltip>
+          ) : null}
+          {renamingTitle === null && isServerThread ? (
+            <span className={cn("me-1.5 flex shrink-0", CHAT_HEADER_NARROWEST_HIDDEN_CLASS)}>
+              <PromptModeControl threadRef={activeThreadRef} />
+            </span>
           ) : null}
           {renamingTitle === null ? (
             <ThreadRunningAgents threadRef={activeThreadRef} threadRunning={activeThreadRunning} />

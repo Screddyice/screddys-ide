@@ -4288,6 +4288,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ? { snoozedUntil: null, snoozedAt: null, lastSnoozeWakeAt: now }
                 : {}),
             ...(command.folderWork === undefined ? {} : { folderWork: command.folderWork }),
+            ...(command.promptMode === undefined ? {} : { promptMode: command.promptMode }),
             ...(command.branch === undefined ? {} : { branch: command.branch }),
             ...(command.worktreePath === undefined ? {} : { worktreePath: command.worktreePath }),
             ...(command.linkedPullRequest === undefined
@@ -4322,8 +4323,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : command.regenerateTitle === false || command.title !== undefined
                 ? { titleRegeneration: null }
                 : {}),
-            // Written after a turn, which already moved the thread up the list.
-            updatedAt: command.folderWork === undefined ? now : thread.updatedAt,
+            // Neither is new activity, so the thread keeps its place in the list.
+            updatedAt:
+              command.folderWork === undefined && command.promptMode === undefined
+                ? now
+                : thread.updatedAt,
           };
         }
         case "thread.pull-request.link":

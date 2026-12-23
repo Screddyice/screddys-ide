@@ -159,6 +159,18 @@ Pinned threads stay above the folders, and Snoozed and Settled stay below them. 
 can drag a thread onto the composer to mention it, but not within the sidebar, and the Working
 section is off. Each device keeps its own choice.
 
+## Let a thread prompt itself
+
+The label beside a thread's title shows its prompt mode. In **Standard**, only you write
+prompts. In **Auto**, T3 Code writes and sends the next prompt when a turn finishes, until the
+goal is met, the thread needs you, it has no clear next step, or it has sent 8 in a row. Click
+the label to switch, or use **Prompt mode** in the thread's menu. On mobile, long-press the
+thread and choose **More → Prompt mode**.
+
+A switch applies when the next turn finishes. An Auto thread settles as finished only once
+its reply says the goal is met. Auto works while the machine that runs the
+thread is awake.
+
 ## Settle finished work
 
 Choose **Settle thread** from its menu to move finished work out of the active list
