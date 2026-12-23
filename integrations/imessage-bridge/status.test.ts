@@ -69,3 +69,20 @@ it("keeps the concrete proposal a question refers to", () => {
   );
   expect(result).not.toContain("README");
 });
+
+it.each([
+  [
+    "I checked the logs. The deploy is live and users can sign in again. Latency is back to normal. The dashboard looks fine.",
+    "The deploy is live and users can sign in again.",
+  ],
+  [
+    "I looked at the failing tests. Two of them were caused by a stale snapshot. I updated the snapshot and the suite is green now. The change is on the branch.",
+    "I updated the snapshot and the suite is green now.",
+  ],
+  [
+    "We reviewed the migration. It ran on staging without errors. The data checks match. Nothing else changed.",
+    "It ran on staging without errors.",
+  ],
+])("keeps the result when a long update opens with what was checked", (text, outcome) => {
+  expect(summarizeUpdate(thread, text, [record])).toContain(outcome);
+});
