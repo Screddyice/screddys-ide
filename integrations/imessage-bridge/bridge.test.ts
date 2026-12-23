@@ -2,7 +2,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { bridgeIo, bridgeState, flushHeldTexts, handle, withRevision } from "./bridge.mjs";
 import { loadConfig, sentMessageLog } from "./core.mjs";
@@ -439,4 +439,63 @@ describe("conversation-owned work", () => {
       globalThis.fetch = original;
     }
   });
+});
+
+it("drops the reply to a text that a newer one replaced while the agent ran", async () => {
+  const bridge = setup({ threads: [grokChat] });
+  bridge.state.set(chat, "op-grok");
+  const requests: string[] = [];
+  using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    requests.push(String(input));
+    return Response.json({ data: { guid: chat } });
+  });
+  // A fresh module has an unused send limit, so only the newer text can stop the reply.
+  vi.resetModules();
+  const fresh = await import("./bridge.mjs");
+  let newer = true;
+  fresh.bridgeIo.runT3 = async (config, args, stdin) => {
+    if (args[1] === "send" && newer) bridge.state.accept(chat, "correction");
+    return bridgeIo.runT3(config, args, stdin);
+  };
+  const receive = (guid: string) =>
+    fresh.handleRevision(bridge.context, chat, bridge.state.accept(chat, guid), {
+      guid,
+      text: "Check billing",
+      sender: "+15555550123",
+      chatGuid: chat,
+    });
+  await receive("first");
+  expect(bridge.calls.some((call) => call.args[1] === "send")).toBe(true);
+  expect(requests).toEqual([]);
+  newer = false;
+  await receive("second");
+  expect(requests.length).toBeGreaterThan(0);
+});
+
+it("preserves the unsent tail and new arrivals during delivery", async () => {
+  const bridge = setup({ threads: [] });
+  const box = heldTexts();
+  box.add(chat, "(2/3) details", chat);
+  box.add(chat, "(3/3) conclusion", chat);
+  const check = { check: () => ({ ok: true }), record: () => {} };
+  const sent: string[] = [];
+  const send = async (_c: unknown, _p: unknown, _chat: unknown, text: string) => {
+    sent.push(text);
+    if (sent.length === 1) box.add(chat, "Next answer", chat);
+    return true;
+  };
+  for (let i = 0; i < 3; i++) await flushHeldTexts(bridge.context, { box, check, send });
+  expect(sent).toEqual(["(2/3) details", "(3/3) conclusion", "Next answer"]);
+  expect(bridge.state.conversation(chat).turns.map((m: { text: string }) => m.text)).toEqual(sent);
+});
+it("answers a direct text without leaking silent control markers", async () => {
+  const bridge = setup({ threads: [grokChat] });
+  bridge.state.set(chat, "op-grok");
+  const fake = bridgeIo.runT3;
+  bridgeIo.runT3 = async (config, args, stdin) =>
+    args[1] === "send"
+      ? { code: 0, stdout: JSON.stringify({ status: "completed", reply: "NONE" }), stderr: "" }
+      : fake(config, args, stdin);
+  await bridge.text("How did it go?");
+  expect(bridge.texts).toEqual([expect.stringContaining("can’t confirm")]);
 });

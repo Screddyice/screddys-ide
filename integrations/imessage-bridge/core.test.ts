@@ -487,13 +487,30 @@ describe("replyFromRun", () => {
     expect(hasInternalIds(text)).toBe(false);
   });
 
-  it("shortens long replies", () => {
+  it("keeps the whole reply and numbers long texts", () => {
     const long = "x".repeat(5000);
     const { text } = replyFromRun(
       run(0, { threadId: "t", runId: "r", status: "completed", reply: long, error: null }),
     );
-    expect(text.length).toBeLessThan(4100);
-    expect(text.endsWith("Open Screddy for the rest.")).toBe(true);
+    expect(text).toBe(long);
+    const parts = outgoingParts(text);
+    expect(parts).toHaveLength(3);
+    expect(
+      parts
+        .map((part, index) => {
+          expect(part.startsWith(`(${index + 1}/3) `)).toBe(true);
+          expect(part.length).toBeLessThanOrEqual(1800);
+          return part.slice(6);
+        })
+        .join(""),
+    ).toBe(long);
+  });
+  it("leaves out silent control replies and protects emoji", () => {
+    expect(outgoingParts("NONE")).toEqual([]);
+    const long = "👩🏽‍💻".repeat(800);
+    const parts = outgoingParts(long);
+    for (const part of parts) expect(part.slice(6)).toMatch(/^(👩🏽‍💻)+$/u);
+    expect(parts.map((p) => p.slice(6)).join("")).toBe(long);
   });
 });
 
@@ -1703,11 +1720,7 @@ describe("switching models", () => {
       availableAlternatives(catalog, { provider: "grok", model: "grok-4" }).map(
         (entry) => `${entry.provider}/${entry.model}`,
       ),
-    ).toEqual([
-      "claudeAgent/claude-sonnet-4-5",
-      "codex/gpt-5-codex",
-      "grok/grok-code-fast",
-    ]);
+    ).toEqual(["claudeAgent/claude-sonnet-4-5", "codex/gpt-5-codex", "grok/grok-code-fast"]);
     expect(allUnavailableText()).toMatch(/none of them are available/);
   });
 

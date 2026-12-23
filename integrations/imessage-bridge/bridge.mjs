@@ -3,7 +3,7 @@
 //   node integrations/imessage-bridge/bridge.mjs            run the bridge
 //   node integrations/imessage-bridge/bridge.mjs webhook-url print the URL to add in BlueBubbles
 // Config: ~/.screddys-ide/imessage-bridge.json, or the file after --config <path>.
-import { AsyncLocalStorage } from "node:async_hooks";
+import * as NodeAsyncHooks from "node:async_hooks";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -93,7 +93,7 @@ const OFFER_TTL_MS = 30 * 60 * 1000;
 const log = (line) => console.log(`[imessage-bridge] ${redactLogText(line)}`);
 
 // A webhook advances the revision at receipt, before waiting behind an active CLI run.
-const execution = new AsyncLocalStorage();
+const execution = new NodeAsyncHooks.AsyncLocalStorage();
 const currentTurn = () => execution.getStore()?.current() ?? true;
 
 export function withRevision(threads, key, revision, work) {
@@ -103,7 +103,7 @@ export function withRevision(threads, key, revision, work) {
 /** The bridge's only ways out: the t3 CLI and BlueBubbles. Tests swap these for fakes. */
 const guard = sendGuard();
 const held = heldTexts();
-const FLUSH_HELD_MS = 60_000;
+const FLUSH_HELD_MS = 2_000;
 
 export const bridgeIo = {
   runT3: (...args) => spawnT3(...args),
@@ -115,14 +115,25 @@ export const bridgeIo = {
  * repeated or failed text resolves false so callers do not remember it as sent. A held
  * text keeps its memoryKey and is remembered when the combined catch-up text is sent.
  */
-async function guardedSend(config, password, chatGuid, message, outbound, { memoryKey } = {}) {
+async function guardedSend(
+  config,
+  password,
+  chatGuid,
+  message,
+  outbound,
+  { memoryKey, separate = false } = {},
+) {
   if (!currentTurn()) return false;
   const chat = config.replyTo || chatGuid;
+  if (held.size(chat)) {
+    held.add(chat, message, memoryKey, separate);
+    return false;
+  }
   const verdict = guard.check(chat, message);
   if (!verdict.ok) {
-    if (verdict.hold) {
-      // Not dropped: folded into one catch-up text once the limits allow.
-      held.add(chat, message, memoryKey);
+    if (verdict.hold || /^\(\d+\/\d+\) /.test(message)) {
+      // Keep the original sequence until the limits allow delivery.
+      held.add(chat, message, memoryKey, separate);
       log(`held a text to combine later (${held.size(chat)} waiting): ${verdict.reason}`);
     } else {
       log(`skipped a repeated text: ${verdict.reason}`);
@@ -151,7 +162,7 @@ function rememberSent(threads, memoryKey, sent, text) {
 }
 
 /**
- * Sends each chat's held texts as one combined text when the guard allows it, and only
+ * Sends the oldest batch in each chat when the guard allows it, and only
  * then remembers that text in the chats' memory. Tests pass their own box, guard and send.
  */
 export async function flushHeldTexts(
@@ -159,14 +170,22 @@ export async function flushHeldTexts(
   { box = held, check = guard, send = sendBlueBubblesText } = {},
 ) {
   for (const chat of box.chats()) {
-    const combined = box.peek(chat);
+    const batch = box.batch(chat);
+    const combined = batch.text;
     const key = threadKey(config, chat);
     const revision = threads?.revision?.(key);
     if (!combined) {
       box.clear(chat);
       continue;
     }
-    if (!check.check(chat, combined).ok) continue;
+    const verdict = check.check(chat, combined);
+    if (!verdict.ok) {
+      // Don't let an already delivered duplicate block unrelated replies behind it.
+      if (verdict.hold === false && !batch.items[0].attempted && !/^\(\d+\/\d+\) /.test(combined))
+        box.ack(chat, batch);
+      continue;
+    }
+    batch.items[0].attempted = batch.items.length;
     let ok = false;
     try {
       const deliver = () => send(config, password, chat, combined, outbound);
@@ -177,11 +196,10 @@ export async function flushHeldTexts(
     } finally {
       check.record(ok);
     }
-    if (ok && threads?.revision?.(key) === revision) {
-      log(`sent ${box.size(chat)} held text(s) as one`);
-      for (const memoryKey of box.memoryKeys(chat))
-        rememberSent(threads, memoryKey, true, combined);
-      box.clear(chat);
+    if (ok) {
+      box.ack(chat, batch);
+      log(`sent ${batch.items.length} held text(s)`);
+      for (const memoryKey of batch.memoryKeys) rememberSent(threads, memoryKey, true, combined);
     }
   }
 }
@@ -478,6 +496,8 @@ function spawnT3(config, args, stdin) {
     });
     let stdout = "";
     let stderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk) => (stdout += chunk));
     child.stderr.on("data", (chunk) => (stderr += chunk));
     child.on("error", (error) => resolve({ code: 1, stdout: "", stderr: error.message }));
@@ -586,8 +606,12 @@ async function sendBlueBubblesText(config, password, incomingChatGuid, message, 
 async function replyParts(context, incomingChatGuid, memoryKey, text, options) {
   const { config, password, outbound, threads } = context;
   const parts = outgoingParts(text, options);
+  if (!parts.length && /^none\.?$/i.test(text.trim())) {
+    parts.push("I didn’t get a usable answer for that text. I can’t confirm the outcome.");
+  }
   for (const part of parts) {
     const sent = await bridgeIo.sendText(config, password, incomingChatGuid, part, outbound, {
+      separate: true,
       memoryKey,
     });
     rememberSent(threads, memoryKey, sent, part);
@@ -597,7 +621,10 @@ async function replyParts(context, incomingChatGuid, memoryKey, text, options) {
 
 function rememberUser(threads, key, memory, text) {
   if (!threads.setConversation) return;
-  threads.setConversation(key, recordTurn(memory, "user", text, Date.now()));
+  threads.setConversation(
+    key,
+    recordTurn(threads.conversation?.(key) ?? memory, "user", text, Date.now()),
+  );
 }
 
 /**
@@ -785,6 +812,7 @@ export async function handle(context, incoming) {
     return reply(HELP_TEXT, { allowHelp: true });
   }
   if (command.kind === "forget") {
+    held.clear(config.replyTo || incoming.chatGuid);
     threads.clear(key);
     return reply(
       config.operator
@@ -1249,6 +1277,10 @@ const sameToken = (a, b) => {
   return left.length === right.length && NodeCrypto.timingSafeEqual(left, right);
 };
 
+/** Handles one queued text; its reply is dropped if a newer text arrived meanwhile. */
+export const handleRevision = (context, key, revision, incoming) =>
+  withRevision(context.threads, key, revision, () => handle(context, incoming));
+
 function serve() {
   const { config, password, statePath, brief } = readConfig();
   const outbound = sentMessageLog();
@@ -1347,7 +1379,6 @@ function serve() {
     const key = threadKey(config, incoming.chatGuid);
     const revision = context.threads.accept(key, incoming.guid);
     if (revision === null) return;
-    held.clear(config.replyTo || incoming.chatGuid);
     const scoped = (work) => withRevision(context.threads, key, revision, work);
     const routed = replies.match(incoming.text);
     if (routed.kind === "answered") {
@@ -1360,7 +1391,7 @@ function serve() {
       ).catch((error) => log(`a reply question failed: ${error.message}`));
       return;
     }
-    enqueue(key, () => scoped(() => handle(context, incoming))).catch((error) =>
+    enqueue(key, () => handleRevision(context, key, revision, incoming)).catch((error) =>
       log(`a message failed: ${error.message}`),
     );
   });

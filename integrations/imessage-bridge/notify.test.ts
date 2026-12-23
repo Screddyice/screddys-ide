@@ -21,7 +21,10 @@ function setup(overrides = {}) {
 describe("notify route", () => {
   it("sends plain text from a loopback caller", async () => {
     const { notify, sent } = setup();
-    const result = await notify("127.0.0.1", JSON.stringify({ text: "**Needs you:** Billing page is waiting", source: "shawns-corpus" }));
+    const result = await notify(
+      "127.0.0.1",
+      JSON.stringify({ text: "**Needs you:** Billing page is waiting", source: "shawns-corpus" }),
+    );
     expect(result.status).toBe(200);
     expect(sent).toEqual(["Needs you: Billing page is waiting"]);
   });
@@ -50,4 +53,11 @@ describe("notify route", () => {
     const { notify } = setup({ replyTo: "" });
     expect((await notify("127.0.0.1", JSON.stringify({ text: "hi" }))).status).toBe(503);
   });
+});
+
+it("keeps all the paragraphs of a local notification together", async () => {
+  const { notify, sent } = setup();
+  const text = "One\n\nTwo\n\nThree\n\nThe conclusion.";
+  await notify("127.0.0.1", JSON.stringify({ text }));
+  expect(sent).toEqual([text]);
 });
