@@ -433,7 +433,7 @@ describe("EnvironmentProviderSettings instance removal", () => {
     expect(state.mutateProviderInstance).not.toHaveBeenCalled();
   });
 
-  it("deletes an added provider in one click from the list", async () => {
+  it("deletes an added provider from the list only once the user confirms", async () => {
     await setup();
     state.settings = {
       ...DEFAULT_UNIFIED_SETTINGS,
@@ -446,9 +446,17 @@ describe("EnvironmentProviderSettings instance removal", () => {
       },
     };
     await using _screen = await render(panel());
-    await userEvent.click(page.getByRole("button", { name: "Delete Work" }));
+    const remove = page.getByRole("button", { name: "Delete Work" });
+    await userEvent.click(remove);
 
-    expect(state.confirm).not.toHaveBeenCalled();
+    expect(state.confirm).toHaveBeenCalledWith(
+      expect.stringContaining("Delete the Work provider?"),
+      { variant: "destructive" },
+    );
+    expect(state.mutateProviderInstance).not.toHaveBeenCalled();
+
+    state.confirm.mockResolvedValue(true);
+    await userEvent.click(remove);
     await vi.waitFor(() =>
       expect(state.mutateProviderInstance).toHaveBeenCalledWith({
         operation: "remove",
@@ -457,8 +465,9 @@ describe("EnvironmentProviderSettings instance removal", () => {
     );
   });
 
-  it("deletes a built-in provider in one click, turning off one that would stay listed", async () => {
+  it("deletes a confirmed built-in provider, turning off one that would stay listed", async () => {
     await setup();
+    state.confirm.mockResolvedValue(true);
     const codex = ProviderDriverKind.make("codex");
     const antigravityId = ProviderInstanceId.make("antigravity");
     const antigravity = ProviderDriverKind.make("antigravity");
@@ -477,7 +486,11 @@ describe("EnvironmentProviderSettings instance removal", () => {
     await userEvent.click(page.getByRole("button", { name: "Delete Codex" }));
     await userEvent.click(page.getByRole("button", { name: "Delete Antigravity" }));
 
-    expect(state.confirm).not.toHaveBeenCalled();
+    expect(state.confirm).toHaveBeenNthCalledWith(
+      1,
+      expect.stringMatching(/^Delete the Codex provider\?[\s\S]*It will also be turned off\.$/),
+      { variant: "destructive" },
+    );
     await vi.waitFor(() =>
       expect(state.mutateProviderInstance.mock.calls.map(([change]) => change)).toEqual([
         { operation: "upsert", instanceId: codexId, instance: { driver: codex, enabled: false } },

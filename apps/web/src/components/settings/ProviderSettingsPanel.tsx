@@ -857,7 +857,13 @@ export function EnvironmentProviderSettings({
       isDefault: boolean,
     ) => {
       // A built-in slot that is on by default stays listed once its settings are gone, so turn it off.
-      if (isDefault && resolveProviderInstanceEnabled({ driver: instance.driver })) {
+      const turnsOff = isDefault && resolveProviderInstanceEnabled({ driver: instance.driver });
+      const confirmed = await confirmProviderInstanceRemoval(
+        `Delete the ${providerInstanceName(instance)} provider?`,
+        turnsOff ? " It will also be turned off." : "",
+      );
+      if (!confirmed) return;
+      if (turnsOff) {
         updateInstance(instanceId, instance, { driver: instance.driver, enabled: false });
         return;
       }
