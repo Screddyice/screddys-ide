@@ -6,6 +6,7 @@ import * as DateTime from "effect/DateTime";
 import {
   resolveWorkEntryToolPresentation,
   toolItemForDisplay,
+  toolGroupIcon,
   type WorkLogPresentationEntry,
   workEntryIndicatesToolFailure,
   workEntryDisplayIndicatesToolFailure,
@@ -202,5 +203,47 @@ describe("resolveWorkEntryToolPresentation", () => {
         toolData: { server: "another-server", tool: "preview_click" },
       }),
     ).toBeNull();
+  });
+});
+
+describe("toolGroupIcon", () => {
+  const icon = (name: string) =>
+    ({ _tag: "themed-logo", logoUrl: `https://example.com/${name}.png` }) as const;
+  const entry = (
+    name: string,
+    fields: Partial<WorkLogPresentationEntry> = {},
+  ): WorkLogPresentationEntry => ({
+    id: name,
+    createdAt: "2026-12-15T00:00:00.000Z",
+    label: name,
+    tone: "tool",
+    toolSource: { key: `mcp:${name}`, name, kind: "integration" },
+    ...fields,
+  });
+
+  it("uses the next logo in the group when its first tool has none", () => {
+    const claudeMem = entry("claude-mem", {
+      toolSource: {
+        key: "mcp:claude-mem",
+        name: "Claude-Mem",
+        kind: "integration",
+        icon: icon("claude-mem"),
+      },
+    });
+    expect(toolGroupIcon([entry("corpus"), claudeMem])).toEqual(icon("claude-mem"));
+    expect(toolGroupIcon([entry("corpus"), entry("page", { toolIcon: icon("page") })])).toEqual(
+      icon("page"),
+    );
+    expect(toolGroupIcon([entry("corpus")])).toBeUndefined();
+  });
+
+  it("keeps the first tool's own logo", () => {
+    expect(
+      toolGroupIcon([
+        entry("slack"),
+        entry("page", { toolIcon: icon("page") }),
+        entry("slack", { toolIcon: icon("slack") }),
+      ]),
+    ).toEqual(icon("slack"));
   });
 });
