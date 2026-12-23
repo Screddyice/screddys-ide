@@ -50,7 +50,12 @@ import { AppearanceToggleButton } from "./AppearanceToggleButton";
 import { SplitContext, SplitThreadButton } from "./SplitThreadButton";
 import { PrimarySplitPaneMoveContext, SplitPaneMoveHandle } from "./SplitPaneMoveHandle";
 import { SplitPaneChromeOverflowButton } from "./SplitPaneChromeOverflowButton";
-import { FOLD_HIDE_BELOW_APPEARANCE_CLASS } from "./splitPaneChromeFold";
+import {
+  CHAT_HEADER_HIDE_APPEARANCE_CLASS,
+  CHAT_HEADER_NARROWEST_HIDDEN_CLASS,
+  CHAT_HEADER_HIDE_SPLIT_LABEL_CLASS,
+  FOLD_HIDE_BELOW_APPEARANCE_CLASS,
+} from "./splitPaneChromeFold";
 import { useSplitPaneChromeMenu } from "~/hooks/useSplitPaneChromeMenu";
 import { GuestShareIndicator } from "./GuestShareControls";
 import { OverflowMarquee } from "./OverflowMarquee";
@@ -377,9 +382,11 @@ export const ChatHeader = memo(function ChatHeader({
   return (
     <div
       ref={breadcrumbContainerRef}
+      data-single-pane-header={splitWorkspaceHasTitlebar ? undefined : ""}
       className={cn(
-        "flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
-        rightPanelOpen ? "pr-10" : !splitWorkspaceHasTitlebar && "pr-24",
+        "@container/chat-header flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
+        // Room for the window's fixed panel toggles: one beside an open right panel, else three.
+        rightPanelOpen ? "pr-10" : !splitWorkspaceHasTitlebar && "pr-30",
       )}
       onContextMenu={handleHeaderContextMenu}
     >
@@ -403,7 +410,9 @@ export const ChatHeader = memo(function ChatHeader({
                   }
                 >
                   <ProjectFavicon project={activeProject} className="size-3.5" />
-                  <WorkspaceBreadcrumbText className="max-w-40">
+                  <WorkspaceBreadcrumbText
+                    className={cn("max-w-40", CHAT_HEADER_NARROWEST_HIDDEN_CLASS)}
+                  >
                     {activeProjectName}
                   </WorkspaceBreadcrumbText>
                 </TooltipTrigger>
@@ -514,9 +523,14 @@ export const ChatHeader = memo(function ChatHeader({
         <WorkspaceChromeHideButton />
       ) : (
         <div className="flex shrink-0 items-center gap-1">
-          <SplitThreadButton />
-          <AppearanceToggleButton />
-          <WorkspaceChromeHideButton />
+          <span className={cn("flex", CHAT_HEADER_NARROWEST_HIDDEN_CLASS)}>
+            <SplitThreadButton labelClassName={CHAT_HEADER_HIDE_SPLIT_LABEL_CLASS} />
+          </span>
+          <span className={cn("flex items-center gap-1", CHAT_HEADER_HIDE_APPEARANCE_CLASS)}>
+            <AppearanceToggleButton />
+            <WorkspaceChromeHideButton />
+          </span>
+          <SplitPaneChromeOverflowButton />
         </div>
       )}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
