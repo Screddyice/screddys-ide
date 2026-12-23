@@ -280,6 +280,12 @@ Keep the IDE running while using its local environment from your phone. Direct p
 
 Cursor models, including Auto, stay in the picker. They share the Cursor quota. Grok is not offered for a new thread. A thread that already used Grok still opens, and its composer moves to Cursor Auto when Cursor is ready.
 
+## Delete or sign in to a provider
+
+In **Settings → Providers**, each provider row has a delete button. It first opens a dialog that names the provider, and nothing changes until you confirm. There is no undo. Deleting a provider you added removes its saved settings, its keys and any agent files Screddy downloaded for it. Deleting a built-in that starts off, such as Cursor or Grok, clears its settings and drops it from the list. Codex and Claude always keep a row, so deleting one turns it off and clears its settings. Choose **Add provider** to bring a provider back, or switch Codex or Claude on again.
+
+Rows that report being signed out show a sign-in button, and so do switched-off providers other than ACP agents. One click switches the provider on if needed, starts sign-in and opens the sign-in page in your browser once the link is ready. When an ACP agent such as Devin supplies its own sign-in link, you still press **Open browser**.
+
 ## Devin starts in Bypass Permissions
 
 New Devin threads open in Devin's own **Bypass Permissions** mode, so Devin runs tools without asking. Over ACP, Devin ignores `permission_mode` in `~/.config/devin/config.json` and would otherwise open in **Code**. Screddy skips bypass when a managed policy caps permissions below full access, when a thread sets an approval or sandbox policy, or when the installed Devin doesn't offer the mode. Pick another mode in the composer to change a thread.
