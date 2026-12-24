@@ -411,14 +411,21 @@ function run(command: string, args: readonly string[]) {
   });
 }
 
-function runWithError(command: string, args: readonly string[]) {
-  return new Promise<{ stdout: string; stderr: string }>((resolve) => {
+function runWithError(command: string, args: readonly string[], timeout = 10_000) {
+  return new Promise<{ stdout: string; stderr: string; failed: boolean }>((resolve) => {
     NodeChildProcess.execFile(
       command,
       args,
-      { timeout: 10_000, maxBuffer: 4 * 1024 * 1024 },
-      (_error, stdout, stderr) => resolve({ stdout: String(stdout), stderr: String(stderr) }),
+      { timeout, maxBuffer: 4 * 1024 * 1024 },
+      (error, stdout, stderr) =>
+        resolve({ stdout: String(stdout), stderr: String(stderr), failed: error !== null }),
     );
+  });
+}
+
+function runChecked(command: string, args: readonly string[], timeout = 10_000) {
+  return runWithError(command, args, timeout).then(({ stderr, failed }) => {
+    if (failed) throw new Error(stderr.trim() || `${command} failed`);
   });
 }
 
@@ -521,10 +528,53 @@ const sameJob = (a: HostAutomation, b: HostAutomation) =>
   a.command === b.command &&
   a.path === b.path;
 
+const changedJob = {
+  ok: false as const,
+  error: "This job changed since the list was read. Refresh and try again.",
+};
+
+const liveJob = (item: HostAutomation, current: readonly HostAutomation[]) => {
+  const live = current.find((entry) => entry.id === item.id);
+  return live && sameJob(live, item) ? live : null;
+};
+
+const trashFailed = (path: string, error: unknown): DeleteHostAutomationResult => ({
+  ok: false,
+  error: `Couldn't move ${NodePath.basename(path)} to the Trash: ${
+    error instanceof Error ? error.message : String(error)
+  }`,
+});
+
+const shellQuote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`;
+
+const isCronJobLine = (raw: string) => {
+  const line = raw.trim();
+  if (!line || line.startsWith("#") || /^[A-Za-z_]\w*\s*=/.test(line)) return false;
+  if (/^(@\w+)\s+(.*)$/.test(line)) return true;
+  return /^(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(.*)$/.test(line);
+};
+
+/** Drop one parsed cron job and leave comments, settings and the other jobs in place. */
+export function withoutCronJob(text: string, item: HostAutomation): string | null {
+  const jobs = cronAutomations(text);
+  const index = jobs.findIndex((job) => sameJob(job, item));
+  if (index < 0) return null;
+  let seen = 0;
+  return text
+    .split("\n")
+    .filter((raw) => {
+      if (!isCronJobLine(raw)) return true;
+      const keep = seen !== index;
+      seen += 1;
+      return keep;
+    })
+    .join("\n");
+}
+
 /**
  * Deletes one of your own launch agents: its plist goes to the Trash (so it can be put back), then
- * the job is unloaded. System jobs need an administrator, and cron and Codex jobs are refused here.
- * `current` is a fresh read, so a list that changed since the page loaded deletes nothing.
+ * the job is unloaded. `current` is a fresh read, so a list that changed since the page loaded
+ * deletes nothing.
  */
 export async function deleteUserLaunchAgent(input: {
   readonly item: HostAutomation;
@@ -545,22 +595,154 @@ export async function deleteUserLaunchAgent(input: {
   ) {
     return { ok: false, error: "Only your own launch agents can be deleted here." };
   }
-  const live = input.current.find((entry) => entry.id === item.id);
-  if (!live || !sameJob(live, item)) {
-    return { ok: false, error: "This job changed since the list was read. Refresh and try again." };
-  }
+  const live = liveJob(item, input.current);
+  if (!live) return changedJob;
   try {
     await input.trash(live.path);
   } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    return {
-      ok: false,
-      error: `Couldn't move ${NodePath.basename(live.path)} to the Trash: ${reason}`,
-    };
+    return trashFailed(live.path, error);
   }
   // A job that isn't loaded makes bootout fail; the plist is already gone, so that's fine.
   await input.bootout(`gui/${input.uid}/${item.id.slice(prefix.length)}`).catch(() => undefined);
   return { ok: true };
+}
+
+async function deleteSystemLaunchd(input: {
+  readonly item: HostAutomation;
+  readonly current: readonly HostAutomation[];
+  readonly home: string;
+  readonly uid: number;
+  readonly trash: (path: string) => Promise<void>;
+  readonly bootout: (target: string) => Promise<void>;
+  readonly elevate: (script: string) => Promise<void>;
+}): Promise<DeleteHostAutomationResult> {
+  const { item } = input;
+  const folder = NodePath.dirname(NodePath.resolve(item.path));
+  const daemon = folder === "/Library/LaunchDaemons";
+  const agent = folder === "/Library/LaunchAgents";
+  const prefix = "launchd:system:";
+  if (
+    item.source !== "launchd" ||
+    item.scope !== "system" ||
+    !item.id.startsWith(prefix) ||
+    (!daemon && !agent) ||
+    !item.path.endsWith(".plist")
+  ) {
+    return { ok: false, error: "That system job is not in a launchd folder Screddy can change." };
+  }
+  const live = liveJob(item, input.current);
+  if (!live) return changedJob;
+  const label = item.id.slice(prefix.length);
+  const target = daemon ? `system/${label}` : `gui/${input.uid}/${label}`;
+  try {
+    await input.trash(live.path);
+    await input.bootout(target).catch(() => undefined);
+    return { ok: true };
+  } catch (error) {
+    const trash = NodePath.join(input.home, ".Trash", NodePath.basename(live.path));
+    const script = `mkdir -p ${shellQuote(NodePath.join(input.home, ".Trash"))} && mv -f ${shellQuote(live.path)} ${shellQuote(trash)} && (launchctl bootout ${shellQuote(target)} || true)`;
+    try {
+      await input.elevate(script);
+      return { ok: true };
+    } catch (elevated) {
+      const reason = elevated instanceof Error ? elevated.message : String(elevated);
+      const first = error instanceof Error ? error.message : String(error);
+      return {
+        ok: false,
+        error: `Couldn't delete ${live.name}: ${first}. Administrator approval failed: ${reason}`,
+      };
+    }
+  }
+}
+
+async function deleteCodexAutomation(input: {
+  readonly item: HostAutomation;
+  readonly current: readonly HostAutomation[];
+  readonly home: string;
+  readonly trash: (path: string) => Promise<void>;
+}): Promise<DeleteHostAutomationResult> {
+  const { item } = input;
+  const folder = NodePath.join(input.home, ".codex", "automations");
+  const resolved = NodePath.resolve(item.path);
+  const automationFolder = NodePath.dirname(resolved);
+  if (
+    item.source !== "codex" ||
+    NodePath.basename(resolved) !== "automation.toml" ||
+    NodePath.dirname(automationFolder) !== folder
+  ) {
+    return { ok: false, error: "That Codex automation is not in ~/.codex/automations." };
+  }
+  const live = liveJob(item, input.current);
+  if (!live) return changedJob;
+  try {
+    await input.trash(automationFolder);
+  } catch (error) {
+    return trashFailed(automationFolder, error);
+  }
+  return { ok: true };
+}
+
+async function deleteCronAutomation(input: {
+  readonly item: HostAutomation;
+  readonly current: readonly HostAutomation[];
+  readonly crontab: string;
+  readonly writeCrontab: (text: string) => Promise<void>;
+}): Promise<DeleteHostAutomationResult> {
+  if (input.item.source !== "cron" || input.item.path !== "crontab") {
+    return { ok: false, error: "That cron job is not in your crontab." };
+  }
+  const live = liveJob(input.item, input.current);
+  if (!live) return changedJob;
+  const next = withoutCronJob(input.crontab, live);
+  if (next === null) return changedJob;
+  try {
+    await input.writeCrontab(next);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return { ok: false, error: `Couldn't update your crontab: ${reason}` };
+  }
+  return { ok: true };
+}
+
+/** Deletes one listed job: a launch agent, a system launchd job, a cron line or a Codex automation. */
+export async function deleteHostAutomationJob(input: {
+  readonly item: HostAutomation;
+  readonly current: readonly HostAutomation[];
+  readonly home: string;
+  readonly uid: number;
+  readonly crontab: string;
+  readonly trash: (path: string) => Promise<void>;
+  readonly bootout: (target: string) => Promise<void>;
+  readonly writeCrontab: (text: string) => Promise<void>;
+  readonly elevate: (script: string) => Promise<void>;
+}): Promise<DeleteHostAutomationResult> {
+  const { item } = input;
+  if (item.source === "codex") return deleteCodexAutomation(input);
+  if (item.source === "cron") return deleteCronAutomation(input);
+  if (item.source === "launchd" && item.scope === "system") return deleteSystemLaunchd(input);
+  return deleteUserLaunchAgent(input);
+}
+
+function writeCrontab(text: string) {
+  return new Promise<void>((resolve, reject) => {
+    const child = NodeChildProcess.spawn("/usr/bin/crontab", ["-"]);
+    child.on("error", reject);
+    child.on("close", (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`crontab exited ${code ?? "without a status"}`));
+    });
+    child.stdin.end(text.endsWith("\n") || text.length === 0 ? text : `${text}\n`);
+  });
+}
+
+async function elevateWithAdministrator(script: string) {
+  const escaped = script.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  // The password dialog can sit open longer than the usual command timeout.
+  await runChecked(
+    "/usr/bin/osascript",
+    ["-e", `do shell script "${escaped}" with administrator privileges`],
+    120_000,
+  );
 }
 
 export async function deleteHostAutomation(
@@ -570,14 +752,17 @@ export async function deleteHostAutomation(
 ): Promise<DeleteHostAutomationResult> {
   const uid = process.getuid?.();
   if (uid === undefined) return { ok: false, error: "Deleting jobs works on macOS only." };
-  return deleteUserLaunchAgent({
+  return deleteHostAutomationJob({
     item,
     current: await readHostAutomations(home),
     home,
     uid,
+    crontab: await run("/usr/bin/crontab", ["-l"]),
     trash,
     bootout: async (target) => {
       await runWithError("/bin/launchctl", ["bootout", target]);
     },
+    writeCrontab,
+    elevate: elevateWithAdministrator,
   });
 }
