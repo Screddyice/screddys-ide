@@ -40,8 +40,14 @@ function stateText(item: HostAutomation) {
   return item.detail && item.state === "failed" ? `${label} · ${item.detail}` : label;
 }
 
-/** Your own launch agents; system jobs need an administrator, and cron and Codex go through chat. */
-const deletable = (item: HostAutomation) => item.source === "launchd" && item.scope === "user";
+const deletePrompt = (item: HostAutomation) => {
+  if (item.source === "cron") return `Remove ${item.name} from your crontab?`;
+  if (item.source === "codex")
+    return `Move the Codex automation ${item.name} to the Trash? You can put it back from the Trash.`;
+  if (item.scope === "system")
+    return `Move ${item.name} to the Trash and stop it? macOS may ask for an administrator password. You can put it back from the Trash.`;
+  return `Move ${item.name} to the Trash and stop it? You can put it back from the Trash.`;
+};
 
 /** The opening message for a chat about one job, so the agent knows which file to change. */
 export function hostAutomationChatPrompt(item: HostAutomation): string {
@@ -105,12 +111,12 @@ function AutomationRow({
               <MessageSquareIcon className="size-3.5" />
             </Button>
           ) : null}
-          {onDelete && deletable(item) ? (
+          {onDelete ? (
             <Button
               size="icon-xs"
               variant="ghost-muted"
               aria-label={`Delete ${item.name}`}
-              title="Move to Trash"
+              title="Delete"
               onClick={() => onDelete(item)}
             >
               <Trash2Icon className="size-3.5" />
@@ -124,8 +130,8 @@ function AutomationRow({
 
 /**
  * Everything this Mac runs on a schedule or in the background: launchd jobs, cron lines and Codex
- * automations. The desktop app reads them when the page opens and on Refresh. Your own launch
- * agents can be moved to the Trash, and any job can be opened in a new chat to change it.
+ * automations. The desktop app reads them when the page opens and on Refresh. Every listed job
+ * can be deleted, and any job can be opened in a new chat to change it.
  */
 export function HostAutomationsSection({
   onEditInChat,
@@ -164,7 +170,7 @@ export function HostAutomationsSection({
   const deleteJob = bridge?.deleteHostAutomation;
   const onDelete = deleteJob
     ? async (item: HostAutomation) => {
-        const message = `Move ${item.name} to the Trash and stop it? You can put it back from the Trash.`;
+        const message = deletePrompt(item);
         const confirmed =
           (await requestConfirmDialog(message, { variant: "destructive" })) ??
           window.confirm(message);

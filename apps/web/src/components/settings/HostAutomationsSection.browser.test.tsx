@@ -122,7 +122,7 @@ it("deletes your own launch agent after you confirm, then reads the list again",
 
   await expect
     .element(screen.getByRole("button", { name: "Delete com.example.update" }))
-    .not.toBeInTheDocument();
+    .toBeVisible();
   await screen.getByRole("button", { name: "Delete com.example.backup" }).click();
   await vi.waitFor(() => expect(deleteHostAutomation).toHaveBeenCalledWith(mine));
   await vi.waitFor(() => expect(getHostAutomations).toHaveBeenCalledTimes(2));
@@ -151,6 +151,36 @@ it("keeps the job and shows why when deleting fails or you cancel", async () => 
     .element(screen.getByText("This job changed since the list was read. Refresh and try again."))
     .toBeVisible();
   await expect.element(screen.getByText("com.example.backup")).toBeVisible();
+});
+
+it("deletes a Codex automation from the same list", async () => {
+  const paused = job({
+    id: "codex:daily-email",
+    name: "Daily Email",
+    source: "codex",
+    command: null,
+    path: "/fixture/.codex/automations/daily-email/automation.toml",
+    kind: "scheduled",
+    state: "paused",
+    schedule: "Daily at 08:00",
+  });
+  const getHostAutomations = vi.fn(async (): Promise<HostAutomations> => ({
+    available: true,
+    checkedAt: null,
+    items: getHostAutomations.mock.calls.length > 1 ? [] : [paused],
+  }));
+  const deleteHostAutomation = vi.fn(async () => ({ ok: true as const }));
+  using _bridge = bridge(getHostAutomations, { deleteHostAutomation });
+  using _confirm = stubGlobal(
+    "confirm",
+    vi.fn(() => true),
+  );
+  await using screen = await render(<HostAutomationsSection />);
+
+  await screen.getByRole("button", { name: "Delete Daily Email" }).click();
+  await vi.waitFor(() => expect(deleteHostAutomation).toHaveBeenCalledWith(paused));
+  await vi.waitFor(() => expect(getHostAutomations).toHaveBeenCalledTimes(2));
+  await expect.element(screen.getByText("Daily Email")).not.toBeInTheDocument();
 });
 
 it("opens any job in a new chat with its details", async () => {

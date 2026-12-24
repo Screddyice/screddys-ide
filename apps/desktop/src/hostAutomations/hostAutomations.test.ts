@@ -5,11 +5,13 @@ import {
   codexAutomation,
   commandLine,
   cronAutomations,
+  deleteHostAutomationJob,
   deleteUserLaunchAgent,
   launchdAutomation,
   parseDisabled,
   parseLaunchctlList,
   parseLaunchctlPrint,
+  withoutCronJob,
 } from "./hostAutomations.ts";
 
 const none = new Map<string, { pid: number | null; status: number }>();
@@ -421,5 +423,144 @@ describe("deleteUserLaunchAgent", () => {
       error: "Couldn't move com.example.weekly.plist to the Trash: permission denied",
     });
     expect(calls).toEqual(["trash /fixture/Library/LaunchAgents/com.example.weekly.plist"]);
+  });
+});
+
+describe("withoutCronJob", () => {
+  it("drops one job line and keeps comments, settings and the other jobs", () => {
+    const text = [
+      "# keep me",
+      "PATH=/opt/homebrew/bin",
+      "0 8 * * * /opt/backup",
+      "0 9 * * * /opt/sync",
+      "",
+    ].join("\n");
+    const [backup] = cronAutomations(text);
+    expect(withoutCronJob(text, backup!)).toBe(
+      ["# keep me", "PATH=/opt/homebrew/bin", "0 9 * * * /opt/sync", ""].join("\n"),
+    );
+  });
+});
+
+describe("deleteHostAutomationJob", () => {
+  const home = "/fixture";
+  const userAgent = (): HostAutomation => ({
+    id: "launchd:user:com.example.weekly",
+    source: "launchd",
+    scope: "user",
+    name: "com.example.weekly",
+    kind: "scheduled",
+    schedule: "Sundays at 03:00",
+    command: "/bin/bash /opt/example/weekly.sh",
+    path: "/fixture/Library/LaunchAgents/com.example.weekly.plist",
+    state: "idle",
+  });
+  const systemAgent = (): HostAutomation => ({
+    id: "launchd:system:com.example.update",
+    source: "launchd",
+    scope: "system",
+    name: "com.example.update",
+    kind: "scheduled",
+    schedule: "Every hour",
+    command: "/opt/example/update",
+    path: "/Library/LaunchDaemons/com.example.update.plist",
+    state: "idle",
+  });
+  const cronJob = (): HostAutomation => cronAutomations("0 8 * * * /opt/backup\n")[0]!;
+  const codexJob = (): HostAutomation => ({
+    id: "codex:daily-email",
+    source: "codex",
+    scope: "user",
+    name: "Daily Email",
+    kind: "scheduled",
+    schedule: "Daily at 08:00",
+    command: null,
+    path: "/fixture/.codex/automations/daily-email/automation.toml",
+    state: "paused",
+  });
+
+  const run = (
+    item: HostAutomation,
+    current: readonly HostAutomation[],
+    extras: {
+      trashFails?: boolean;
+      elevateFails?: boolean;
+      crontab?: string;
+    } = {},
+  ) => {
+    const calls: string[] = [];
+    return deleteHostAutomationJob({
+      item,
+      current,
+      home,
+      uid: 501,
+      crontab: extras.crontab ?? "0 8 * * * /opt/backup\n",
+      trash: async (path) => {
+        calls.push(`trash ${path}`);
+        if (extras.trashFails) throw new Error("permission denied");
+      },
+      bootout: async (target) => {
+        calls.push(`bootout ${target}`);
+      },
+      writeCrontab: async (text) => {
+        calls.push(`crontab ${JSON.stringify(text)}`);
+      },
+      elevate: async (script) => {
+        calls.push(`elevate ${script}`);
+        if (extras.elevateFails) throw new Error("user canceled");
+      },
+    }).then((value) => ({ value, calls }));
+  };
+
+  it("trashes a Codex automation folder", async () => {
+    const job = codexJob();
+    const { value, calls } = await run(job, [job]);
+    expect(value).toEqual({ ok: true });
+    expect(calls).toEqual(["trash /fixture/.codex/automations/daily-email"]);
+  });
+
+  it("rewrites the crontab without the matching job line", async () => {
+    const job = cronJob();
+    const { value, calls } = await run(job, [job], {
+      crontab: "# keep\n0 8 * * * /opt/backup\n0 9 * * * /opt/sync\n",
+    });
+    expect(value).toEqual({ ok: true });
+    expect(calls).toEqual(['crontab "# keep\\n0 9 * * * /opt/sync\\n"']);
+  });
+
+  it("trashes a system job, then asks for an administrator when the Trash refuses", async () => {
+    const job = systemAgent();
+    const plain = await run(job, [job]);
+    expect(plain.value).toEqual({ ok: true });
+    expect(plain.calls).toEqual([
+      "trash /Library/LaunchDaemons/com.example.update.plist",
+      "bootout system/com.example.update",
+    ]);
+
+    const elevated = await run(job, [job], { trashFails: true });
+    expect(elevated.value).toEqual({ ok: true });
+    expect(elevated.calls[0]).toBe("trash /Library/LaunchDaemons/com.example.update.plist");
+    expect(elevated.calls[1]).toMatch(/^elevate /);
+    expect(elevated.calls[1]).toContain("/Library/LaunchDaemons/com.example.update.plist");
+    expect(elevated.calls[1]).toContain("system/com.example.update");
+  });
+
+  it("still deletes a user launch agent through the same entry point", async () => {
+    const job = userAgent();
+    const { value, calls } = await run(job, [job]);
+    expect(value).toEqual({ ok: true });
+    expect(calls).toEqual([
+      "trash /fixture/Library/LaunchAgents/com.example.weekly.plist",
+      "bootout gui/501/com.example.weekly",
+    ]);
+  });
+
+  it("refuses a Codex path outside ~/.codex/automations and a changed job", async () => {
+    const outside = { ...codexJob(), path: "/fixture/.codex/elsewhere/automation.toml" };
+    expect((await run(outside, [outside])).value.ok).toBe(false);
+    expect((await run(codexJob(), [])).value).toEqual({
+      ok: false,
+      error: "This job changed since the list was read. Refresh and try again.",
+    });
   });
 });
