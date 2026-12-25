@@ -24,6 +24,7 @@ export type PreviewMiniPlayerSource =
 
 export interface PreviewMiniPlayerState {
   readonly source: PreviewMiniPlayerSource;
+  /** Window coordinates once dragged free; null while docked in the chat's corner. */
   readonly position: PreviewMiniPlayerPosition | null;
   readonly width: number | null;
   readonly lastInteraction: "drag" | "resize";
@@ -37,7 +38,7 @@ interface PreviewMiniPlayerStoreState {
   readonly move: (
     ref: ScopedThreadRef,
     sourceKey: string,
-    position: PreviewMiniPlayerPosition,
+    position: PreviewMiniPlayerPosition | null,
   ) => void;
   readonly resize: (
     ref: ScopedThreadRef,
@@ -96,8 +97,8 @@ export const usePreviewMiniPlayerStore = create<PreviewMiniPlayerStoreState>()((
       const current = state.byThreadKey[threadKey];
       if (!current || previewMiniPlayerSourceKey(current.source) !== sourceKey) return state;
       if (
-        current.position?.x === position.x &&
-        current.position.y === position.y &&
+        current.position?.x === position?.x &&
+        current.position?.y === position?.y &&
         current.lastInteraction === "drag"
       )
         return state;

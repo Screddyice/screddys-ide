@@ -14,14 +14,17 @@ fi
 read -r -s token
 read -r -s nonce
 install -d -o screddy -g screddy -m 0700 "$state"
+temporary=$(mktemp /etc/credstore.encrypted/.screddy-telegram.XXXXXX)
+# A pairing without its credential would block every retry, so drop unfinished state.
+trap 'rm -f "$temporary"; if [ ! -e "$cred" ]; then rm -f "$state/state.json"; fi' EXIT
 # Pin the recipient before making credentials available to the service.
 printf '%s\n%s\n' "$token" "$nonce" | runuser -u screddy -- /usr/bin/node integrations/telegram-cloud/service.mjs pair
-temporary=$(mktemp /etc/credstore.encrypted/.screddy-telegram.XXXXXX)
-trap 'rm -f "$temporary"' EXIT
 printf '%s' "$token" | systemd-creds encrypt --with-key=host --name=screddy-telegram - - > "$temporary"
 unset token nonce
 mv "$temporary" "$cred"
 systemctl enable --now --quiet screddy-telegram.service
+trap - EXIT
+rm -f "$temporary"
 for attempt in {1..25}; do
   if systemctl is-active --quiet screddy-telegram.service && runuser -u screddy -- /usr/bin/node -e 'process.exit(require("/var/lib/screddy-telegram/state.json").welcomed===true?0:1)'; then
     echo "READY"

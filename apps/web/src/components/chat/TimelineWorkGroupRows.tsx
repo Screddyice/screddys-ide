@@ -554,7 +554,9 @@ export function LiveWorkEntryTimelineRow({
         label={
           thoughtIsStatus ? (
             row.active ? (
-              "Thinking"
+              <span>
+                Thinking for <WorkingTimer createdAt={row.entry.createdAt} />
+              </span>
             ) : (
               "Thought"
             )

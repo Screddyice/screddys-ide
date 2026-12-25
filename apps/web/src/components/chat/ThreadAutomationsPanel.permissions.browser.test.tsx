@@ -1,7 +1,7 @@
 import { EnvironmentId, ThreadId, ScheduledTaskId, type ScheduledTask } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
-const state = vi.hoisted(() => ({ allowed: true, toggle: vi.fn(), run: vi.fn() }));
+const state = vi.hoisted(() => ({ allowed: true, toggle: vi.fn(), run: vi.fn(), remove: vi.fn() }));
 vi.mock(import("../../state/session"), async (importOriginal) => ({
   ...(await importOriginal()),
   useEnvironmentScope: () => state.allowed,
@@ -20,7 +20,11 @@ vi.mock(import("../../state/use-atom-command"), async (importOriginal) => {
   return {
     ...(await importOriginal()),
     useAtomCommand: ((command: unknown) =>
-      command === serverEnvironment.setScheduledTaskEnabled ? state.toggle : state.run) as never,
+      command === serverEnvironment.setScheduledTaskEnabled
+        ? state.toggle
+        : command === serverEnvironment.deleteScheduledTask
+          ? state.remove
+          : state.run) as never,
   };
 });
 vi.mock(import("../../state/query"), async (importOriginal) => ({
@@ -28,7 +32,7 @@ vi.mock(import("../../state/query"), async (importOriginal) => ({
   useEnvironmentQuery: (() => ({ data: { tasks: [task] }, error: null })) as never,
 }));
 
-import { act, render as renderUi } from "../../../test/render";
+import { act, render as renderUi, stubGlobal } from "../../../test/render";
 import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
 const environmentId = EnvironmentId.make("remote");
 const threadId = ThreadId.make("thread");
@@ -45,6 +49,7 @@ async function setup() {
   state.allowed = true;
   state.toggle.mockReset().mockResolvedValue({ _tag: "Success" });
   state.run.mockReset().mockResolvedValue({ _tag: "Success" });
+  state.remove.mockReset().mockResolvedValue({ _tag: "Success" });
 
   await using stack = new AsyncDisposableStack();
   const screen = stack.use(await renderUi(null));
@@ -71,6 +76,19 @@ it.each([true, false])("runs scheduled work only with task permission (%s)", asy
   await renderPanel();
   await act(async () => byLabel("Run Daily review now").click());
   expect(state.run).toHaveBeenCalledTimes(allowed ? 1 : 0);
+});
+
+it.each([true, false])("deletes scheduled work only with task permission (%s)", async (allowed) => {
+  await using fixture = await setup();
+  const { renderPanel, byLabel } = fixture;
+  state.allowed = allowed;
+  await renderPanel();
+  using _confirm = stubGlobal(
+    "confirm",
+    vi.fn(() => true),
+  );
+  await act(async () => byLabel("Delete Daily review").click());
+  expect(state.remove).toHaveBeenCalledTimes(allowed ? 1 : 0);
 });
 
 it("rejects a retained toggle after task permission is revoked", async () => {

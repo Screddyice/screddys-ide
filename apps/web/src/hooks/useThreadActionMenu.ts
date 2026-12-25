@@ -10,6 +10,7 @@ import {
 import { canSnooze, effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import {
   AuthOrchestrationOperateScope,
+  type ContextMenuItem,
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -37,6 +38,7 @@ import { readEnvironmentScope } from "../state/session";
 import {
   readEnvironmentServerConfigLoaded,
   readEnvironmentSupportsAutoSettleOptOut,
+  readThreadPromptMode,
   readThreadShell,
   useProjects,
 } from "../state/entities";
@@ -71,8 +73,13 @@ export function useThreadActionMenu(input: {
   readonly onStartRename: () => void;
   readonly onFind?: ((threadRef: ScopedThreadRef) => void) | undefined;
   readonly canShareWithGuest: boolean;
+  /** Entries listed before the thread actions, with the handler that runs them. */
+  readonly extraMenu?: {
+    readonly items: (anchor: HTMLElement | null) => ReadonlyArray<ContextMenuItem<string>>;
+    readonly run: (id: string) => boolean;
+  };
 }) {
-  const { threadRef, projectCwd, onStartRename, onFind, canShareWithGuest } = input;
+  const { threadRef, projectCwd, onStartRename, onFind, canShareWithGuest, extraMenu } = input;
   const router = useRouter();
   const projects = useProjects();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -90,6 +97,7 @@ export function useThreadActionMenu(input: {
     pinThread,
     confirmAndUnpinThread,
     setThreadAutoSettle,
+    setThreadPromptMode,
     archiveThread,
     deleteThread,
     markThreadUnread,
@@ -126,7 +134,7 @@ export function useThreadActionMenu(input: {
     onError: (error) => failureToast("Failed to copy thread ID", error),
   });
 
-  const openMenu = (position: { x: number; y: number }) => {
+  const openMenu = (position: { x: number; y: number }, anchor: HTMLElement | null = null) => {
     if (threadRef === null) return;
     void (async () => {
       const api = readLocalApi();
@@ -179,6 +187,7 @@ export function useThreadActionMenu(input: {
         isPinned: thread.pinnedAt != null,
         isSettled: supports.settlement && thread.settledOverride === "settled",
         autoSettleEnabled: thread.autoSettleDisabledAt == null,
+        promptMode: readThreadPromptMode(thread),
         isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
         canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
         isRegeneratingTitle,
@@ -189,9 +198,23 @@ export function useThreadActionMenu(input: {
         canTurnIntoProject: canTurnThreadIntoProject(threadRef),
         ...(threadProject ? { transfer: { targets: transferTargets, setupTargets } } : {}),
       });
-      const clicked = await settlePromise(() => api.contextMenu.show(items, position));
+      const extraItems = extraMenu?.items(anchor) ?? [];
+      const clicked = await settlePromise(() =>
+        api.contextMenu.show<string>(
+          extraItems.length > 0
+            ? [
+                ...extraItems,
+                ...items.map((item, index) =>
+                  index === 0 ? { ...item, separatorBefore: true } : item,
+                ),
+              ]
+            : items,
+          position,
+        ),
+      );
       if (clicked._tag === "Failure" || clicked.value === null) return;
-      const action: ThreadActionMenuId = clicked.value;
+      if (extraMenu?.run(clicked.value)) return;
+      const action = clicked.value as ThreadActionMenuId;
       if (
         threadActionRequiresOperate(action) &&
         !readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)
@@ -311,6 +334,12 @@ export function useThreadActionMenu(input: {
         case "auto-settle:disabled":
           await reportFailure("Failed to update auto-settle", () =>
             setThreadAutoSettle(threadRef, action === "auto-settle:enabled"),
+          );
+          return;
+        case "prompt-mode:auto":
+        case "prompt-mode:standard":
+          await reportFailure("Failed to change prompt mode", () =>
+            setThreadPromptMode(threadRef, action === "prompt-mode:auto" ? "auto" : "standard"),
           );
           return;
         case "rename":

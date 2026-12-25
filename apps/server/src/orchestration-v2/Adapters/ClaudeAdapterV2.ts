@@ -4407,6 +4407,8 @@ interface ActiveClaudeTurnContext {
   readonly toolCalls: Map<string, ActiveClaudeToolCall>;
   // A successful status can precede the boundary that supplies its token counts.
   compaction: Extract<OrchestrationV2TurnItem, { type: "compaction" }> | null;
+  // Holds steers until the compaction ends; set for as long as `compaction` is.
+  compactionEnded: Deferred.Deferred<void> | null;
   readonly ignoredTaskIds: Set<string>;
   readonly announcedUsageLimits: Set<string>;
   authenticationFailureMessage: string | undefined;
@@ -7989,6 +7991,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           subagentToolCalls.clear();
         });
 
+        const endCompaction = Effect.fnUntraced(function* (context: ActiveClaudeTurnContext) {
+          const ended = context.compactionEnded;
+          context.compaction = null;
+          context.compactionEnded = null;
+          if (ended !== null) yield* Deferred.succeed(ended, undefined);
+        });
+
         const finalizeActiveTurn = Effect.fnUntraced(function* (input: {
           readonly context: ActiveClaudeTurnContext;
           readonly status: Extract<
@@ -8019,7 +8028,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               },
             });
           }
-          input.context.compaction = null;
+          yield* endCompaction(input.context);
           if (input.status !== "completed") {
             const liveQuery = yield* Ref.get(queryContext);
             for (const [taskId, subagent] of yield* Ref.get(sessionSubagentsByTaskId)) {
@@ -9269,7 +9278,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 turnItem: context.compaction,
               });
               if (message.compact_result !== "success") {
-                context.compaction = null;
+                yield* endCompaction(context);
                 const budget = pdfBudgets.get(context.nativeThreadId);
                 if (budget !== undefined) budget.compacting = null;
               }
@@ -9317,6 +9326,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               // removes. Pending reservations must survive its boundary too.
               if (budget !== undefined) budget.compacting = { ...budget.committed };
               context.compaction = compaction;
+              context.compactionEnded = yield* Deferred.make<void>();
               yield* emitProviderEvent({
                 type: "turn_item.updated",
                 driver: CLAUDE_PROVIDER,
@@ -9362,7 +9372,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 ...(afterTokenCount === undefined ? {} : { afterTokenCount }),
               },
             });
-            context.compaction = null;
+            yield* endCompaction(context);
             return;
           }
 
@@ -11353,6 +11363,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               compactionTokens: undefined,
               toolCalls: new Map(),
               compaction: null,
+              compactionEnded: null,
               ignoredTaskIds: new Set(),
               announcedUsageLimits: new Set(),
               authenticationFailureMessage: undefined,
@@ -11734,8 +11745,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           yield* Fiber.joinAll(moves).pipe(Effect.timeoutOption(Math.max(0, remaining)));
         });
 
-        const steerTurn = Effect.fn("ClaudeAdapterV2.steerTurn")(
-          function* (turnInput: ProviderAdapter.ProviderAdapterV2SteerInput) {
+        const deliverSteer = Effect.fn("ClaudeAdapterV2.deliverSteer")(
+          function* (
+            turnInput: ProviderAdapter.ProviderAdapterV2SteerInput,
+            accept: Effect.Effect<unknown>,
+          ) {
             modelCatalog = yield* loadModelCatalog;
             // Measured from the request, not from when the moves are forked:
             // building the message and the moves can take clock time a timer
@@ -11781,6 +11795,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               Effect.provideService(Path.Path, path),
             );
             yield* backgroundForegroundSubagents(existing, backgroundDeadline);
+            // A priority "now" message aborts a running compaction, which then starts over.
+            // A /compact turn ends with its compaction, so a held steer would miss it.
+            const compactionEnded = currentTurn.compactionEnded;
+            if (
+              compactionEnded !== null &&
+              !isCompactionCommandMessage({ ...currentTurn.input.message, role: "user" })
+            ) {
+              yield* accept;
+              yield* Deferred.await(compactionEnded);
+              if ((yield* Ref.get(interruptedTurns)).has(turnInput.providerTurnId)) return;
+            }
             // The turn can end while the moves are answered. A steer offered
             // then would start a new turn the orchestrator never asked for, so
             // the steer fails and the orchestrator starts the follow-up turn.
@@ -11826,6 +11851,35 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ),
             ),
         );
+
+        // Runs apart from the caller because a held steer would block Stop on the same thread.
+        const steerTurn = Effect.fn("ClaudeAdapterV2.steerTurn")(function* (
+          turnInput: ProviderAdapter.ProviderAdapterV2SteerInput,
+        ) {
+          const accepted = yield* Deferred.make<
+            void,
+            ProviderAdapter.ProviderAdapterSteerRunError
+          >();
+          const delivery = yield* deliverSteer(
+            turnInput,
+            Deferred.succeed(accepted, undefined),
+          ).pipe(
+            Effect.onExit((exit) =>
+              Deferred.done(accepted, exit).pipe(
+                Effect.flatMap((reported) =>
+                  reported || Exit.isSuccess(exit)
+                    ? Effect.void
+                    : Effect.logWarning("orchestration-v2.claude-held-steer-failed", {
+                        providerTurnId: turnInput.providerTurnId,
+                        cause: exit.cause,
+                      }),
+                ),
+              ),
+            ),
+            Effect.forkIn(sessionScope),
+          );
+          yield* Deferred.await(accepted).pipe(Effect.onInterrupt(() => Fiber.interrupt(delivery)));
+        });
 
         const closeSession = Effect.fnUntraced(function* () {
           const existing = yield* Ref.get(queryContext);

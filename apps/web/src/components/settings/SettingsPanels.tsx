@@ -16,6 +16,7 @@ import {
   type SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
 import {
+  DEFAULT_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   DEFAULT_UNIFIED_SETTINGS,
   type DiffLayout,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
@@ -735,8 +736,6 @@ export function useSettingsRestore(onRestored?: () => void) {
     restoreDefaults,
   };
 }
-
-const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays ?? 7;
 
 function AutoSettleDaysInput({
   value,
@@ -1858,7 +1857,7 @@ export function ThreadsSettingsPanel() {
             serverScoped
             settingKeys={["sidebarAutoSettleOnMerge"]}
             {...searchableSetting("auto-settle-merged-threads")}
-            description="Settle a thread when its pull request merges. Closed pull requests still settle automatically."
+            description="Settle a thread when its pull request merges into main or master. Closed pull requests and merges into other branches leave it open."
             resetAction={
               settings.sidebarAutoSettleOnMerge !==
               DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge ? (
@@ -1909,7 +1908,9 @@ export function ThreadsSettingsPanel() {
                 checked={settings.sidebarAutoSettleAfterDays !== null}
                 onCheckedChange={(checked) =>
                   updateSettings({
-                    sidebarAutoSettleAfterDays: checked ? AUTO_SETTLE_DEFAULT_DAYS : null,
+                    sidebarAutoSettleAfterDays: checked
+                      ? DEFAULT_SIDEBAR_AUTO_SETTLE_AFTER_DAYS
+                      : null,
                   })
                 }
                 aria-label="Auto-settle inactive threads"
@@ -1935,7 +1936,7 @@ export function ThreadsSettingsPanel() {
               serverScoped
               settingKeys={["sidebarAutoSettleKeepPullRequests"]}
               title="Keep threads with a PR"
-              description="Inactivity does not settle threads with a pull request. Merge and close still do."
+              description="Inactivity does not settle threads with a pull request. A merge into main still does."
               control={
                 <ScopedSwitch
                   settingKeys={["sidebarAutoSettleKeepPullRequests"]}

@@ -4,14 +4,24 @@ import { createContext, useEffect, useRef, useState, type PointerEvent } from "r
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { endThreadContextDrag, showThreadDrag } from "./threadContextDrag";
+import type { SplitPaneDropZone, SplitPaneOrientation } from "./splitPaneOrientation";
+
+export interface SplitPaneMoveTarget {
+  readonly id: string;
+  readonly preview: HTMLElement;
+  readonly zone: SplitPaneDropZone;
+}
 
 type Point = { x: number; y: number };
 
 export interface SplitPaneMove {
   readonly number: number;
   readonly destinations: readonly { id: string; number: number; empty: boolean }[];
-  readonly findTarget: (point: Point) => { id: string; preview: HTMLElement } | null;
-  readonly moveTo: (id: string) => void;
+  readonly findTarget: (point: Point) => SplitPaneMoveTarget | null;
+  readonly moveTo: (id: string, zone?: SplitPaneDropZone) => void;
+  /** Current two-pane layout, when the layout can be stacked or placed side by side. */
+  readonly orientation?: SplitPaneOrientation;
+  readonly setOrientation?: (orientation: SplitPaneOrientation) => void;
 }
 
 export const PrimarySplitPaneMoveContext = createContext<SplitPaneMove | null>(null);
@@ -38,6 +48,7 @@ export function SplitPaneMoveHandle({ move, title }: { move: SplitPaneMove; titl
     activeDrag.current = null;
     drag.cleanup();
     if (drag.dragging) endThreadContextDrag();
+    clearDropZones();
   };
 
   const releaseDrag = (event: PointerEvent) => {
@@ -45,7 +56,7 @@ export function SplitPaneMoveHandle({ move, title }: { move: SplitPaneMove; titl
     if (!drag || drag.pointerId !== event.pointerId) return;
     const target = drag.dragging ? move.findTarget(pointOf(event)) : null;
     finishDrag();
-    if (target) move.moveTo(target.id);
+    if (target) move.moveTo(target.id, target.zone);
   };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the global drag preview and pointer listeners if the handle unmounts mid-gesture
@@ -54,6 +65,7 @@ export function SplitPaneMoveHandle({ move, title }: { move: SplitPaneMove; titl
       const drag = activeDrag.current;
       drag?.cleanup();
       if (drag?.dragging) endThreadContextDrag();
+      clearDropZones();
     },
     [],
   );
@@ -106,7 +118,9 @@ export function SplitPaneMoveHandle({ move, title }: { move: SplitPaneMove; titl
             suppressClick.current = true;
             setOpen(false);
           }
-          showThreadDrag(point, { title, count: 1 }, move.findTarget(point)?.preview ?? null);
+          const hovered = move.findTarget(point);
+          showThreadDrag(point, { title, count: 1 }, hovered?.preview ?? null);
+          showDropZone(hovered);
         }}
         onPointerUp={releaseDrag}
         onPointerCancel={finishDrag}
@@ -135,8 +149,40 @@ export function SplitPaneMoveHandle({ move, title }: { move: SplitPaneMove; titl
               {target.empty ? "Move to" : "Swap with"} pane {target.number}
             </Button>
           ))}
+          {move.setOrientation && move.orientation ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setOpen(false);
+                move.setOrientation?.(move.orientation === "rows" ? "columns" : "rows");
+              }}
+            >
+              {move.orientation === "rows" ? "Place panes side by side" : "Stack panes"}
+            </Button>
+          ) : null}
         </div>
       </PopoverPopup>
     </Popover>
   );
+}
+
+const DROP_ZONE_ATTRIBUTE = "data-split-drop-zone";
+
+/** Marks the hovered drop zone so its highlight shows, and clears every other zone. */
+function showDropZone(target: SplitPaneMoveTarget | null) {
+  for (const zone of document.querySelectorAll<HTMLElement>(`[${DROP_ZONE_ATTRIBUTE}]`)) {
+    const active =
+      target !== null &&
+      zone === target.preview &&
+      zone.getAttribute(DROP_ZONE_ATTRIBUTE) === target.zone;
+    if (active) zone.setAttribute("data-split-drop-active", "true");
+    else zone.removeAttribute("data-split-drop-active");
+  }
+}
+
+function clearDropZones() {
+  for (const zone of document.querySelectorAll<HTMLElement>("[data-split-drop-active]")) {
+    zone.removeAttribute("data-split-drop-active");
+  }
 }

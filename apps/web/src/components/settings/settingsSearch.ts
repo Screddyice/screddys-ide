@@ -72,6 +72,7 @@ export interface SettingsSearchItem {
   readonly managedTunnelOnly?: boolean;
   readonly peerLinksOnly?: boolean;
   readonly fastWorktreeCheckoutOnly?: boolean;
+  readonly workBackupOnly?: boolean;
   readonly textGeneratorsOnly?: boolean;
   readonly secondary?: boolean;
   readonly requiresThreadAutoSettlement?: boolean;
@@ -88,6 +89,7 @@ export interface SettingsSearchAvailability {
   readonly managedTunnelActive?: boolean;
   readonly hasPeerLinkHost?: boolean;
   readonly hasFastWorktreeCheckoutEnvironment?: boolean;
+  readonly hasWorkBackupEnvironment?: boolean;
   /** An environment without a provider allow-list, which hides text generators. */
   readonly hasTextGeneratorsEnvironment?: boolean;
   readonly hasPrimaryEnvironment?: boolean;
@@ -534,6 +536,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["beta fast worktree checkout clone apfs copy-on-write cache macos speed"],
   },
   {
+    id: "work-backup",
+    title: "Back up unfinished work",
+    to: "/settings/labs",
+    scope: "environment",
+    workBackupOnly: true,
+    searchTerms: ["beta backup unfinished uncommitted work another machine cloud offline handoff"],
+  },
+  {
     id: "voice-transcription-destination",
     title: "Transcribe with",
     to: "/settings/voice",
@@ -650,7 +660,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "auto-settle-merged-threads",
     title: "Auto-settle merged threads",
     to: "/settings/threads",
-    searchTerms: ["pull request merge closed automatically sidebar"],
+    searchTerms: ["pull request merge main master automatically sidebar"],
     requiresThreadAutoSettlement: true,
     scope: "project-defaults",
   },
@@ -674,7 +684,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Keep threads with a PR",
     to: "/settings/threads",
     targetId: "auto-settle-inactive-threads",
-    searchTerms: ["pull request inactivity auto-settle merge close sidebar"],
+    searchTerms: ["pull request inactivity auto-settle merge sidebar"],
     requiresThreadAutoSettlement: true,
     scope: "project-defaults",
   },
@@ -1018,7 +1028,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Text generators",
     to: "/settings/providers",
     searchTerms: [
-      "model api api key openai openrouter anthropic ollama lm studio custom endpoint base url thread titles commit messages",
+      "model api api key openai openrouter anthropic grok proxy ollama lm studio custom endpoint base url thread titles commit messages",
     ],
     providerSettingsOnly: true,
     textGeneratorsOnly: true,
@@ -1577,6 +1587,7 @@ export function filterAvailableSettingsSearchItems(
       (!item.peerLinksOnly || availability.hasPeerLinkHost === true) &&
       (!item.fastWorktreeCheckoutOnly ||
         availability.hasFastWorktreeCheckoutEnvironment === true) &&
+      (!item.workBackupOnly || availability.hasWorkBackupEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true),
   );
 }

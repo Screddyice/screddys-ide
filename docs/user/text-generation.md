@@ -14,6 +14,10 @@ Go to **Settings → Providers → Text generators** and choose **Add generator*
 
 - **OpenAI** or **Anthropic** — enter an API key.
 - **OpenRouter** — enter an OpenRouter key to use any model it serves.
+- **Grok proxy** — a local OpenAI-compatible proxy, default `http://127.0.0.1:18656/v1`. Leave the
+  key empty. When the proxy lists it, text generation uses `grok-4.20-0309-non-reasoning` so
+  follow-up drafts finish within 12 seconds. Change the URL when the proxy is on another machine
+  or reached through a tunnel. On a remote environment, `127.0.0.1` is that machine.
 - **Custom (OpenAI-compatible)** — enter the base URL of any other endpoint, such as Ollama at
   `http://localhost:11434/v1` or LM Studio. Local endpoints usually need no key. The environment's
   server makes the requests, so on a remote environment `localhost` means that machine, not yours.

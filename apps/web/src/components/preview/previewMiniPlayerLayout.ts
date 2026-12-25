@@ -261,6 +261,29 @@ export function resolvePreviewMiniPlayerFrame(input: {
   return { ...clampPreviewMiniPlayerPosition(anchored, container, size, obstacles), ...size };
 }
 
+const PREVIEW_MINI_PLAYER_SNAP_DISTANCE = 48;
+
+/** Where a dragged player lands: anywhere in the window, or null once it is close to its dock. */
+export function dragPreviewMiniPlayer(input: {
+  readonly start: PreviewMiniPlayerFrame;
+  readonly delta: PreviewMiniPlayerPosition;
+  readonly viewport: PreviewMiniPlayerSize;
+  readonly dock: PreviewMiniPlayerFrame;
+}): PreviewMiniPlayerPosition | null {
+  const { start, delta, viewport, dock } = input;
+  const position = clampPreviewMiniPlayerPosition(
+    { x: start.x + delta.x, y: start.y + delta.y },
+    viewport,
+    start,
+  );
+  // The dock is a bottom-right corner, and the two sizes differ when the canvas is small.
+  const distance = Math.hypot(
+    position.x + start.width - (dock.x + dock.width),
+    position.y + start.height - (dock.y + dock.height),
+  );
+  return distance <= PREVIEW_MINI_PLAYER_SNAP_DISTANCE ? null : position;
+}
+
 export function resizePreviewMiniPlayer(input: {
   readonly start: PreviewMiniPlayerFrame;
   readonly direction: BrowserViewportResizeDirection;

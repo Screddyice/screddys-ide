@@ -1,6 +1,7 @@
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
 import {
   type ThreadLinkedPullRequest,
+  type ThreadPromptMode,
   CommandId,
   CheckpointId,
   CheckpointScopeId,
@@ -520,6 +521,20 @@ export const setThreadAutoSettle = Effect.fn("EnvironmentCommands.setThreadAutoS
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
     enabled: input.enabled,
+  });
+});
+
+export interface SetThreadPromptModeInput extends ThreadCommandInput {
+  readonly promptMode: ThreadPromptMode;
+}
+export const setThreadPromptMode = Effect.fn("EnvironmentCommands.setThreadPromptMode")(function* (
+  input: SetThreadPromptModeInput,
+) {
+  return yield* dispatch({
+    type: "thread.metadata.update",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    promptMode: input.promptMode,
   });
 });
 

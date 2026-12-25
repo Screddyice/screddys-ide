@@ -32,6 +32,8 @@ const state = vi.hoisted(() => ({
   updateProvider: vi.fn(),
   uninstall: vi.fn(),
   acceptUrlAuth: vi.fn(),
+  startAuth: vi.fn(),
+  openExternal: vi.fn(),
   updateSettings: vi.fn(),
   updateModelPreferences: vi.fn(),
   toggleFavorite: vi.fn(),
@@ -52,6 +54,7 @@ vi.mock(import("../../state/server"), async (original) => {
     updateProvider: "update",
     uninstallAcpRegistryManagedBinary: "uninstall",
     acceptAcpRegistryUrlAuth: "accept-url-auth",
+    startProviderAuth: "start-auth",
   } as const;
   const labelled = Object.fromEntries(
     Object.entries(commandLabels).map(([key, label]) => [
@@ -79,10 +82,11 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
       update: state.updateProvider,
       uninstall: state.uninstall,
       "accept-url-auth": state.acceptUrlAuth,
+      "start-auth": state.startAuth,
     })[command.label ?? ""] ?? vi.fn()) as never,
 }));
 vi.mock(import("~/localApi"), async (original) => {
-  const api = { dialogs: { confirm: state.confirm } };
+  const api = { dialogs: { confirm: state.confirm }, shell: { openExternal: state.openExternal } };
   return {
     ...(await original()),
     readLocalApi: (() => api) as never,
@@ -245,6 +249,8 @@ async function setup() {
   state.updateProvider.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.uninstall.mockReset().mockResolvedValue(AsyncResult.success({}));
   state.acceptUrlAuth.mockReset().mockResolvedValue(AsyncResult.success({ accepted: true }));
+  state.startAuth.mockReset();
+  state.openExternal.mockReset().mockResolvedValue(undefined);
   await setProviders([]);
 }
 
@@ -427,20 +433,27 @@ describe("EnvironmentProviderSettings instance removal", () => {
     expect(state.mutateProviderInstance).not.toHaveBeenCalled();
   });
 
-  it("deletes a custom instance only once the user confirms", async () => {
+  it("deletes an added provider from the list only once the user confirms", async () => {
     await setup();
     state.settings = {
       ...DEFAULT_UNIFIED_SETTINGS,
       providerInstances: {
-        [customId]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+        [customId]: {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          displayName: "Work",
+        },
       },
     };
-    await using _screen = await render(panel({ targetInstanceId: customId }));
-    const remove = page.getByRole("button", { name: `Delete instance ${customId}` });
+    await using _screen = await render(panel());
+    const remove = page.getByRole("button", { name: "Delete Work" });
     await userEvent.click(remove);
 
+    expect(state.confirm).toHaveBeenCalledWith(
+      expect.stringContaining("Delete the Work provider?"),
+      { variant: "destructive" },
+    );
     expect(state.mutateProviderInstance).not.toHaveBeenCalled();
-    expect(state.confirm).toHaveBeenCalledOnce();
 
     state.confirm.mockResolvedValue(true);
     await userEvent.click(remove);
@@ -450,6 +463,122 @@ describe("EnvironmentProviderSettings instance removal", () => {
         instanceId: customId,
       }),
     );
+  });
+
+  it("deletes a confirmed built-in provider, turning off one that would stay listed", async () => {
+    await setup();
+    state.confirm.mockResolvedValue(true);
+    const codex = ProviderDriverKind.make("codex");
+    const antigravityId = ProviderInstanceId.make("antigravity");
+    const antigravity = ProviderDriverKind.make("antigravity");
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [codexId]: { driver: codex, enabled: true, config: { binaryPath: "/opt/codex/bin/codex" } },
+        [antigravityId]: { driver: antigravity, enabled: true },
+      },
+    };
+    await setProviders([
+      provider(),
+      { ...provider(), instanceId: antigravityId, driver: antigravity },
+    ]);
+    await using _screen = await render(panel());
+    await userEvent.click(page.getByRole("button", { name: "Delete Codex" }));
+    await userEvent.click(page.getByRole("button", { name: "Delete Antigravity" }));
+
+    expect(state.confirm).toHaveBeenNthCalledWith(
+      1,
+      expect.stringMatching(/^Delete the Codex provider\?[\s\S]*It will also be turned off\.$/),
+      { variant: "destructive" },
+    );
+    await vi.waitFor(() =>
+      expect(state.mutateProviderInstance.mock.calls.map(([change]) => change)).toEqual([
+        { operation: "upsert", instanceId: codexId, instance: { driver: codex, enabled: false } },
+        { operation: "remove", instanceId: antigravityId },
+      ]),
+    );
+  });
+});
+
+describe("EnvironmentProviderSettings quick sign-in", () => {
+  it("signs in from the list in one click, switching the provider on first", async () => {
+    await setup();
+    const cursorId = ProviderInstanceId.make("cursor");
+    const cursor = ProviderDriverKind.make("cursor");
+    const url = "https://cursor.com/loginDeepControl?challenge=1";
+    const agentId = ProviderInstanceId.make("acpRegistry_local");
+    const acpRegistry = ProviderDriverKind.make("acpRegistry");
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [cursorId]: { driver: cursor, enabled: false, displayName: "Cursor TMN" },
+        [agentId]: { driver: acpRegistry, enabled: true, displayName: "Local agent" },
+      },
+    };
+    const idle: ProviderAuthState = {
+      instanceId: cursorId,
+      phase: "idle",
+      flowId: null,
+      authorizationUrl: null,
+      expiresAt: null,
+      message: null,
+    };
+    const waiting: ProviderAuthState = {
+      ...idle,
+      phase: "waiting",
+      flowId: "flow-1",
+      interaction: { type: "browser", id: "flow-1", url, requiresConsent: false },
+    };
+    state.providerAuth = idle;
+    state.startAuth.mockResolvedValue(
+      AsyncResult.success({ ...idle, phase: "starting", flowId: "flow-1" }),
+    );
+    const signedOut: ServerProvider = {
+      ...provider(),
+      instanceId: cursorId,
+      driver: cursor,
+      enabled: false,
+      auth: { status: "unknown" },
+      setup: { canAuthenticate: true, canInstall: false },
+    };
+    // An agent that never reported being signed out may have no in-app sign-in at all.
+    const agent: ServerProvider = {
+      ...provider(),
+      instanceId: agentId,
+      driver: acpRegistry,
+      auth: { status: "unknown" },
+    };
+    await setProviders([provider(), signedOut, agent]);
+    await using _screen = await render(panel());
+    await expect.element(page.getByRole("button", { name: "Delete Local agent" })).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Sign in to Local agent" }))
+      .not.toBeInTheDocument();
+    await userEvent.click(page.getByRole("button", { name: "Sign in to Cursor TMN" }));
+
+    expect(state.mutateProviderInstance).toHaveBeenCalledWith(
+      {
+        operation: "upsert",
+        instanceId: cursorId,
+        instance: { driver: cursor, enabled: true, displayName: "Cursor TMN" },
+      },
+      {},
+    );
+    expect(state.startAuth).not.toHaveBeenCalled();
+
+    await setProviders([provider(), { ...signedOut, enabled: true }, agent]);
+    await vi.waitFor(() =>
+      expect(state.startAuth).toHaveBeenCalledWith({
+        environmentId,
+        input: { instanceId: cursorId },
+      }),
+    );
+    expect(state.openExternal).not.toHaveBeenCalled();
+
+    state.providerAuth = waiting;
+    await setProviders([provider(), { ...signedOut, enabled: true }, agent]);
+    await vi.waitFor(() => expect(state.openExternal).toHaveBeenCalledWith(url));
+    expect(state.startAuth).toHaveBeenCalledOnce();
   });
 });
 

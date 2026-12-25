@@ -1,3 +1,4 @@
+import type { MachineSwitchControl } from "../../state/use-machine-switch";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useSidebarWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
@@ -228,6 +229,8 @@ export interface ThreadDetailScreenProps {
   readonly setupWorkingStartedAt?: string | null;
   readonly handoffLabel?: string | null;
   readonly canOperateThread: boolean;
+  readonly machine?: MachineSwitchControl | null;
+  readonly movingMachine?: boolean;
   readonly selectedThread: EnvironmentThreadShell;
   /** Use this for detail reads; it stays null until queued creation reaches the server. */
   readonly selectedThreadDetailRef: ScopedThreadRef | null;
@@ -1471,6 +1474,7 @@ function ThreadDetailBody(
                   detailRef={props.selectedThreadDetailRef}
                   workspaceRoot={props.threadCwd}
                   feed={props.selectedThreadFeed}
+                  linkedPullRequests={props.selectedThread.pullRequests}
                   pendingHandoff={props.pendingHandoff}
                   worktreeSetup={props.worktreeSetup}
                   setupWorkingStartedAt={props.setupWorkingStartedAt}
@@ -1843,6 +1847,14 @@ function ThreadDetailBody(
                             ? (props.handoffLabel ?? null)
                             : null
                         }
+                        machine={
+                          props.activePendingApproval ||
+                          props.activePendingUserInput ||
+                          props.queuedRunEdit !== null
+                            ? null
+                            : (props.machine ?? null)
+                        }
+                        movingMachine={props.movingMachine === true}
                         canOperateThread={props.canOperateThread}
                         reportedModelSelection={reportedModelSelection}
                         editorRef={composerEditorRef}

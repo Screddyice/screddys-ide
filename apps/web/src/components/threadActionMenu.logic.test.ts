@@ -14,6 +14,7 @@ const baseState: ThreadActionMenuState = {
   isPinned: false,
   isSettled: false,
   autoSettleEnabled: true,
+  promptMode: null,
   isSnoozed: false,
   canSnoozeNow: true,
   isRegeneratingTitle: false,
@@ -69,6 +70,21 @@ describe("buildThreadActionMenuItems", () => {
       ).toBe(true);
     },
   );
+
+  it("checks the thread's prompt mode, and hides the choice on servers without one", () => {
+    const promptMode = (state: Partial<ThreadActionMenuState>) =>
+      buildThreadActionMenuItems({ ...baseState, ...state }).find(
+        (item) => item.id === "prompt-mode",
+      );
+    expect(
+      promptMode({ promptMode: "auto" })?.children?.map((child) => [child.id, child.checked]),
+    ).toEqual([
+      ["prompt-mode:auto", true],
+      ["prompt-mode:standard", false],
+    ]);
+    expect(promptMode({ promptMode: "auto", canOperate: false })?.disabled).toBe(true);
+    expect(promptMode({ promptMode: null })).toBeUndefined();
+  });
 
   it("disables archive and turning into a project while the thread is running", () => {
     const items = buildThreadActionMenuItems({

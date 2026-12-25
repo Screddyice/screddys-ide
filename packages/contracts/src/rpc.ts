@@ -135,9 +135,12 @@ import {
   VcsInitInput,
   VcsListRefsInput,
   VcsListRefsResult,
+  GitManagerError,
   GitManagerServiceError,
   GitPreparePullRequestThreadInput,
   GitPreparePullRequestThreadResult,
+  GitTakeOverWorkInput,
+  GitTakeOverWorkResult,
   VcsPullInput,
   GitPullRequestRefInput,
   VcsPullResult,
@@ -476,6 +479,7 @@ export const WS_METHODS = {
   gitRunStackedAction: "git.runStackedAction",
   gitResolvePullRequest: "git.resolvePullRequest",
   gitPreparePullRequestThread: "git.preparePullRequestThread",
+  gitTakeOverWork: "git.takeOverWork",
 
   reviewGetBranchCommits: "review.getBranchCommits",
   reviewGetDiffPreview: "review.getDiffPreview",
@@ -1577,6 +1581,12 @@ const WsGitPreparePullRequestThreadRpc = Rpc.make(WS_METHODS.gitPreparePullReque
   error: Schema.Union([GitManagerServiceError, EnvironmentAuthorizationError]),
 });
 
+const WsGitTakeOverWorkRpc = Rpc.make(WS_METHODS.gitTakeOverWork, {
+  payload: GitTakeOverWorkInput,
+  success: GitTakeOverWorkResult,
+  error: Schema.Union([GitManagerError, EnvironmentAuthorizationError]),
+});
+
 const WsVcsListRefsRpc = Rpc.make(WS_METHODS.vcsListRefs, {
   payload: VcsListRefsInput,
   success: VcsListRefsResult,
@@ -2260,6 +2270,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsGitRunStackedActionRpc,
   WsGitResolvePullRequestRpc,
   WsGitPreparePullRequestThreadRpc,
+  WsGitTakeOverWorkRpc,
   WsVcsListRefsRpc,
   WsVcsCreateWorktreeRpc,
   WsVcsRemoveWorktreeRpc,

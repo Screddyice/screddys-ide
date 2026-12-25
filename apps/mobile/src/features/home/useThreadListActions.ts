@@ -3,7 +3,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import { showThreadUndoNotice } from "./thread-undo-notice";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, type ThreadPromptMode } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Haptics from "expo-haptics";
 import { useRef } from "react";
@@ -202,6 +202,10 @@ export function useThreadListActions(): {
     thread: EnvironmentThreadShell,
     enabled: boolean,
   ) => Promise<boolean>;
+  readonly setThreadPromptMode: (
+    thread: EnvironmentThreadShell,
+    promptMode: ThreadPromptMode,
+  ) => Promise<boolean>;
   readonly moveThread: (
     thread: EnvironmentThreadShell,
     direction: ThreadMoveDestination,
@@ -215,6 +219,9 @@ export function useThreadListActions(): {
   const pinMutation = useAtomCommand(threadEnvironment.pin, { reportFailure: false });
   const unpinMutation = useAtomCommand(threadEnvironment.unpin, { reportFailure: false });
   const setAutoSettleMutation = useAtomCommand(threadEnvironment.setAutoSettle, {
+    reportFailure: false,
+  });
+  const setPromptModeMutation = useAtomCommand(threadEnvironment.setPromptMode, {
     reportFailure: false,
   });
   const updateThreadMetadata = useAtomCommand(threadEnvironment.updateMetadata, {
@@ -492,6 +499,28 @@ export function useThreadListActions(): {
     }
     return true;
   };
+  const setThreadPromptMode = async (
+    thread: EnvironmentThreadShell,
+    promptMode: ThreadPromptMode,
+  ) => {
+    if (!checkThreadOperationPermission(thread, "Could not change prompt mode")) return false;
+    selectionHaptic();
+    const result = await setPromptModeMutation({
+      environmentId: thread.environmentId,
+      input: { threadId: thread.id, promptMode },
+    });
+    if (result._tag === "Failure") {
+      const error = Cause.squash(result.cause);
+      Dialog.alert(
+        "Could not change prompt mode",
+        error instanceof Error && error.message.trim().length > 0
+          ? error.message
+          : "The prompt mode could not be changed.",
+      );
+      return false;
+    }
+    return true;
+  };
   const regenerateThreadTitle = async (thread: EnvironmentThreadShell) => {
     if (!checkThreadOperationPermission(thread, "Could not regenerate title")) return false;
     const key = scopedThreadKey(thread.environmentId, thread.id);
@@ -716,6 +745,7 @@ export function useThreadListActions(): {
     pinThread,
     unpinThread,
     setThreadAutoSettle,
+    setThreadPromptMode,
     moveThread,
     renameThread,
     regenerateThreadTitle,

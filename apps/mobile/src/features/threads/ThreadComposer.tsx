@@ -1,4 +1,6 @@
 import { isHandoffDraft } from "../../state/screddy-handoff";
+import { MachineMenu } from "./MachineMenu";
+import type { MachineSwitchControl } from "../../state/use-machine-switch";
 import { useSidebarWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
@@ -207,6 +209,8 @@ function useCompactComposerEditor(text: ScaledTextRole, value: string) {
 export interface ThreadComposerProps {
   readonly isDraft?: boolean;
   readonly handoffLabel?: string | null;
+  readonly machine?: MachineSwitchControl | null;
+  readonly movingMachine?: boolean;
   readonly canOperateThread: boolean;
   readonly placeholder: string;
   readonly contentMaxWidth?: number;
@@ -488,7 +492,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     canSteer: props.canSteerActiveTurn,
     followUpBehavior: props.followUpBehavior,
     deliveryDeferred:
-      (!targetLabel && props.connectionState !== "connected") ||
+      (props.machine?.route.kind !== "move" &&
+        !targetLabel &&
+        props.connectionState !== "connected") ||
       props.queueCount > 0 ||
       attachmentsUploading,
   });
@@ -879,7 +885,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             {selectedProviderStatus.compatibilityAdvisory.message}
           </Text>
         ) : null}
-        {targetLabel ? (
+        {props.machine ? (
+          <MachineMenu control={props.machine} moving={props.movingMachine === true} />
+        ) : targetLabel ? (
           <Text className="px-3 py-2 text-xs text-foreground-muted">
             {props.isDraft ? "New thread starts on " : "Next message continues on "}
             {targetLabel}

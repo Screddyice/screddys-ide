@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { create } from "zustand";
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -37,6 +38,7 @@ import { useBrowserLayoutZoomFactor } from "~/browser/useBrowserLayoutZoomFactor
 import { Button } from "~/components/ui/button";
 import { toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
+import { useViewportSize } from "~/hooks/useViewportSize";
 import { cn } from "~/lib/utils";
 import { useThreadPreviewState } from "~/previewStateStore";
 import {
@@ -58,13 +60,14 @@ import type { PreviewStreamViewport } from "@t3tools/client-runtime/preview/serv
 import { previewBridge } from "./previewBridge";
 import { showPreviewPopup } from "./showPreviewPopup";
 import {
-  clampPreviewMiniPlayerPosition,
+  dragPreviewMiniPlayer,
   PREVIEW_MINI_PLAYER_CORNER_RADIUS,
   PREVIEW_MINI_PLAYER_WEBVIEW_Z_INDEX,
   type PreviewMiniPlayerFrame,
   resizePreviewMiniPlayer,
   resolveDeviceMiniPlayerCornerRadius,
   resolveDeviceMiniPlayerSourceSize,
+  resolvePreviewMiniPlayerFrame,
   resolvePreviewMiniPlayerSourceSize,
 } from "./previewMiniPlayerLayout";
 
@@ -182,8 +185,10 @@ export function useThreadPreviewCanvasSource(
   return {
     key: sourceKey,
     width: miniPlayer.width,
-    position: miniPlayer.position,
-    lastInteraction: miniPlayer.lastInteraction,
+    position: null,
+    // A free player docks by drag, so its snap target is the dragged layout.
+    lastInteraction: miniPlayer.position ? "drag" : miniPlayer.lastInteraction,
+    floating: miniPlayer.position !== null,
     source:
       source.kind === "browser"
         ? browser.sourceSize
@@ -450,9 +455,18 @@ function MiniPlayerShell({
     document.addEventListener("pointerdown", dismiss, true);
     return () => document.removeEventListener("pointerdown", dismiss, true);
   }, [pillOpen]);
-  const container = canvas?.container ?? null;
+  const viewport = useViewportSize();
   const sourceKey = previewMiniPlayerSourceKey(miniPlayer.source);
-  const frame = canvas?.previewKey === sourceKey ? canvas.layout.frame : null;
+  const dock = canvas?.previewKey === sourceKey ? canvas.previewDock : null;
+  const frame =
+    dock && miniPlayer.position
+      ? resolvePreviewMiniPlayerFrame({
+          width: miniPlayer.width,
+          position: miniPlayer.position,
+          source: sourceSize,
+          container: viewport,
+        })
+      : dock;
 
   const radius = frame ? cornerRadius(frame) : PREVIEW_MINI_PLAYER_CORNER_RADIUS;
   const pillInset = Math.max(8, Math.round(radius * 0.55));
@@ -482,7 +496,7 @@ function MiniPlayerShell({
 
   const handlePointerMove = (event: ReactPointerEvent<HTMLElement>) => {
     const gesture = gestureRef.current;
-    if (!gesture || gesture.pointerId !== event.pointerId || !container) return;
+    if (!gesture || gesture.pointerId !== event.pointerId || !dock) return;
     const delta = { x: event.clientX - gesture.pointerX, y: event.clientY - gesture.pointerY };
     if (!gesture.moved && Math.hypot(delta.x, delta.y) < HANDLE_TAP_SLOP_PX) return;
     gesture.moved = true;
@@ -491,11 +505,7 @@ function MiniPlayerShell({
       store.move(
         threadRef,
         sourceKey,
-        clampPreviewMiniPlayerPosition(
-          { x: gesture.frame.x + delta.x, y: gesture.frame.y + delta.y },
-          container,
-          gesture.frame,
-        ),
+        dragPreviewMiniPlayer({ start: gesture.frame, delta, viewport, dock }),
       );
       return;
     }
@@ -504,9 +514,16 @@ function MiniPlayerShell({
       direction: gesture.direction,
       delta,
       source: sourceSize,
-      container,
+      container: viewport,
     });
-    store.resize(threadRef, sourceKey, next.width, { x: next.x, y: next.y });
+    // Growing up or left keeps a docked player in its corner; the other edges pull it out.
+    const staysDocked = miniPlayer.position === null && !/south|east/.test(gesture.direction);
+    store.resize(
+      threadRef,
+      sourceKey,
+      next.width,
+      staysDocked ? undefined : { x: next.x, y: next.y },
+    );
   };
 
   const endGesture = (event: ReactPointerEvent<HTMLElement>) => {
@@ -523,13 +540,14 @@ function MiniPlayerShell({
     }
   };
 
-  return (
-    <div className="pointer-events-none absolute inset-0">
+  // Portaled so it can leave the chat, beside the webviews it straddles by z-index.
+  return createPortal(
+    <>
       {frame ? (
         <section
           aria-label={label}
           data-preview-mini-player={sourceKey}
-          className="pointer-events-none absolute select-none"
+          className="pointer-events-none absolute select-none [-webkit-app-region:no-drag]"
           style={{
             left: frame.x,
             top: frame.y,
@@ -627,6 +645,7 @@ function MiniPlayerShell({
           ))}
         </section>
       ) : null}
-    </div>
+    </>,
+    document.getElementById("root") ?? document.body,
   );
 }
