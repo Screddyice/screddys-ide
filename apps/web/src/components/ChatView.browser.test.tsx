@@ -17,6 +17,7 @@ import {
   ENVIRONMENT_ID,
   PROJECT_ID,
   installFakeEnvironment,
+  threadSubscriptionAttempts,
   threadWithHistory,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
@@ -65,6 +66,7 @@ it("a new draft does not load its reserved thread before the server lists it", a
     .filter((url) => url.includes(`/api/orchestration/threads/${threadId}/`));
   // A 404 here marks the thread deleted, and the view never loads it once the send creates it.
   expect(threadRequests).toEqual([]);
+  expect(threadSubscriptionAttempts()).toEqual([]);
 });
 
 it("opens the thread actions menu for an older settled thread the shell leaves out", async () => {

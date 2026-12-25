@@ -110,7 +110,7 @@ function ThreadTokenTotal({ tokens }: { readonly tokens: number }) {
 }
 
 function ThreadRunningAgents(props: {
-  readonly threadRef: ScopedThreadRef;
+  readonly threadRef: ScopedThreadRef | null;
   readonly threadRunning: boolean;
 }) {
   const subagents = useQuietThreadProjection(props.threadRef)?.projection.subagents ?? [];
@@ -524,7 +524,10 @@ export const ChatHeader = memo(function ChatHeader({
             </span>
           ) : null}
           {renamingTitle === null ? (
-            <ThreadRunningAgents threadRef={activeThreadRef} threadRunning={activeThreadRunning} />
+            <ThreadRunningAgents
+              threadRef={isServerThread ? activeThreadRef : null}
+              threadRunning={activeThreadRunning}
+            />
           ) : null}
           {renamingTitle === null && activeThreadTotalTokens ? (
             <ThreadTokenTotal tokens={activeThreadTotalTokens} />
