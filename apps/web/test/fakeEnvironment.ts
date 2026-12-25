@@ -327,6 +327,8 @@ const json = (body: unknown, status = 200) =>
 
 // Keyed by thread id: a live thread subscription's queue, for pushing events to it.
 const threadSubscribers = new Map<string, Queue.Queue<OrchestrationV2ThreadStreamItem>>();
+// Every subscribeThread call, including ids the fixture does not have yet.
+let recordedThreadSubscriptions: ThreadId[] = [];
 let terminalMetadataSubscriber: Queue.Queue<TerminalMetadataStreamEvent> | null = null;
 let threads: ReadonlyArray<FakeThread> = [];
 let dispatched: OrchestrationV2Command[] = [];
@@ -379,6 +381,7 @@ const handlers: Record<string, (input: never) => unknown> = {
       { kind: "synchronized" },
     ]),
   [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input: { readonly threadId: ThreadId }) => {
+    recordedThreadSubscriptions.push(input.threadId);
     const thread = threads.find((candidate) => candidate.id === input.threadId);
     if (!thread) return Stream.never;
     return subscribe<OrchestrationV2ThreadStreamItem>(
@@ -492,11 +495,13 @@ export function installFakeEnvironment(
 ): Disposable {
   threads = fixtures;
   dispatched = [];
+  recordedThreadSubscriptions = [];
   acceptCommands = options?.acceptCommands === true;
   return {
     [Symbol.dispose]: () => {
       threads = [];
       dispatched = [];
+      recordedThreadSubscriptions = [];
       acceptCommands = false;
     },
   };
@@ -517,6 +522,11 @@ export async function emitTerminalMetadata(event: TerminalMetadataStreamEvent): 
 /** Whether the app holds a live subscription to the thread, so events reach it. */
 export function isThreadSubscribed(threadId: ThreadId): boolean {
   return threadSubscribers.has(threadId);
+}
+
+/** Thread ids the app asked to subscribe to, including threads the fixture does not have. */
+export function threadSubscriptionAttempts(): ReadonlyArray<ThreadId> {
+  return recordedThreadSubscriptions;
 }
 
 /** Delivers one domain event, such as a run or turn-item update, to the thread's subscription. */
