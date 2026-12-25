@@ -25,6 +25,8 @@ export interface ProjectThreadStartTurnSpec {
   readonly createdAt: string;
   readonly text: string;
   readonly titleText?: string;
+  /** A title to keep as it is, so the server writes none of its own. */
+  readonly threadTitle?: string | undefined;
   readonly context?: OrchestrationMessageContext;
   readonly uploadedAttachments: ReadonlyArray<UploadedMobileAttachment | ChatAttachment>;
   readonly modelSelection: ModelSelection;
@@ -38,10 +40,12 @@ export interface ProjectThreadStartTurnSpec {
 }
 
 export function buildProjectThreadStartTurnInput(spec: ProjectThreadStartTurnSpec) {
-  const title = deriveThreadTitleSeed({
-    text: spec.titleText ?? spec.text,
-    attachments: spec.uploadedAttachments,
-  });
+  const title =
+    spec.threadTitle ??
+    deriveThreadTitleSeed({
+      text: spec.titleText ?? spec.text,
+      attachments: spec.uploadedAttachments,
+    });
   const isWorktree = spec.workspaceMode === "worktree";
   return {
     commandId: CommandId.make(spec.commandId),
@@ -55,7 +59,7 @@ export function buildProjectThreadStartTurnInput(spec: ProjectThreadStartTurnSpe
       attachments: spec.uploadedAttachments,
     },
     modelSelection: spec.modelSelection,
-    titleSeed: title,
+    ...(spec.threadTitle === undefined ? { titleSeed: title } : {}),
     runtimeMode: spec.runtimeMode,
     interactionMode: spec.interactionMode,
     bootstrap: {

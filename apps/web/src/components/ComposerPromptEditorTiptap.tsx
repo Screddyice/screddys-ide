@@ -1805,11 +1805,14 @@ function ComposerPromptEditorTiptapInner(
         <ComposerCitationCommentContext value={citationCommentActions}>
           <div
             className={cn(
-              "relative flow-root font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) max-sm:pointer-coarse:text-(length:--font-size-prompt-touch)",
+              "relative grid font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) max-sm:pointer-coarse:text-(length:--font-size-prompt-touch)",
               containerClassName,
             )}
           >
             <EditorContent
+              // Without an explicit cell the grid moves the editor below the placeholder, and a
+              // click on the placeholder misses it.
+              className="col-start-1 row-start-1 min-w-0"
               editor={editor}
               onKeyDown={(event) => {
                 if (
@@ -1855,7 +1858,9 @@ function ComposerPromptEditorTiptapInner(
             {isEmpty && contextRecords.size === 0 && placeholder ? (
               <div
                 className={cn(
-                  "pointer-events-none absolute inset-0 leading-relaxed text-placeholder",
+                  // Shares the editor's grid cell so a multi-line placeholder (such as a long
+                  // follow-up suggestion) grows the composer instead of spilling over the controls.
+                  "pointer-events-none col-start-1 row-start-1 max-h-52 overflow-y-auto leading-relaxed text-placeholder",
                   placeholderClassName,
                 )}
               >

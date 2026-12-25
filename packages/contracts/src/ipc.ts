@@ -1467,7 +1467,7 @@ export interface DesktopBridge {
   getMissionControlJevStatus?: () => Promise<MissionControlJevStatus>;
   /** Every launchd job, cron line and Codex automation on this Mac (macOS only). */
   getHostAutomations?: () => Promise<HostAutomations>;
-  /** Moves one of your own launch agents to the Trash and unloads it (macOS only). */
+  /** Deletes one listed Mac job: a launchd plist, a cron line or a Codex automation (macOS only). */
   deleteHostAutomation?: (item: HostAutomation) => Promise<DeleteHostAutomationResult>;
   setMissionControlJevKey?: (key: string | null) => Promise<MissionControlJevSetupResult>;
   getMissionControlAgentActivity: (refresh: boolean) => Promise<MissionControlAgentActivity>;

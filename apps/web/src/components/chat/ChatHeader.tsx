@@ -49,7 +49,18 @@ import { WorkspaceChromeHideButton } from "../WorkspaceChromeHideButton";
 import { AppearanceToggleButton } from "./AppearanceToggleButton";
 import { SplitContext, SplitThreadButton } from "./SplitThreadButton";
 import { PrimarySplitPaneMoveContext, SplitPaneMoveHandle } from "./SplitPaneMoveHandle";
+import { PromptModeControl } from "./PromptModeControl";
+import { SplitPaneChromeOverflowButton } from "./SplitPaneChromeOverflowButton";
+import {
+  CHAT_HEADER_HIDE_APPEARANCE_CLASS,
+  CHAT_HEADER_NARROWEST_HIDDEN_CLASS,
+  CHAT_HEADER_HIDE_SPLIT_LABEL_CLASS,
+  FOLD_HIDE_BELOW_APPEARANCE_CLASS,
+  FOLD_HIDE_BELOW_SPLIT_CLASS,
+} from "./splitPaneChromeFold";
+import { useSplitPaneChromeMenu } from "~/hooks/useSplitPaneChromeMenu";
 import { GuestShareIndicator } from "./GuestShareControls";
+import { OverflowMarquee } from "./OverflowMarquee";
 import { useQuietThreadProjection } from "../../state/entities";
 import { runningAgents, runningAgentsLabel } from "./runningAgents";
 
@@ -86,10 +97,10 @@ function ThreadTokenTotal({ tokens }: { readonly tokens: number }) {
     <Tooltip>
       <TooltipTrigger
         render={
-          <span className="shrink-0 whitespace-nowrap text-muted-foreground text-xs tabular-nums" />
+          <span className="min-w-0 max-w-full overflow-hidden whitespace-nowrap text-muted-foreground text-xs tabular-nums" />
         }
       >
-        {formatTokens(tokens)} tokens
+        <OverflowMarquee>{formatTokens(tokens) + " tokens"}</OverflowMarquee>
       </TooltipTrigger>
       <TooltipPopup side="top">
         {formatCount(tokens)} tokens used in this thread, input (including cache) plus output.
@@ -261,7 +272,9 @@ export const ChatHeader = memo(function ChatHeader({
       }
     });
   };
+  const foldedChromeMenu = useSplitPaneChromeMenu();
   const { openMenu, closeMenu } = useThreadActionMenu({
+    extraMenu: foldedChromeMenu,
     threadRef: isServerThread ? activeThreadRef : null,
     projectCwd: activeProjectCwd,
     onStartRename: startRename,
@@ -271,7 +284,7 @@ export const ChatHeader = memo(function ChatHeader({
   const openMenuFromTitle = (event: ReactMouseEvent<HTMLButtonElement>) => {
     if (isTrailingDoubleClick(event.detail)) return;
     const rect = event.currentTarget.getBoundingClientRect();
-    openMenu({ x: rect.left, y: rect.bottom + 4 });
+    openMenu({ x: rect.left, y: rect.bottom + 4 }, event.currentTarget);
   };
   // A native menu takes the second click, so only the in-page menu lets a double-click reach here.
   const handleTitleDoubleClick = (event: ReactMouseEvent) => {
@@ -336,7 +349,14 @@ export const ChatHeader = memo(function ChatHeader({
       >
         {movePane && <SplitPaneMoveHandle move={movePane} title={activeThreadTitle} />}
         {titleEditor || splitPaneControls}
-        <WorkspaceChromeHideButton />
+        {isServerThread ? (
+          <span className={cn("flex shrink-0", FOLD_HIDE_BELOW_SPLIT_CLASS)}>
+            <PromptModeControl threadRef={activeThreadRef} />
+          </span>
+        ) : null}
+        <span className={cn("flex shrink-0", FOLD_HIDE_BELOW_APPEARANCE_CLASS)}>
+          <WorkspaceChromeHideButton />
+        </span>
         {parentThreadLink ? (
           <Button
             variant="ghost"
@@ -360,16 +380,20 @@ export const ChatHeader = memo(function ChatHeader({
             </Button>
             <GuestShareIndicator threadRef={activeThreadRef} />
           </>
-        ) : null}
+        ) : (
+          <SplitPaneChromeOverflowButton />
+        )}
       </div>
     );
   }
   return (
     <div
       ref={breadcrumbContainerRef}
+      data-single-pane-header={splitWorkspaceHasTitlebar ? undefined : ""}
       className={cn(
-        "flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
-        rightPanelOpen ? "pr-10" : !splitWorkspaceHasTitlebar && "pr-24",
+        "@container/chat-header flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
+        // Room for the window's fixed panel toggles: one beside an open right panel, else three.
+        rightPanelOpen ? "pr-10" : !splitWorkspaceHasTitlebar && "pr-30",
       )}
       onContextMenu={handleHeaderContextMenu}
     >
@@ -393,7 +417,9 @@ export const ChatHeader = memo(function ChatHeader({
                   }
                 >
                   <ProjectFavicon project={activeProject} className="size-3.5" />
-                  <WorkspaceBreadcrumbText className="max-w-40">
+                  <WorkspaceBreadcrumbText
+                    className={cn("max-w-40", CHAT_HEADER_NARROWEST_HIDDEN_CLASS)}
+                  >
                     {activeProjectName}
                   </WorkspaceBreadcrumbText>
                 </TooltipTrigger>
@@ -492,6 +518,11 @@ export const ChatHeader = memo(function ChatHeader({
               </TooltipPopup>
             </Tooltip>
           ) : null}
+          {renamingTitle === null && isServerThread ? (
+            <span className={cn("me-1.5 flex shrink-0", CHAT_HEADER_NARROWEST_HIDDEN_CLASS)}>
+              <PromptModeControl threadRef={activeThreadRef} />
+            </span>
+          ) : null}
           {renamingTitle === null ? (
             <ThreadRunningAgents threadRef={activeThreadRef} threadRunning={activeThreadRunning} />
           ) : null}
@@ -504,9 +535,14 @@ export const ChatHeader = memo(function ChatHeader({
         <WorkspaceChromeHideButton />
       ) : (
         <div className="flex shrink-0 items-center gap-1">
-          <SplitThreadButton />
-          <AppearanceToggleButton />
-          <WorkspaceChromeHideButton />
+          <span className={cn("flex", CHAT_HEADER_NARROWEST_HIDDEN_CLASS)}>
+            <SplitThreadButton labelClassName={CHAT_HEADER_HIDE_SPLIT_LABEL_CLASS} />
+          </span>
+          <span className={cn("flex items-center gap-1", CHAT_HEADER_HIDE_APPEARANCE_CLASS)}>
+            <AppearanceToggleButton />
+            <WorkspaceChromeHideButton />
+          </span>
+          <SplitPaneChromeOverflowButton />
         </div>
       )}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}

@@ -42,6 +42,7 @@ import {
   OrchestrationV2RunStatus,
   OrchestrationV2TurnItemStatus,
 } from "./orchestrationV2.ts";
+import { ThreadPromptMode } from "./environment.ts";
 import { ProviderOptionSelection, ProviderOptionSelectionValue } from "./model.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 
@@ -440,6 +441,8 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
   needsYou: Schema.optional(Schema.Boolean),
   snoozed: Schema.Boolean,
   snoozedUntil: Schema.NullOr(IsoDateTime),
+  /** Absent until someone chooses Auto or Standard for the thread. */
+  promptMode: Schema.optional(ThreadPromptMode),
   parentThreadId: Schema.NullOr(ThreadId),
   relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent"])),
   itemCount: NonNegativeInt,

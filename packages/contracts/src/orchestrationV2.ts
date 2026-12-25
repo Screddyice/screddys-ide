@@ -43,6 +43,7 @@ import {
 } from "./baseSchemas.ts";
 import { AuthMcpClientAccess } from "./auth.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
+import { ThreadPromptMode } from "./environment.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import {
@@ -453,6 +454,19 @@ const LenientThreadOpens = Schema.NullOr(OrchestrationV2ThreadOpens).pipe(
   Schema.catchDecoding(() => Effect.succeedSome(null)),
 );
 
+/** What a thread in a folder of repositories did there, for a machine that takes it over. */
+export const ThreadFolderWork = Schema.Struct({
+  /** Why the thread must stay on this machine, in words for the user; null when it may move. */
+  stays: Schema.NullOr(Schema.String),
+  /** GitHub repositories, as owner/name, whose unfinished work was backed up, and from where. */
+  saved: Schema.Array(
+    Schema.Struct({ repository: TrimmedNonEmptyString, path: TrimmedNonEmptyString }),
+  ),
+  /** GitHub repositories with unfinished work that could not be backed up. */
+  left: Schema.Array(TrimmedNonEmptyString),
+});
+export type ThreadFolderWork = typeof ThreadFolderWork.Type;
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -497,6 +511,10 @@ export const OrchestrationV2AppThread = Schema.Struct({
   snoozedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   lastSnoozeWakeAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecovery)),
+  /** Absent until a turn ended in a folder that is not a repository itself. */
+  folderWork: Schema.optional(ThreadFolderWork),
+  /** Absent until chosen; the environment's `threadPromptMode` applies until then. */
+  promptMode: Schema.optional(ThreadPromptMode),
   guestShare: Schema.optional(Schema.NullOr(ThreadGuestShare)),
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -2176,6 +2194,10 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   snoozedUntil: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   snoozedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecovery)),
+  /** Absent until a turn ended in a folder that is not a repository itself. */
+  folderWork: Schema.optional(ThreadFolderWork),
+  /** Absent until chosen; the environment's `threadPromptMode` applies until then. */
+  promptMode: Schema.optional(ThreadPromptMode),
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   pinOrderKey: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
@@ -3109,6 +3131,8 @@ export const OrchestrationV2Command = Schema.Union([
     /** Reject unless no message or run has landed on this thread. */
     expectedEmpty: Schema.optional(Schema.Boolean),
     limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecoveryUpdate)),
+    folderWork: Schema.optional(ThreadFolderWork),
+    promptMode: Schema.optional(ThreadPromptMode),
     /** Link (object) or unlink (null) a pull request; absent leaves it unchanged. */
     linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   }),

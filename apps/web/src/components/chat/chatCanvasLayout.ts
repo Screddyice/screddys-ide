@@ -16,6 +16,8 @@ export interface ChatCanvasPreview {
   readonly position: PreviewMiniPlayerPosition | null;
   readonly source: PreviewMiniPlayerSize;
   readonly lastInteraction?: PreviewMiniPlayerState["lastInteraction"];
+  /** Dragged off the canvas: the chat ignores it, but it can still snap back to its dock. */
+  readonly floating?: boolean;
 }
 
 const GAP = 12;

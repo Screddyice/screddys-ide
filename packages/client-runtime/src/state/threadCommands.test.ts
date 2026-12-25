@@ -264,6 +264,7 @@ describe("remote thread lifecycle commands", () => {
     ["pin", { orderKey: "a" }, { pinnedAt: expect.any(Object), pinOrderKey: "a" }],
     ["unpin", {}, { pinnedAt: null, pinOrderKey: null }],
     ["setAutoSettle", { enabled: false }, { autoSettleDisabledAt: expect.any(Object) }],
+    ["setPromptMode", { promptMode: "auto" }, { promptMode: "auto" }],
     ["reorderPin", { orderKey: "b" }, { pinOrderKey: "b" }],
     ["reorderActive", { orderKey: "b" }, { activeOrderKey: "b" }],
   ] as const;
@@ -296,6 +297,7 @@ describe("remote thread lifecycle commands", () => {
           environmentId: ENVIRONMENT_ID,
           input: {
             threadId: THREAD_ID,
+            promptMode: "standard" as const,
             commandId: CommandId.make(action),
             reason: "user",
             enabled: false,

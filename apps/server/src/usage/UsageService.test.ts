@@ -1639,6 +1639,166 @@ describe("UsageService", () => {
     }).pipe(Effect.scoped),
   );
 
+  describe("Token Monitor's daily history", () => {
+    const observation = (client: string, modelId: string, tokens: number, rest: object = {}) => ({
+      [`["${client}","${modelId}"]`]: { client, modelId, tokens, cost: 0, ...rest },
+    });
+    const history = {
+      activeCalendar: "UTC",
+      calendars: {
+        UTC: {
+          days: {
+            "2026-08-01": {
+              observations: {
+                ...observation("cursor", "grok-4.7-high", 100, {
+                  cost: 2.5,
+                  cacheReadTokens: 60,
+                  cacheWriteTokens: 10,
+                  outputTokens: 5,
+                }),
+                ...observation("devin", "swe-2", 40),
+                ...observation("claude", "claude-fable-5", 999),
+              },
+            },
+            "2026-08-02": { observations: observation("cursor", "grok-4.7-high", 50) },
+            "2026-08-09": { observations: observation("cursor", "grok-4.7-high", 70) },
+          },
+          // The live copy of a day can run ahead of the settled one.
+          liveDays: {
+            "2026-08-01": {
+              observations: {
+                ...observation("cursor", "grok-4.7-high", 90),
+                ...observation("devin", "swe-2", 300),
+              },
+            },
+          },
+        },
+      },
+    };
+
+    const readWithHistory = Effect.fnUntraced(function* (input: {
+      readonly text: string | null;
+      readonly window?: Partial<UsageSummaryInput>;
+      readonly cursorDay?: string;
+    }) {
+      const { transcript, settings, home } = yield* setup;
+      const directory = NodePath.join(home, "Library", "Application Support", "Token Monitor");
+      yield* Effect.promise(async () => {
+        await NodeFSP.writeFile(transcript, claudeLine(1, 5));
+        await NodeFSP.mkdir(directory, { recursive: true });
+        if (input.text !== null) {
+          await NodeFSP.writeFile(
+            NodePath.join(directory, "daily-history-calendars.json"),
+            input.text,
+          );
+        }
+      });
+      const cursor = makeFakeCursor();
+      if (input.cursorDay !== undefined) {
+        cursor.state.events = [
+          { timestampMs: Date.parse(`${input.cursorDay}T10:00:00Z`), outputTokens: 7 },
+        ];
+      }
+      const summary = yield* Effect.gen(function* () {
+        const service = yield* makeWithCursor(cursor.read);
+        return yield* service.readSummary({ ...WINDOW, awaitRefresh: true, ...input.window });
+      }).pipe(
+        Effect.provide(
+          layerService({
+            prefix: "usage-token-monitor-history",
+            home,
+            settings,
+            platform: "darwin",
+            environment: input.cursorDay === undefined ? {} : { CURSOR_API_KEY: "key" },
+          }),
+        ),
+      );
+      const tokens: Record<string, number> = {};
+      for (const bucket of summary.buckets) {
+        const key = `${bucket.provider} ${bucket.day}`;
+        tokens[key] = (tokens[key] ?? 0) + totalTokens(bucket.totals);
+      }
+      return { summary, tokens, directory };
+    });
+
+    it.live("counts tools Screddy has no reader or sign-in for", () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(CURSOR_NOW);
+        const { summary, tokens, directory } = yield* readWithHistory({
+          text: encodeUnknownJsonString(history),
+        });
+        assert.deepStrictEqual(tokens, {
+          "claude 2026-08-01": 15,
+          "cursor 2026-08-01": 100,
+          "cursor 2026-08-02": 50,
+          "devin 2026-08-01": 300,
+        });
+        const cursor = summary.buckets.find(
+          (bucket) => bucket.provider === "cursor" && bucket.day === "2026-08-01",
+        );
+        assert.deepStrictEqual(cursor?.totals, {
+          uncachedInputTokens: 25,
+          cachedInputTokens: 60,
+          cacheCreationTokens: 10,
+          outputTokens: 5,
+          reasoningTokens: 0,
+        });
+        assert.strictEqual(cursor?.costUsd, 2.5);
+        assert.deepStrictEqual(
+          summary.sources
+            .filter((source) => source.fingerprint.resolvedHomePath === directory)
+            .map((source) => [source.fingerprint.provider, source.status, source.account]),
+          [
+            ["cursor", "ok", "Token Monitor"],
+            ["devin", "ok", "Token Monitor"],
+          ],
+        );
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+    );
+
+    it.live("leaves out days Screddy read itself", () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(CURSOR_NOW);
+        const own = { text: encodeUnknownJsonString(history), cursorDay: "2026-08-01" };
+        const { tokens: alone } = yield* readWithHistory({ ...own, text: null });
+        const { tokens } = yield* readWithHistory(own);
+        assert.isAbove(alone["cursor 2026-08-01"] ?? 0, 0);
+        assert.strictEqual(tokens["cursor 2026-08-01"], alone["cursor 2026-08-01"]);
+        assert.strictEqual(tokens["cursor 2026-08-02"], 50);
+        // A filter that hides Screddy's own records does not free the day for a second count.
+        const filtered = yield* readWithHistory({
+          ...own,
+          window: { modelFilter: { include: [{ provider: "cursor", model: "grok-4.7-high" }] } },
+        });
+        assert.deepStrictEqual(filtered.tokens, { "cursor 2026-08-02": 50 });
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+    );
+
+    it.live("is ignored when it cannot describe the requested window", () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(CURSOR_NOW);
+        const text = encodeUnknownJsonString(history);
+        for (const input of [
+          { text: null },
+          { text: "{" },
+          { text: '{"activeCalendar":"UTC","calendars":{"UTC":{"days":[null]}}}' },
+          { text, window: { timeZone: "America/Los_Angeles" } },
+          {
+            text,
+            window: {
+              resolution: "hour" as const,
+              sinceTime: "2026-08-01T00:00:00Z",
+              untilTime: "2026-08-02T00:00:00Z",
+            },
+          },
+        ]) {
+          const { tokens } = yield* readWithHistory(input);
+          assert.deepStrictEqual(tokens, { "claude 2026-08-01": 15 });
+        }
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+    );
+  });
+
   it.live("does not show a previous Cursor account's history after the API key changes", () =>
     Effect.gen(function* () {
       const { settings, home } = yield* setup;

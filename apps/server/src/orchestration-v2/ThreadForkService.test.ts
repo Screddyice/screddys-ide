@@ -170,6 +170,16 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
     assert.equal(result.targetThread.historyOrigin, "v1_import");
     assert.deepEqual(result.targetThread.linkOrigin, linkOrigin);
     assert.deepEqual(result.targetThread.tags, ["private"]);
+    for (const [promptMode, forked] of [
+      ["standard", "standard"],
+      ["auto", undefined],
+    ] as const) {
+      const fork = yield* planFork(sourceRun, {
+        ...makeSourceProjection(sourceRun),
+        thread: { ...sourceThread, promptMode },
+      });
+      assert.equal(fork.targetThread.promptMode, forked);
+    }
     assert.equal(result.targetThread.projectId, sourceThread.projectId);
     assert.equal(result.targetThread.providerInstanceId, sourceThread.providerInstanceId);
     assert.deepEqual(result.targetThread.modelSelection, sourceThread.modelSelection);

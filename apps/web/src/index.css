@@ -241,8 +241,37 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --split-pane-trailing-inset: calc(var(--workspace-native-controls-inset) + 7.25rem);
 }
 
+/* The leading split and light/dark cluster sits right of the collapsed sidebar toggle. The cluster
+   shrinks with the pane as its icons fold into the pane's "..." menu (see splitPaneChromeFold.ts). */
 [data-split-pane-leading] {
-  padding-left: var(--split-pane-leading-inset);
+  --split-pane-leading-cluster: var(--split-pane-leading-inset);
+  padding-left: var(--split-pane-leading-cluster);
+}
+
+[data-sidebar-state="collapsed"] [data-split-pane-leading] {
+  padding-left: calc(
+    var(--workspace-titlebar-content-left, 0px) + var(--split-pane-leading-cluster)
+  );
+}
+
+@media (width < 48rem) {
+  [data-sidebar-state="expanded"] [data-split-pane-leading] {
+    padding-left: calc(
+      var(--workspace-titlebar-content-left, 0px) + var(--split-pane-leading-cluster)
+    );
+  }
+}
+
+@container chat-pane (width < 36rem) {
+  [data-split-pane-leading] {
+    --split-pane-leading-cluster: 2.5rem;
+  }
+}
+
+@container chat-pane (width < 24rem) {
+  [data-split-pane-leading] {
+    --split-pane-leading-cluster: 0.5rem;
+  }
 }
 
 [data-split-pane-trailing=""] {
@@ -258,6 +287,14 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 @container split-workspace (width >= 36rem) {
   [data-split-pane-trailing="wide"] {
     padding-right: var(--split-pane-trailing-inset);
+  }
+}
+
+/* Two panes stacked by choice: rows at every width, with the row divider between them. */
+@container split-workspace (width >= 36rem) {
+  .split-thread-layout[data-split-orientation="rows"][data-split-pane-count="2"] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: var(--split-stack-template);
   }
 }
 
@@ -656,6 +693,11 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
 @utility pr-workspace-page-chrome-native {
   padding-right: calc(var(--workspace-native-controls-inset) + var(--workspace-chrome-hide-inset));
+}
+
+/* Clears the floating buttons, and the macOS window controls, that remain while the toolbar is hidden. */
+@utility pt-workspace-chrome-hidden {
+  padding-top: calc(var(--workspace-controls-top) + var(--workspace-topbar-height) + 0.25rem);
 }
 
 @utility chrome-glass-button {
@@ -3298,4 +3340,27 @@ code {
 [data-workspace-keyboard-focus]:focus {
   outline: 2px solid var(--ring);
   outline-offset: -2px;
+}
+
+/* Header text that scrolls right to left as a seamless ticker only while it overflows (OverflowMarquee). */
+@keyframes overflow-marquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(calc(-1 * var(--overflow-marquee-distance, 0px)));
+  }
+}
+
+.overflow-marquee-track {
+  display: inline-flex;
+  animation: overflow-marquee var(--overflow-marquee-duration, 8s) linear infinite;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .overflow-marquee-track {
+    animation: none;
+    transform: none;
+  }
 }

@@ -1,10 +1,15 @@
 import { useScreddyHandoff } from "../../state/use-screddy-handoff";
+import { useThreadMachine } from "../../state/use-machine-switch";
 import * as Dialog from "../../components/ui/Dialog";
 import { useRememberThreadProject } from "./useRememberThreadProject";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { makeTurnCommandMetadata } from "../../lib/commandMetadata";
 import { buildProjectThreadStartTurnInput } from "../../lib/projectThreadStartTurn";
 import { useWorktreeSetup } from "./use-worktree-setup";
+import {
+  THREAD_PROMPT_MODES,
+  threadPromptMode,
+} from "@t3tools/client-runtime/state/thread-prompt-mode";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { replaceRetiredModelSelection } from "@t3tools/shared/modelPicker";
 import { AppBar } from "../../components/ui/AppBar";
@@ -377,9 +382,11 @@ function ThreadRouteContent(
   const startSideChat = useStartSideChat();
   const handoff = useScreddyHandoff(selectedThreadProject, selectedThread);
   const navigation = useNavigation();
+  const machine = useThreadMachine(selectedThreadProject, selectedThread);
   const composer = useThreadComposerState({
     startSideChat,
     handoff,
+    machine,
     onHandoff: ({ environmentId, threadId }) => {
       handoff?.remember({ environmentId, threadId });
       if (navigation.isFocused())
@@ -389,6 +396,16 @@ function ThreadRouteContent(
             threadId: String(threadId),
           }),
         );
+    },
+    onMoved: ({ environmentId, threadId }) => {
+      // The user may have left this thread while its work was moving.
+      if (!navigation.isFocused()) return;
+      navigation.dispatch(
+        StackActions.replace("Thread", {
+          environmentId: String(environmentId),
+          threadId: String(threadId),
+        }),
+      );
     },
   });
   const gitState = useSelectedThreadGitState();
@@ -528,7 +545,14 @@ function ThreadRouteContent(
       : scopeThreadRef(delegatedFrom.environmentId, delegatedFrom.threadId);
   // The title it had at delegation, until this client sees the parent itself.
   const delegatedFromThread = useThreadShell(delegatedFromRef);
+  const promptMode = selectedThread
+    ? threadPromptMode(
+        selectedThread,
+        routeEnvironmentRuntime?.serverConfig?.environment.capabilities,
+      )
+    : null;
   const headerSubtitle = [
+    THREAD_PROMPT_MODES.find((option) => option.mode === promptMode)?.label ?? null,
     selectedThreadProject?.title ?? null,
     selectedEnvironmentConnection?.environmentLabel ?? null,
     // A linked environment's delegated task names its parent; other linked work its origin.
@@ -990,6 +1014,8 @@ function ThreadRouteContent(
           }
           handoffLabel={composer.handoffLabel}
           canOperateThread={canOperateThread}
+          machine={machine.control}
+          movingMachine={composer.isMoving}
           selectedThread={selectedThreadWithDraftSettings ?? selectedThread}
           selectedThreadDetailRef={selectedThreadDetailRef}
           contentPresentation={contentPresentation}

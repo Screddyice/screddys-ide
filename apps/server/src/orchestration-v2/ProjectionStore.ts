@@ -233,7 +233,7 @@ export type ProjectionSettlementCandidate = Pick<
   | "pendingGuestMessageCount"
   | "hasActionableProposedPlan"
 > &
-  Pick<OrchestrationV2AppThread, "lastSnoozeWakeAt"> & {
+  Pick<OrchestrationV2AppThread, "lastSnoozeWakeAt" | "promptMode"> & {
     readonly latestUserAuthoredMessageAt: DateTime.Utc | null;
     /** Text of the latest run's last assistant message; absent when not loaded. */
     readonly latestRunFinalAssistantText?: string | null | undefined;
@@ -1731,6 +1731,8 @@ export function threadShellFromProjection(
     opens: projection.thread.opens ?? null,
     titleRegeneration: projection.thread.titleRegeneration ?? null,
     limitRecovery: projection.thread.limitRecovery ?? null,
+    ...(projection.thread.folderWork ? { folderWork: projection.thread.folderWork } : {}),
+    ...(projection.thread.promptMode ? { promptMode: projection.thread.promptMode } : {}),
     deletedAt: projection.thread.deletedAt,
   };
 }
@@ -2035,6 +2037,8 @@ function shellFromState(input: {
     opens: input.state.thread.opens ?? null,
     titleRegeneration: input.state.thread.titleRegeneration ?? null,
     limitRecovery: input.state.thread.limitRecovery ?? null,
+    ...(input.state.thread.folderWork ? { folderWork: input.state.thread.folderWork } : {}),
+    ...(input.state.thread.promptMode ? { promptMode: input.state.thread.promptMode } : {}),
     deletedAt: input.state.thread.deletedAt,
   };
 }

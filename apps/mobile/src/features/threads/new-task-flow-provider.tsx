@@ -1,10 +1,11 @@
 import { isHandoffDraft } from "../../state/screddy-handoff";
 import { useScreddyHandoff } from "../../state/use-screddy-handoff";
+import { useThreadMachine } from "../../state/use-machine-switch";
 import { ActiveNewTaskContext } from "../../state/active-new-task";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { useNowMinuteMs } from "../../lib/clock";
 import * as Dialog from "../../components/ui/Dialog";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import type {
   EnvironmentId,
@@ -627,6 +628,36 @@ export function NewTaskFlowProvider(
     return false;
   };
 
+  // The user's own choice of machine, or of a branch on it, ends the automatic one for this draft.
+  const [pinnedDraftKey, setPinnedDraftKey] = useState<string | null>(null);
+  const chooseEnvironment = (environmentId: EnvironmentId) => {
+    // Pin first: the switch renders before it settles, and would be undone in between.
+    setPinnedDraftKey(readFlow().draftKey);
+    return switchEnvironment(environmentId);
+  };
+  const { move, lookForMac } = useThreadMachine(selectedProject, null);
+  const followedEnvironmentId =
+    props.active !== false &&
+    !submitting &&
+    selectedProjectDraftKey !== null &&
+    selectedProjectDraftKey !== pinnedDraftKey &&
+    selectedProjectDraft.workspaceSelection === undefined &&
+    // Changing machine closes the keyboard, so a started draft only moves when it has to.
+    (move?.label !== "Mac" || selectedProjectDraft.text === "")
+      ? (move?.target.environmentId ?? null)
+      : null;
+  const follow = useEffectEvent(selectEnvironment);
+  const findMac = useEffectEvent(lookForMac);
+  const openEnvironmentId = props.active === false ? null : selectedEnvironmentId;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the connection to the Mac when a draft is shown on the cloud
+  useEffect(() => {
+    if (openEnvironmentId !== null) findMac();
+  }, [openEnvironmentId]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves an unsent draft when one of the user's two machines goes away or comes back
+  useEffect(() => {
+    if (followedEnvironmentId !== null) follow(followedEnvironmentId);
+  }, [followedEnvironmentId]);
+
   const setWorkspaceMode = (mode: WorkspaceMode) => {
     if (!selectedProjectDraftKey) {
       return;
@@ -879,7 +910,7 @@ export function NewTaskFlowProvider(
     missingRouteDraftId:
       routeDraftResolution.kind === "missing" ? (props.routeDraftId ?? null) : null,
     selectEnvironment,
-    switchEnvironment,
+    switchEnvironment: chooseEnvironment,
     switchingToEnvironmentId,
     setSelectedModelKey,
     setWorkspaceMode,

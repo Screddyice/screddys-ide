@@ -10,6 +10,10 @@ import {
 } from "./baseSchemas.ts";
 import { SourceControlProviderKind } from "./sourceControl.ts";
 
+/** Who writes a thread's next prompt after a turn ends: Screddy, or only the user. */
+export const ThreadPromptMode = Schema.Literals(["auto", "standard"]);
+export type ThreadPromptMode = typeof ThreadPromptMode.Type;
+
 export const ORCHESTRATION_PROTOCOL_VERSION = 2;
 export const ORCHESTRATION_PROTOCOL_VERSION_TEXT = "2";
 export const ORCHESTRATION_PROTOCOL_QUERY_PARAM = "orchestrationProtocol";
@@ -103,6 +107,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   worktreesDirectory: Schema.optionalKey(Schema.Boolean),
   /** Sent by macOS servers, which honor the fastWorktreeCheckout setting. */
   fastWorktreeCheckout: Schema.optionalKey(Schema.Boolean),
+  workBackup: Schema.optionalKey(Schema.Boolean),
+  workTakeover: Schema.optionalKey(Schema.Boolean),
   threadAutoSettlementScope: Schema.optionalKey(Schema.Boolean),
   threadRestartContinuation: Schema.optionalKey(Schema.Boolean),
   projectSettingsOverrides: Schema.optionalKey(Schema.Boolean),
@@ -127,6 +133,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadPinReorder: Schema.optionalKey(Schema.Boolean),
   threadActiveReorder: Schema.optionalKey(Schema.Boolean),
   threadAutoSettleOptOut: Schema.optionalKey(Schema.Boolean),
+  /** What a thread with no `promptMode` of its own does; absent where the server has no prompt modes. */
+  threadPromptMode: ForwardCompatibleOptional(ThreadPromptMode),
   /** Honors `sidebarAutoSettleWhenDone`; hide its switch where absent. */
   threadAutoSettleWhenDone: Schema.optionalKey(Schema.Boolean),
   threadProjectFromScratch: Schema.optionalKey(Schema.Boolean),

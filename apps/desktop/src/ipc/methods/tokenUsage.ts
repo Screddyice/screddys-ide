@@ -58,6 +58,14 @@ interface UsageMenuActions {
 }
 
 const SNAPSHOT_POLL = ACTIVE_THROUGHPUT_REFRESH_MS;
+/** The Account Usage app rewrites this at least every 5 seconds while its own meter is up. */
+const ACCOUNT_USAGE_READING_PATH = [".local", "state", "account-usage", "token-monitor.json"];
+const ACCOUNT_USAGE_FRESH_MS = 30_000;
+
+/** Both apps draw the SR logo with a tok/s, so Screddy leaves the menu bar to Account Usage. */
+export const accountUsageShowsMeter = (writtenAt: number | null, now: number) =>
+  writtenAt !== null && Math.abs(now - writtenAt) < ACCOUNT_USAGE_FRESH_MS;
+
 const LimitAccountsFile = Schema.Struct({
   writtenAt: Schema.Number,
   accounts: Schema.Array(DesktopLimitAccount),
@@ -204,10 +212,10 @@ export function usageMenuTemplate(
   return template;
 }
 
-function startTokenUsageTray(iconPath: string, actions: UsageMenuActions) {
+export function startTokenUsageTray(iconPath: string, actions: UsageMenuActions, visible: boolean) {
   const icon = nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 });
   if (icon.isEmpty()) return null;
-  const tray = new Tray(icon);
+  let tray: Tray | null = null;
   let usage = EMPTY_MENU;
   let monitor: MenuItemConstructorOptions[] = [];
   let tokenMonitorInstalled = false;
@@ -216,6 +224,7 @@ function startTokenUsageTray(iconPath: string, actions: UsageMenuActions) {
   // The rate changes every few seconds, so only the title and tooltip follow it. The native
   // menu is built when it opens, not on every rate change.
   function render() {
+    if (tray === null) return;
     const next = { title: usageTrayTitle(rate), tooltip: usageTrayTooltip(usage, rate) };
     // Only the compact tok/s sits beside the logo; today's total and the breakdown stay in
     // the tooltip and menu. Fixed-width digits keep the item from shifting as the count changes.
@@ -230,13 +239,27 @@ function startTokenUsageTray(iconPath: string, actions: UsageMenuActions) {
     if (srLogoClickAction(tokenMonitorInstalled, button) === "open-token-monitor") {
       panel.click();
     } else {
-      tray.popUpContextMenu(Menu.buildFromTemplate(usageMenuTemplate(usage, actions, monitor)));
+      tray?.popUpContextMenu(Menu.buildFromTemplate(usageMenuTemplate(usage, actions, monitor)));
     }
   };
-  tray.on("click", onClick("left"));
-  tray.on("right-click", onClick("right"));
-  render();
+  // Electron cannot hide a macOS menu bar item, only remove it.
+  function setVisible(next: boolean) {
+    if (next === (tray !== null)) return;
+    if (!next) {
+      panel.dispose();
+      tray?.destroy();
+      tray = null;
+      return;
+    }
+    tray = new Tray(icon);
+    tray.on("click", onClick("left"));
+    tray.on("right-click", onClick("right"));
+    shown = { title: "", tooltip: "" };
+    render();
+  }
+  setVisible(visible);
   return {
+    setVisible,
     update(state: DesktopTokenUsageMenuState) {
       usage = state;
       render();
@@ -249,10 +272,7 @@ function startTokenUsageTray(iconPath: string, actions: UsageMenuActions) {
       monitor = tokenMonitorMenuItems(state, now, openTokenMonitor);
       render();
     },
-    destroy: () => {
-      panel.dispose();
-      tray.destroy();
-    },
+    destroy: () => setVisible(false),
   };
 }
 
@@ -263,27 +283,48 @@ export const installTokenUsageMenu = Effect.fn("desktop.ipc.installTokenUsageMen
   const png = (yield* assets.iconPaths).png;
   if (Option.isNone(png)) return;
 
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  const fs = yield* FileSystem.FileSystem;
+  const accountUsagePath = environment.path.join(
+    environment.homeDirectory,
+    ...ACCOUNT_USAGE_READING_PATH,
+  );
+  const readTrayVisible = Effect.gen(function* () {
+    const file = yield* fs.stat(accountUsagePath).pipe(Effect.option);
+    const writtenAt = Option.flatMap(file, (stat) => stat.mtime);
+    const now = yield* Clock.currentTimeMillis;
+    return !accountUsageShowsMeter(
+      Option.getOrNull(Option.map(writtenAt, (time) => time.getTime())),
+      now,
+    );
+  });
+  const visibleAtStart = yield* readTrayVisible;
+
   let owner: Electron.WebContents | undefined;
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
   const tray = yield* Effect.acquireRelease(
     Effect.try({
       try: () =>
-        startTokenUsageTray(png.value, {
-          open: () => {
-            void runPromise(
-              window.dispatchMenuAction(TOKEN_USAGE_MENU_OPEN_ACTION).pipe(Effect.ignoreCause),
-            );
+        startTokenUsageTray(
+          png.value,
+          {
+            open: () => {
+              void runPromise(
+                window.dispatchMenuAction(TOKEN_USAGE_MENU_OPEN_ACTION).pipe(Effect.ignoreCause),
+              );
+            },
+            refresh: () => {
+              void runPromise(
+                window
+                  .dispatchMenuAction(TOKEN_USAGE_MENU_REFRESH_ACTION, {
+                    reveal: owner === undefined,
+                  })
+                  .pipe(Effect.ignoreCause),
+              );
+            },
           },
-          refresh: () => {
-            void runPromise(
-              window
-                .dispatchMenuAction(TOKEN_USAGE_MENU_REFRESH_ACTION, {
-                  reveal: owner === undefined,
-                })
-                .pipe(Effect.ignoreCause),
-            );
-          },
-        }),
+          visibleAtStart,
+        ),
       catch: (cause) => new TokenUsageTrayInitError({ cause }),
     }).pipe(
       Effect.catch((cause) =>
@@ -297,8 +338,6 @@ export const installTokenUsageMenu = Effect.fn("desktop.ipc.installTokenUsageMen
   if (tray === null) return;
 
   // Token Monitor's numbers, from the snapshot its Token Speedometer plug-in writes.
-  const environment = yield* DesktopEnvironment.DesktopEnvironment;
-  const fs = yield* FileSystem.FileSystem;
   const snapshotPath = environment.path.join(environment.stateDir, ...SNAPSHOT_RELATIVE_PATH);
   const tokenMonitorDir = DesktopTokenMonitorPlugin.tokenMonitorDirectory(environment);
   // The speedometer plug-in reads this to show the accounts Token Monitor cannot see itself.
@@ -337,6 +376,7 @@ export const installTokenUsageMenu = Effect.fn("desktop.ipc.installTokenUsageMen
       approval = { checkedAt: now, waiting: yield* speedometerAwaitingApproval(tokenMonitorDir) };
     }
     tray.setTokenMonitor({ installed, snapshot, awaitingApproval: approval.waiting }, now);
+    tray.setVisible(yield* readTrayVisible);
   }).pipe(readLock.withPermit);
   // The poll also ages a rate that stopped arriving; the watch shows a new one as it is written.
   yield* readSnapshot.pipe(Effect.repeat(Schedule.spaced(SNAPSHOT_POLL)), Effect.forkScoped);

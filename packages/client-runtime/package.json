@@ -151,6 +151,10 @@
       "types": "./src/relay/index.ts",
       "default": "./src/relay/index.ts"
     },
+    "./state/device-routing": {
+      "types": "./src/state/deviceRouting.ts",
+      "default": "./src/state/deviceRouting.ts"
+    },
     "./state/auth": {
       "types": "./src/state/auth.ts",
       "default": "./src/state/auth.ts"
@@ -343,6 +347,10 @@
       "types": "./src/state/threadInbox.ts",
       "default": "./src/state/threadInbox.ts"
     },
+    "./state/thread-prompt-mode": {
+      "types": "./src/state/threadPromptMode.ts",
+      "default": "./src/state/threadPromptMode.ts"
+    },
     "./state/thread-relationships": {
       "types": "./src/state/threadRelationships.ts",
       "default": "./src/state/threadRelationships.ts"
@@ -438,6 +446,10 @@
     "./change-request-links": {
       "types": "./src/changeRequestLinks.ts",
       "default": "./src/changeRequestLinks.ts"
+    },
+    "./thread-mention-links": {
+      "types": "./src/threadMentionLinks.ts",
+      "default": "./src/threadMentionLinks.ts"
     },
     "./thread-pull-requests": {
       "types": "./src/threadPullRequests.ts",

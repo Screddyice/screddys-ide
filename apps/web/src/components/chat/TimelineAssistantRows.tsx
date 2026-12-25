@@ -54,6 +54,8 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
               isStreaming={Boolean(row.message.streaming)}
               lineBreaks={shouldPreserveAssistantLineBreaks(messageText)}
               skills={ctx.skills}
+              // Streamed text renders block by block only without extra plugins.
+              {...(row.message.streaming ? {} : { extraRemarkPlugins: ctx.mentionPlugins })}
               headingLevelOffset={MESSAGE_HEADING_LEVEL}
               onUseArtifactTemplate={ctx.onUseArtifactTemplate}
               onRunShellCommand={ctx.onRunShellCommand}

@@ -1,4 +1,5 @@
-import type { ContextMenuItem } from "@t3tools/contracts";
+import { THREAD_PROMPT_MODES } from "@t3tools/client-runtime/state/thread-prompt-mode";
+import type { ContextMenuItem, ThreadPromptMode } from "@t3tools/contracts";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 
 import {
@@ -29,6 +30,8 @@ export type ThreadActionMenuId =
   | "auto-settle"
   | "auto-settle:enabled"
   | "auto-settle:disabled"
+  | "prompt-mode"
+  | `prompt-mode:${ThreadPromptMode}`
   | "snooze"
   | `snooze:${string}`
   | "unsnooze"
@@ -93,6 +96,8 @@ export interface ThreadActionMenuState {
   readonly isPinned: boolean;
   readonly isSettled: boolean;
   readonly autoSettleEnabled: boolean;
+  /** Null hides the choice, for servers without prompt modes. */
+  readonly promptMode: ThreadPromptMode | null;
   readonly isSnoozed: boolean;
   readonly canSnoozeNow: boolean;
   readonly isRegeneratingTitle: boolean;
@@ -250,6 +255,20 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
+    ...(state.promptMode === null
+      ? []
+      : [
+          {
+            id: "prompt-mode" as const,
+            label: "Prompt mode",
+            icon: "message-square",
+            children: THREAD_PROMPT_MODES.map(({ mode, label }) => ({
+              id: `prompt-mode:${mode}` as const,
+              label,
+              checked: state.promptMode === mode,
+            })),
+          },
+        ]),
     ...(state.supports.autoSettleOptOut
       ? [
           {

@@ -839,6 +839,7 @@ function listItemFromShell(
     ...threadSettlement(shell),
     needsYou: threadNeedsYouState(shell),
     ...threadSnooze(shell, nowMs),
+    ...(shell.promptMode === undefined ? {} : { promptMode: shell.promptMode }),
     parentThreadId: shell.lineage.parentThreadId,
     relationshipToParent: shell.lineage.relationshipToParent,
     itemCount: shell.visibleItemCount,

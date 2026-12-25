@@ -15,6 +15,7 @@ import {
   routeText,
   threadKey,
   autopilotChanges,
+  SHORT_TEXT_RULE,
   autopilotNote,
   autopilotText,
   assistantWakeReports,
@@ -487,13 +488,30 @@ describe("replyFromRun", () => {
     expect(hasInternalIds(text)).toBe(false);
   });
 
-  it("shortens long replies", () => {
+  it("keeps the whole reply and numbers long texts", () => {
     const long = "x".repeat(5000);
     const { text } = replyFromRun(
       run(0, { threadId: "t", runId: "r", status: "completed", reply: long, error: null }),
     );
-    expect(text.length).toBeLessThan(4100);
-    expect(text.endsWith("Open Screddy for the rest.")).toBe(true);
+    expect(text).toBe(long);
+    const parts = outgoingParts(text);
+    expect(parts).toHaveLength(3);
+    expect(
+      parts
+        .map((part, index) => {
+          expect(part.startsWith(`(${index + 1}/3) `)).toBe(true);
+          expect(part.length).toBeLessThanOrEqual(1800);
+          return part.slice(6);
+        })
+        .join(""),
+    ).toBe(long);
+  });
+  it("leaves out silent control replies and protects emoji", () => {
+    expect(outgoingParts("NONE")).toEqual([]);
+    const long = "👩🏽‍💻".repeat(800);
+    const parts = outgoingParts(long);
+    for (const part of parts) expect(part.slice(6)).toMatch(/^(👩🏽‍💻)+$/u);
+    expect(parts.map((p) => p.slice(6)).join("")).toBe(long);
   });
 });
 
@@ -647,6 +665,34 @@ describe("texting yourself from more than one address", () => {
     },
   });
 
+  it("checks direct operator identity before accepting desktop requests", () => {
+    const operator = { ...config, operator: true };
+    const body = message("me@icloud.com", "fixture");
+    const chat = body.data.chats[0]!;
+    const receive = (changes: object) =>
+      incomingFromWebhook({ ...body, data: { ...body.data, ...changes } }, operator);
+    expect(receive({})?.guid).toBe("fixture");
+    expect(
+      receive({
+        isFromMe: true,
+        handle: null,
+        chats: [{ ...chat, lastAddressedHandle: "+15555550123" }],
+      })?.guid,
+    ).toBe("fixture");
+    for (const changes of [
+      { chats: [] },
+      { chats: [chat, chat] },
+      { service: "SMS" },
+      { chats: [{ ...chat, guid: "any;+;me@icloud.com" }] },
+      { chats: [{ ...chat, guid: "any;-;someone@else.com" }] },
+      { chats: [{ ...chat, participants: ["me@icloud.com", "someone@else.com"] }] },
+      { handle: { address: "someone@else.com" } },
+      { isFromMe: "true" },
+      { chats: [{ ...chat, participants: ["someone@else.com"] }] },
+    ])
+      expect(receive(changes)).toBeUndefined();
+  });
+
   it("listens to the chat with each of your addresses", () => {
     expect(config.botHandles).toEqual(["+15555550123", "me@icloud.com"]);
     expect(incomingFromWebhook(message("+15555550123", "a"), config)?.chatGuid).toBe(
@@ -739,6 +785,30 @@ describe("autopilot", () => {
     expect(next.seen["t-1"]).toBe("run-1");
   });
 
+  it("leaves a Standard chat to you, and acts only on runs after it goes back to Auto", () => {
+    const seen = { "t-1": "run-1" };
+    const next = autopilotChanges(
+      [thread({ latestRunId: "run-2", promptMode: "standard" })],
+      seen,
+      [],
+    );
+    expect(next.triggers).toEqual([]);
+    expect(next.seen["t-1"]).toBe("run-2");
+  });
+
+  it("gives the server one look to prompt an Auto chat before picking it up", () => {
+    const seen = { "t-1": "run-1" };
+    const finished = [thread({ latestRunId: "run-2", promptMode: "auto" })];
+    const first = autopilotChanges(finished, seen, []);
+    expect(first.triggers).toEqual([]);
+    const unanswered = autopilotChanges(finished, first.seen, [], first.held);
+    expect(unanswered.triggers.map((trigger) => trigger.latestRunId)).toEqual(["run-2"]);
+    const prompted = [thread({ status: "running", latestRunId: "run-3", promptMode: "auto" })];
+    expect(autopilotChanges(prompted, first.seen, [], first.held).triggers).toEqual([]);
+    const waiting = [thread({ status: "waiting", latestRunId: "run-2", promptMode: "auto" })];
+    expect(autopilotChanges(waiting, seen, []).triggers).toHaveLength(1);
+  });
+
   it("never wakes the assistant for internal checks or other texting-assistant chats", () => {
     const titles = [
       "Grok session check (auto test)",
@@ -767,6 +837,8 @@ describe("autopilot", () => {
     expect(note).toContain("NONE");
     expect(note).toContain("ASK");
     expect(note).toContain("DONE");
+    expect(note).toContain(SHORT_TEXT_RULE);
+    expect(note).not.toMatch(/three short sentences/i);
   });
 
   it("needs the assistant on, since the assistant decides each next step", () => {
@@ -1552,6 +1624,13 @@ describe("operator brief voice", () => {
     expect(brief).toContain("that text is the approval");
     expect(brief).toContain("text me a password, key, token, or the contents of a .env");
     expect(brief).toContain("every model is unavailable");
+    expect(brief).toContain("agent-desktop");
+    expect(brief).toContain("screddy-computer-use");
+  });
+
+  it("carries the same length rule as every reply and autopilot step", () => {
+    expect(brief.replace(/\s+/g, " ")).toContain(SHORT_TEXT_RULE);
+    expect(brief).not.toMatch(/three short sentences/i);
   });
 });
 
@@ -1703,11 +1782,7 @@ describe("switching models", () => {
       availableAlternatives(catalog, { provider: "grok", model: "grok-4" }).map(
         (entry) => `${entry.provider}/${entry.model}`,
       ),
-    ).toEqual([
-      "claudeAgent/claude-sonnet-4-5",
-      "codex/gpt-5-codex",
-      "grok/grok-code-fast",
-    ]);
+    ).toEqual(["claudeAgent/claude-sonnet-4-5", "codex/gpt-5-codex", "grok/grok-code-fast"]);
     expect(allUnavailableText()).toMatch(/none of them are available/);
   });
 

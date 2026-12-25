@@ -39,6 +39,7 @@ import {
   isSelfPromptMessageId,
   parseImessageLedgerOrigins,
   selfPromptCommandId,
+  selfPromptMode,
   type ImessageLedgerOrigin,
 } from "./threadSelfPrompt.ts";
 
@@ -101,10 +102,12 @@ const considerRun = Effect.fn("ThreadSelfPromptWorker.consider")(function* (run:
   if (!TERMINAL.has(run.status) || actedRuns.has(run.id)) return;
   const config = yield* ServerConfig.ServerConfig;
   const origins = readLedgerOrigins(config.baseDir);
-  if (!origins.threadIds.has(run.threadId)) return;
+  const isImessageOrigin = origins.threadIds.has(run.threadId);
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const shell = yield* projections.getThreadShell(run.threadId);
   if (shell === null) return;
+  const mode = selfPromptMode(shell.promptMode, isImessageOrigin);
+  if (mode === "standard") return;
   const records = yield* projections.getThreadRecords(run.threadId, ["messages"]);
   const userMessages = records.messages.filter((message) => message.role === "user");
   const assistantMessages = records.messages.filter((message) => message.role === "assistant");
@@ -146,7 +149,7 @@ const considerRun = Effect.fn("ThreadSelfPromptWorker.consider")(function* (run:
     settled: shell.settledOverride === "settled",
     snoozed,
     archived: shell.archivedAt !== null,
-    isImessageOrigin: true,
+    mode,
     ledgerTaskDone: origins.doneIds.has(run.threadId),
     providerGoalComplete: shell.goal?.status === "complete",
     lastAssistantText: lastAssistant,
@@ -170,7 +173,7 @@ const considerRun = Effect.fn("ThreadSelfPromptWorker.consider")(function* (run:
   ) {
     actedRuns.add(run.id);
     const notifyUrl = readBrowsingFallbackConfig(config.baseDir)?.notifyUrl;
-    if (notifyUrl && decision.notify) {
+    if (isImessageOrigin && notifyUrl && decision.notify) {
       yield* Effect.tryPromise({
         try: () => postPlainNotify(notifyUrl, decision.notify ?? "", decision.action === "blocked"),
         catch: (cause) => new SelfPromptNotifyError({ cause }),
@@ -202,8 +205,24 @@ const considerRun = Effect.fn("ThreadSelfPromptWorker.consider")(function* (run:
   });
   const text = chooseFollowUp(draftInput, choice.text) ?? baseline;
   if (!text || isGenericFollowUp(text)) return;
+  // Drafting takes seconds; the user may have chosen Standard or prompted the thread meanwhile.
+  const latest = yield* projections.getThreadShell(run.threadId);
+  if (
+    latest === null ||
+    latest.latestRunId !== shell.latestRunId ||
+    selfPromptMode(latest.promptMode, isImessageOrigin) === "standard"
+  )
+    return;
   const identity = selfPromptCommandId(run.threadId, run.id);
   actedRuns.add(run.id);
+  if (latest.promptMode === undefined) {
+    yield* threads.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make(`${identity}:mode`),
+      threadId: run.threadId,
+      promptMode: "auto",
+    });
+  }
   yield* threads.dispatch({
     type: "message.dispatch",
     commandId: CommandId.make(identity),

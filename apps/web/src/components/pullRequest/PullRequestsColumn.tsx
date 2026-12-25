@@ -170,6 +170,7 @@ export function PullRequestsColumn({
       <WorkspacePageHeader
         electron={isElectron}
         reserveNativeControls={!rightPanelOpen}
+        besidePanelToggle={titlebarControls !== null && !rightPanelOpen}
         className="relative bg-background"
       >
         {titlebarControls}

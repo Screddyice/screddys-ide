@@ -241,16 +241,30 @@ function isPastTenseAction(action: string): boolean {
 }
 
 function toImperativeFragment(action: string): string {
-  return action.replace(LEADING_FILLER, "").replace(/\s+/g, " ").trim();
+  return action
+    .replace(/\*\*|__/g, "")
+    .trim()
+    .replace(LEADING_FILLER, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** "Live commit: …" or "Test results: …": a labelled fact, even when it opens with a verb. */
+const LABELLED_FACT = /^[^\s:]+(?:\s+[^\s:]+){0,2}:(?:\s|$)/u;
+
+/** A bare bullet has no "next:" cue, so it must itself read as an instruction. */
+function isInstructionBullet(action: string): boolean {
+  return startsWithVerb(action) && !LABELLED_FACT.test(action);
 }
 
 /** Pull a concrete next action out of the latest reply, when one is clearly stated. */
 export function extractNextAction(text: string | null | undefined): string | null {
   if (!text) return null;
+  const bullet = /^(?:[-*]|\d+[.)])\s+(\S[^\n]+)$/gmu;
   const patterns = [
     /(?:next(?: up| step)?(?: is| I'll| I will|:)|I(?:'ll| will) next)\s+([^\n]+)/giu,
     /(?:remaining|todo|to do|next steps?)\s*:\s*([^\n]+)/giu,
-    /^(?:[-*]|\d+[.)])\s+(\S[^\n]+)$/gmu,
+    bullet,
   ];
   for (const pattern of patterns) {
     pattern.lastIndex = 0;
@@ -263,7 +277,8 @@ export function extractNextAction(text: string | null | undefined): string | nul
         action &&
         action.length >= 8 &&
         !looksLikeUserQuestion(action) &&
-        !isPastTenseAction(action)
+        !isPastTenseAction(action) &&
+        (pattern !== bullet || isInstructionBullet(action))
       ) {
         return clip(action, 180);
       }
@@ -351,7 +366,7 @@ function confirmRecentChange(
 }
 
 function startsWithVerb(text: string): boolean {
-  return /^(?:fix|add|run|store|update|write|open|create|implement|install|remove|delete|refactor|test|check|verify|confirm|migrate|replace|restore|unlock|rotate|parse|handle|wire|move|rename|document|ship)\b/iu.test(
+  return /^(?:fix|add|run|store|update|write|open|create|implement|install|remove|delete|refactor|test|check|verify|confirm|migrate|replace|restore|unlock|rotate|parse|handle|wire|move|rename|document|ship|deploy|merge|push|review|rerun|build|investigate)\b/iu.test(
     text.trim(),
   );
 }

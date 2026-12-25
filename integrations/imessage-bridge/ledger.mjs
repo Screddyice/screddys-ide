@@ -1,6 +1,6 @@
 // Persistent task ledger for the iMessage bridge.
 // Tracks what Shawn asked for across restarts, and turns live IDE session
-// activity into plain-language updates, reminders, and idle nudges.
+// activity into plain-language updates, and resumes idle chats.
 // IDs, thread keys and file paths never appear in user-facing texts.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -12,7 +12,6 @@ import {
   isAutomatedChat,
   isInternalWork,
   isOperatorThread,
-  isQuietHours,
   isStatusQuestion,
   isSwitchConfirmation,
   naturalStatusTexts,
@@ -28,8 +27,6 @@ export const TASK_STATUSES = Object.freeze([
   "done",
 ]);
 
-export const FIRST_REMINDER_MS = 30 * 60 * 1000;
-export const REMINDER_EVERY_MS = 2 * 60 * 60 * 1000;
 export const IDLE_MS = 15 * 60 * 1000;
 export const RECENT_DONE_MS = 12 * 60 * 60 * 1000;
 // First ingest of a chat that has been quiet this long is not a fresh "needs you" episode.
@@ -175,6 +172,8 @@ export function isOwnTrackerText(text) {
   if (/^Sample status check, not a real update\b/iu.test(trimmed)) return true;
   if (/^I'll keep track of /iu.test(trimmed)) return true;
   if (/^Just a reminder:/iu.test(trimmed)) return true;
+  if (/\bneeds you(?:\.$|: )/iu.test(trimmed) || /\bfailed its last run\.$/iu.test(trimmed))
+    return true;
   if (
     /\b(?:one|two|three|four|five|six|seven|eight|nine|\d+) things are waiting on you\b/iu.test(
       trimmed,
@@ -380,6 +379,19 @@ export function threadTimestamp(thread) {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+const FAILED_NEED = "check on it; the last run failed";
+const VAGUE_NEEDS = new Set([
+  FAILED_NEED,
+  "answer a question or approve a prompt",
+  "step in — it's waiting for you",
+  "step in",
+]);
+
+/** True when the task list knows a chat stopped but not what it is asking. */
+export function isVagueNeed(task) {
+  return VAGUE_NEEDS.has(task?.blockerNote || "step in");
+}
+
 export function needFromThread(thread) {
   const pending =
     thread?.pendingPrompt || thread?.pendingRequest || thread?.waitingOn || thread?.need;
@@ -387,13 +399,24 @@ export function needFromThread(thread) {
   if ((thread?.pendingRequestCount ?? 0) > 0) return "answer a question or approve a prompt";
   if (thread?.needsYou === true) return "step in — it's waiting for you";
   if (thread?.status === "waiting") return "step in — it's waiting for you";
-  if (thread?.status === "failed") return "check on it; the last run failed";
+  if (thread?.status === "failed") return FAILED_NEED;
   return "step in";
 }
 
 /**
+ * Chats stay unsettled after they finish, so a Standard chat, which nobody else prompts, is done
+ * when its run ends, needs nothing and has no unmerged pull request. The assistant judges the rest.
+ */
+function finishedStandardRun(thread) {
+  if (thread.promptMode !== "standard" || thread.needsYou !== false) return false;
+  const pullRequests = thread.pullRequests ?? [];
+  if (pullRequests.length === 0) return thread.linkedPullRequest == null;
+  return pullRequests.every((pullRequest) => pullRequest.state === "merged");
+}
+
+/**
  * Map a live thread onto a ledger status. A finished run is not automatically
- * the whole task; "done" needs the thread to be settled, or an explicit mark.
+ * the whole task; "done" needs a settled thread, a finished Standard run, or an explicit mark.
  */
 export function statusFromThread(thread, current = "queued") {
   if (!thread) return current === "done" ? "done" : current;
@@ -405,7 +428,9 @@ export function statusFromThread(thread, current = "queued") {
     return "waiting_on_shawn";
   }
   if (thread.status === "failed") return "blocked";
-  if (thread.status === "completed" && thread.settled === true) return "done";
+  if (thread.status === "completed" && (thread.settled === true || finishedStandardRun(thread))) {
+    return "done";
+  }
   if (WORK_STATUSES.has(thread.status)) return "working";
   if (current === "done") return "done";
   return current === "queued" ? "queued" : current;
@@ -655,36 +680,9 @@ export function markDone(ledger, threadIdOrTitle, { now = Date.now, outcome } = 
   return { ledger: { version: 1, tasks }, events };
 }
 
-export function dueReminders(
-  tasks,
-  now = Date.now,
-  { firstMs = FIRST_REMINDER_MS, everyMs = REMINDER_EVERY_MS, respectQuiet = true } = {},
-) {
-  const at = asTime(now);
-  if (respectQuiet && isQuietHours(new Date(at))) return [];
-  const due = [];
-  for (const task of tasks ?? []) {
-    if (task.status !== "waiting_on_shawn" && task.status !== "blocked") continue;
-    // Only remind for a real waiting episode, not for first ingest of old failed chats.
-    const since = Date.parse(task.waitingSince || "") || 0;
-    if (!since) continue;
-    const waited = at - since;
-    if (waited < firstMs) continue;
-    const last = Date.parse(task.lastRemindedAt || "") || 0;
-    if (!last) {
-      due.push(task);
-      continue;
-    }
-    if (at - last >= everyMs) due.push(task);
-  }
-  return due;
-}
-
 /**
- * Sessions that have gone quiet while their task is still open.
- * - running but stale: text Shawn (don't pile another prompt onto a live run)
- * - idle / completed and not done: resume once, then text if it still sits
- * - queued with no thread: text after it has sat for idleMs
+ * Idle chats whose task is still open: resume each once and never text about it. Shawn asked on
+ * 2026-12-06 and 2026-12-08 for no reminders and no "gone quiet" or "not started" texts.
  */
 export function idleDecisions(tasks, threads, now = Date.now, { idleMs = IDLE_MS } = {}) {
   const at = asTime(now);
@@ -703,12 +701,7 @@ export function idleDecisions(tasks, threads, now = Date.now, { idleMs = IDLE_MS
     )
       continue;
     const lastResume = Date.parse(task.lastResumeAt || "") || 0;
-    // One idle text per quiet stretch. Without this the same nudge went out on every
-    // autopilot tick (every 20 s) until Apple rejected the flood on 2026-11-30.
-    const lastNudge = Date.parse(task.lastNudgeAt || "") || 0;
-    const nudged = lastNudge > 0 && lastNudge >= last;
     if (thread && WORK_STATUSES.has(thread.status) && thread.status !== "waiting") {
-      if (!nudged) decisions.push({ action: "text", reason: "stuck", task });
       continue;
     }
     if (
@@ -723,32 +716,10 @@ export function idleDecisions(tasks, threads, now = Date.now, { idleMs = IDLE_MS
         (lastResume && at - lastResume >= idleMs && (task.resumeCount ?? 0) < 1)
       ) {
         decisions.push({ action: "resume", reason: "idle", task, threadId: thread.threadId });
-      } else if (lastResume && at - lastResume >= idleMs && !nudged) {
-        decisions.push({ action: "text", reason: "still-idle", task });
       }
-      continue;
-    }
-    if (!thread && !task.sourceChatKey && task.status === "queued" && !nudged) {
-      decisions.push({ action: "text", reason: "unstarted", task });
     }
   }
   return decisions;
-}
-
-export function recordReminders(ledger, reminded, { now = Date.now } = {}) {
-  const at = asTime(now);
-  const ids = new Set((reminded ?? []).map((task) => task.id));
-  const tasks = (ledger.tasks ?? []).map((task) => {
-    if (!ids.has(task.id)) return task;
-    return {
-      ...task,
-      lastRemindedAt: iso(at),
-      reminderCount: (task.reminderCount ?? 0) + 1,
-      waitingEpisodeNotified: true,
-      updatedAt: iso(at),
-    };
-  });
-  return { version: 1, tasks };
 }
 
 export function recordWaitingNotified(ledger, tasksToMark, { now = Date.now } = {}) {
@@ -766,16 +737,6 @@ export function recordWaitingNotified(ledger, tasksToMark, { now = Date.now } = 
   return { version: 1, tasks: next };
 }
 
-/** Marks idle texts as sent so the next tick does not repeat them. Leaves activity untouched. */
-export function recordIdleNudges(ledger, nudged, { now = Date.now } = {}) {
-  const at = asTime(now);
-  const ids = new Set((nudged ?? []).map((item) => item.task?.id ?? item.id));
-  const tasks = (ledger.tasks ?? []).map((task) =>
-    ids.has(task.id) ? { ...task, lastNudgeAt: iso(at) } : task,
-  );
-  return { version: 1, tasks };
-}
-
 export function recordResume(ledger, taskId, { now = Date.now } = {}) {
   const at = asTime(now);
   const tasks = (ledger.tasks ?? []).map((task) => {
@@ -790,11 +751,6 @@ export function recordResume(ledger, taskId, { now = Date.now } = {}) {
   });
   return { version: 1, tasks };
 }
-
-const theTitle = (title) => {
-  const t = humanizeTitle(title);
-  return /^(the|a|an)\s/i.test(t) ? t : `the ${t}`;
-};
 
 const joinList = (titles) => {
   if (titles.length === 1) return titles[0];
@@ -815,41 +771,21 @@ export function formatConfirmation(tasks) {
   );
 }
 
-export function formatWaiting(tasks, { reminder = false } = {}) {
+export function formatWaiting(tasks) {
   const list = tasks ?? [];
   if (list.length === 0) return "";
-  const prefix = reminder ? "Just a reminder: " : "";
   const line = (task) => {
-    const title = theTitle(task.title);
-    const need = sanitizePlainText(task.blockerNote || "step in").replace(/\.$/u, "");
-    const cleaned = need.replace(/^(i need you to|please)\s+/iu, "");
-    return `I need you to ${cleaned} for ${title}`;
+    const title = cap(humanizeTitle(task.title));
+    if (isVagueNeed(task))
+      return task.blockerNote === FAILED_NEED
+        ? `${title} failed its last run.`
+        : `${title} needs you.`;
+    const need = sanitizePlainText(task.blockerNote).replace(/^(i need you to|please)\s+/iu, "");
+    return `${title} needs you: ${need}${/[.?!]$/u.test(need) ? "" : "."}`;
   };
-  if (list.length === 1) {
-    const task = list[0];
-    const title = theTitle(task.title);
-    const kind = task.status === "blocked" ? "is stuck" : "is waiting on you";
-    return sanitizePlainText(`${prefix}${cap(title)} work ${kind}. ${line(task)}.`);
-  }
+  const lines = list.map(line).join(" ");
   return sanitizePlainText(
-    `${prefix}${cap(countWord(list.length))} things are waiting on you. ${list.map((task) => `${line(task)}.`).join(" ")}`,
-  );
-}
-
-export function formatIdleNudge(decision) {
-  const title = theTitle(decision.task.title);
-  if (decision.reason === "stuck") {
-    return sanitizePlainText(
-      `${cap(title)} chat has gone quiet and might be stuck. I need you to check on it when you can.`,
-    );
-  }
-  if (decision.reason === "still-idle") {
-    return sanitizePlainText(
-      `${cap(title)} work has been sitting idle. I tried to start it back up, but it still hasn't moved. I need you to take a look.`,
-    );
-  }
-  return sanitizePlainText(
-    `I haven't been able to start ${humanizeTitle(decision.task.title)} yet. I need you to tell me if you want me to keep going or change course.`,
+    list.length === 1 ? lines : `${cap(countWord(list.length))} things need you. ${lines}`,
   );
 }
 
@@ -878,7 +814,11 @@ const cap = (s) => (s ? s.replace(/^\w/u, (c) => c.toUpperCase()) : s);
  * Four-part status texts, built from the ledger plus live IDE state so
  * queued work, progress and blockers show up without inventing a second count.
  */
-export function ledgerStatusTexts(ledger, ideState, { now = Date.now } = {}) {
+export function ledgerStatusTexts(...args) {
+  return naturalStatusTexts(ledgerStatusState(...args));
+}
+
+export function ledgerStatusState(ledger, ideState, { now = Date.now } = {}) {
   const at = asTime(now);
   const tasks = (ledger?.tasks ?? []).filter(
     (task) => !task.sourceChatKey || task.threadId || task.status !== "queued",
@@ -940,6 +880,7 @@ export function ledgerStatusTexts(ledger, ideState, { now = Date.now } = {}) {
     work: [...workByTitle.values()],
     agentCount: ideState?.agentCount,
     waiting: waitingTasks.map((task) => ({
+      threadId: task.threadId,
       title: task.title,
       need:
         task.blockerNote || (task.status === "blocked" ? "it is stuck" : "it's waiting for you"),
@@ -947,6 +888,7 @@ export function ledgerStatusTexts(ledger, ideState, { now = Date.now } = {}) {
     finished: [
       ...(ideState?.finished ?? []),
       ...finished.map((task) => ({
+        threadId: task.threadId,
         title: task.title,
         outcome: `${humanizeTitle(task.title)} finished`,
       })),
@@ -972,11 +914,11 @@ export function ledgerStatusTexts(ledger, ideState, { now = Date.now } = {}) {
       return match ? { ...thread, progressNote: match.progressNote } : thread;
     });
   }
-  return naturalStatusTexts(state);
+  return state;
 }
 
 export function sampleTrackerText() {
-  return "Sample status check, not a real update: the task tracker is on and will text you when something is waiting on you, and remind you if it sits. Nothing needs you from this sample.";
+  return "Sample status check, not a real update: the task tracker is on and will text you when something is waiting on you. Nothing needs you from this sample.";
 }
 
 /**
@@ -989,12 +931,14 @@ export function ledgerTick({
   now = Date.now,
   assistantIds = [],
   idleMs = IDLE_MS,
-  firstReminderMs = FIRST_REMINDER_MS,
-  reminderEveryMs = REMINDER_EVERY_MS,
-  quiet = true,
+  autopilot = true,
 } = {}) {
   const at = asTime(now);
-  const sync = applySync(ledger, threads, { now: at, assistantIds });
+  // With autopilot off, the server treats a chat that has no mode of its own as Standard.
+  const live = autopilot
+    ? threads
+    : (threads ?? []).map((thread) => ({ ...thread, promptMode: thread.promptMode ?? "standard" }));
+  const sync = applySync(ledger, live, { now: at, assistantIds });
   let next = sync.ledger;
   const waitingEvents = sync.events.filter(
     (event) => event.type === "waiting" || event.type === "blocked",
@@ -1002,19 +946,10 @@ export function ledgerTick({
   const freshWaiting = waitingEvents
     .map((event) => next.tasks.find((task) => task.id === event.task.id))
     .filter((task) => task && !task.waitingEpisodeNotified);
-  const reminders = dueReminders(next.tasks, at, {
-    firstMs: firstReminderMs,
-    everyMs: reminderEveryMs,
-    respectQuiet: quiet,
-  }).filter((task) => !freshWaiting.some((fresh) => fresh.id === task.id));
-  const idle = idleDecisions(next.tasks, threads, at, { idleMs });
   return {
     ledger: next,
     events: sync.events,
     waiting: freshWaiting,
-    reminders,
-    resumes: idle.filter((item) => item.action === "resume"),
-    idleNudges:
-      isQuietHours(new Date(at)) && quiet ? [] : idle.filter((item) => item.action === "text"),
+    resumes: idleDecisions(next.tasks, live, at, { idleMs }),
   };
 }

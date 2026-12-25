@@ -1,12 +1,18 @@
 import { handoffContext, canHandOffThread, isHandoffDraft } from "./screddy-handoff";
 import type { useScreddyHandoff } from "./use-screddy-handoff";
+import {
+  threadRuntimeIsActive,
+  type EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
+import { gitEnvironment } from "./git";
+import { isPlainText, type MachineMove, prepareMachineMove } from "./machine-move";
+import type { useThreadMachine } from "./use-machine-switch";
 import { useComposerAttachmentActions } from "./use-composer-attachment-actions";
 import * as Dialog from "../components/ui/Dialog";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { readEnvironmentScope } from "./session";
 import { useAtomValue } from "@effect/atom-react";
 import { shouldCompactBeforeSend } from "@t3tools/client-runtime/state/context-window";
-import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import { resolveActiveThreadRun } from "@t3tools/client-runtime/state/thread-workflows";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
@@ -193,6 +199,8 @@ export function useThreadComposerState(input: {
     prompt: string,
     settings: { readonly runtimeMode: RuntimeMode; readonly modelSelection: ModelSelection },
   ) => Promise<boolean>;
+  readonly machine?: ReturnType<typeof useThreadMachine>;
+  readonly onMoved?: (destination: ScopedThreadRef) => void;
 }) {
   const {
     selectedThread: selectedThreadShell,
@@ -219,6 +227,12 @@ export function useThreadComposerState(input: {
   const savingQueuedEditRef = useRef(false);
   const startingSideChatRef = useRef(false);
   const handingOff = useRef(false);
+  const takeOverWork = useAtomCommand(gitEnvironment.takeOverWork, {
+    label: "move thread to another machine",
+    reportFailure: false,
+  });
+  const movingRef = useRef(false);
+  const [isMoving, setIsMoving] = useState(false);
 
   const selectedThreadKey = selectedThreadShell
     ? scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id)
@@ -525,6 +539,99 @@ export function useThreadComposerState(input: {
     scheduleUnusedComposerAttachmentCleanup(draft.attachments);
   };
 
+  const moveThread = async (
+    move: MachineMove,
+    message: {
+      readonly threadKey: string;
+      readonly draft: ReturnType<typeof getComposerDraftSnapshot>;
+      readonly text: string;
+      readonly thread: EnvironmentThreadShell;
+      readonly modelSelection: ModelSelection;
+    },
+  ) => {
+    if (movingRef.current) return;
+    const { threadKey, draft, text, thread, modelSelection } = message;
+    const stop = (reason: string) =>
+      Dialog.alert(`Not moved to the ${move.label}`, `${reason} Your message is still here.`);
+    if (!isPlainText(draft)) {
+      stop("Only plain text can move with a thread.");
+      return;
+    }
+    if (selectedThreadQueueCount > 0 || isFreshSessionPending(threadKey)) {
+      stop("This thread has something waiting to send first.");
+      return;
+    }
+    movingRef.current = true;
+    setIsMoving(true);
+    const prepared = await settlePromise(() =>
+      prepareMachineMove({
+        move,
+        thread,
+        messages: selectedThreadMessages ?? [],
+        text,
+        modelSelection,
+        hasQueuedMessages: (ref) =>
+          (queuedMessagesByThreadKey[scopedThreadKey(ref.environmentId, ref.threadId)]?.length ??
+            0) > 0,
+        takeOver: async (request) => {
+          const result = await takeOverWork({
+            environmentId: move.target.environmentId,
+            input: request,
+          });
+          return AsyncResult.isSuccess(result) ? result.value : null;
+        },
+      }),
+    );
+    const finish = () => {
+      movingRef.current = false;
+      setIsMoving(false);
+    };
+    const ready = AsyncResult.isSuccess(prepared)
+      ? prepared.value
+      : { stop: "Something went wrong." };
+    if ("stop" in ready) {
+      finish();
+      stop(ready.stop);
+      return;
+    }
+    // Moving takes seconds, so the user may have kept typing; send nothing they did not finish.
+    if (getComposerDraftSnapshot(threadKey).text !== draft.text) {
+      finish();
+      stop("You changed the message while it was moving. Send it again.");
+      return;
+    }
+    const { destination, creation, filesStayed } = ready;
+    const metadata = makeQueuedMessageMetadata();
+    const queued = await settlePromise(() =>
+      enqueueThreadOutboxMessage({
+        ...destination,
+        messageId: MessageId.make(metadata.messageId),
+        commandId: CommandId.make(metadata.commandId),
+        createdAt: metadata.createdAt,
+        text: ready.text,
+        attachments: [],
+        modelSelection,
+        runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
+        interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        ...(creation ? { creation } : {}),
+      }),
+    );
+    finish();
+    if (AsyncResult.isFailure(queued)) {
+      stop("The message could not be saved on this phone.");
+      return;
+    }
+    clearComposerDraftContent(threadKey);
+    input.machine?.remember(destination);
+    input.onMoved?.(destination);
+    if (filesStayed !== null) {
+      Dialog.alert(
+        `Continued on the ${move.label}, but some files stayed`,
+        `${filesStayed} Work that was never pushed is still on the other machine.`,
+      );
+    }
+  };
+
   const onSendMessage = async (
     followUpOverride?: ActiveTurnComposerAction,
     beforeDispatch?: (
@@ -652,6 +759,15 @@ export function useThreadComposerState(input: {
     const contextBlockReason = composerContextSendBlockReason(draft.context);
     if (contextBlockReason) {
       Dialog.alert("Too much context", contextBlockReason);
+      return null;
+    }
+
+    if (beforeDispatch === undefined && input.machine?.control?.route.kind === "blocked") {
+      Dialog.alert("Message not sent", input.machine.control.route.note);
+      return null;
+    }
+    if (beforeDispatch === undefined && input.machine?.move) {
+      await moveThread(input.machine.move, { threadKey, draft, text, thread, modelSelection });
       return null;
     }
 
@@ -934,6 +1050,9 @@ export function useThreadComposerState(input: {
     }
 
     const threadKey = activeComposerDraftKey(selectedThreadShell);
+    if (value !== "" && getComposerDraftSnapshot(threadKey).text === "") {
+      input.machine?.lookForMac();
+    }
     setComposerDraftText(threadKey, value);
   };
 
@@ -954,6 +1073,7 @@ export function useThreadComposerState(input: {
 
   return {
     handoffLabel: handoff?.label ?? null,
+    isMoving,
     feedbackSubmissions,
     dismissFeedback,
     selectedThreadFeed,

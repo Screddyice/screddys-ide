@@ -803,6 +803,12 @@ function ScheduledTaskRow({
       );
     }
   };
+  const confirmDelete = async () => {
+    const message = `Delete ${task.title}?`;
+    const confirmed =
+      (await requestConfirmDialog(message, { variant: "destructive" })) ?? window.confirm(message);
+    if (confirmed) void act("delete");
+  };
   return (
     <SettingsRow
       title={task.title}
@@ -842,6 +848,16 @@ function ScheduledTaskRow({
             aria-label={`Enable ${task.title}`}
             onCheckedChange={() => void act("toggle")}
           />
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            disabled={busy || !canOperate}
+            aria-label={`Delete ${task.title}`}
+            title="Delete"
+            onClick={() => void confirmDelete()}
+          >
+            <Trash2Icon className="size-4" />
+          </Button>
           <Menu>
             <MenuTrigger
               render={
@@ -872,7 +888,7 @@ function ScheduledTaskRow({
                 </MenuItem>
               )}
               <MenuSeparator />
-              <MenuItem onClick={() => void act("delete")}>
+              <MenuItem onClick={() => void confirmDelete()}>
                 <Trash2Icon />
                 Delete
               </MenuItem>

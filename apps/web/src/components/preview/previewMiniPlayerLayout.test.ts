@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   clampPreviewMiniPlayerPosition,
+  dragPreviewMiniPlayer,
   PREVIEW_MINI_PLAYER_EDGE_GAP,
   type PreviewMiniPlayerObstacles,
   resizePreviewMiniPlayer,
@@ -66,6 +67,26 @@ describe("resolvePreviewMiniPlayerFrame", () => {
         obstacles: beside,
       }),
     ).toEqual(resized);
+  });
+});
+
+describe("dragPreviewMiniPlayer", () => {
+  const viewport = { width: 1_400, height: 900 };
+  const dock = { x: 900, y: 500, width: 320, height: 200 };
+
+  it.each([
+    ["stays docked on a small nudge", dock, { x: 30, y: -30 }, null],
+    ["comes loose past the snap distance", dock, { x: 40, y: 40 }, { x: 940, y: 540 }],
+    ["snaps back from nearby", { ...dock, x: 200, y: 100 }, { x: 680, y: 380 }, null],
+    ["reaches the window's far edge", dock, { x: -2_000, y: -2_000 }, { x: gap, y: gap }],
+    [
+      "docks a larger window by its bottom-right corner",
+      { x: 100, y: 100, width: 480, height: 300 },
+      { x: 640, y: 300 },
+      null,
+    ],
+  ])("%s", (_name, start, delta, expected) => {
+    expect(dragPreviewMiniPlayer({ start, delta, viewport, dock })).toEqual(expected);
   });
 });
 
