@@ -122,8 +122,10 @@ struct RatePoint: Codable {
 
 func combinedOutput(_ local: Int?, at now: Date, directory: URL = folder) -> Int? {
   var sum = Double(local ?? 0)
-  var available = local != nil
-  for source in ["codex", "claude", "grok-team", "grok-personal"] {
+  // The archive also reads zero when Token Monitor stalls, so zero needs a current transcript reading.
+  var available = (local ?? 0) > 0
+  for source in ["transcripts", "codex", "claude", "grok-team", "grok-personal"] {
+    if source == "transcripts" && (local ?? 0) > 0 { continue }
     let file = directory.appendingPathComponent(".rate-" + source)
     guard let data = try? Data(contentsOf: file), data.count < 65536 else { continue }
     let decoder = JSONDecoder()
@@ -131,8 +133,10 @@ func combinedOutput(_ local: Int?, at now: Date, directory: URL = folder) -> Int
       ?? (try? decoder.decode(RatePoint.self, from: data)).map { [$0] } ?? []
     for point in points {
       let age = now.timeIntervalSince1970 - point.at
-      guard age >= -1, age < (source.hasPrefix("grok") ? 2.5 : 8),
-        point.rate.isFinite, point.rate > 0, point.rate < 1e6 else { continue }
+      // A transcript reading covers 30 s and stays useful when a busy Mac delays the next one.
+      let lifetime = source == "transcripts" ? 30 : source.hasPrefix("grok") ? 2.5 : 8
+      guard age >= -1, age < lifetime, point.rate.isFinite, point.rate < 1e6,
+        point.rate > 0 || (source == "transcripts" && point.rate == 0) else { continue }
       sum += point.rate
       available = true
     }
