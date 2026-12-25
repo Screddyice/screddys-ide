@@ -1,13 +1,24 @@
-import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
-import { afterEach, expect, it, vi } from "vite-plus/test";
-
-import appleAppSiteAssociation from "../web/public/.well-known/apple-app-site-association.json";
-import assetLinks from "../web/public/.well-known/assetlinks.json";
+import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
 // Keep config parsing independent of local env files and build credentials.
 vi.mock("../../scripts/lib/public-config.ts", () => ({
-  loadRepoEnv: () => ({ APP_VARIANT: process.env.APP_VARIANT }),
+  loadRepoEnv: () => ({
+    APP_VARIANT: process.env.APP_VARIANT,
+    T3CODE_IOS_PERSONAL_TEAM: process.env.T3CODE_IOS_PERSONAL_TEAM ?? "",
+    T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID: process.env.T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID ?? "",
+    SCREDDY_CONNECT_ACCOUNT_SHA256: process.env.SCREDDY_CONNECT_ACCOUNT_SHA256 ?? "",
+    SCREDDY_HANDOFF_MAC_ID: process.env.SCREDDY_HANDOFF_MAC_ID ?? "",
+    SCREDDY_HANDOFF_SRC_ID: process.env.SCREDDY_HANDOFF_SRC_ID ?? "",
+  }),
 }));
+
+beforeEach(() => {
+  vi.stubEnv("SCREDDY_HANDOFF_MAC_ID", "");
+  vi.stubEnv("SCREDDY_HANDOFF_SRC_ID", "");
+  vi.stubEnv("SCREDDY_CONNECT_ACCOUNT_SHA256", "");
+  vi.stubEnv("T3CODE_IOS_PERSONAL_TEAM", "");
+  vi.stubEnv("T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID", "");
+});
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -26,22 +37,62 @@ it.each(["prod", ""])("rejects APP_VARIANT=%j before selecting production IDs", 
 });
 
 it.each([
-  [undefined, "com.t3tools.t3code"],
-  ["development", "com.t3tools.t3code.dev"],
-  ["preview", "com.t3tools.t3code.preview"],
-  ["production", "com.t3tools.t3code"],
-])("keeps the iOS and Android identifiers for APP_VARIANT=%j", async (value, identifier) => {
-  const config = await loadConfig(value);
-  expect(config.ios?.bundleIdentifier).toBe(identifier);
-  expect(config.android?.package).toBe(identifier);
-  // Copied thread links open this app only while app.t3.codes lists it.
-  const host = new URL(DEFAULT_HOSTED_APP_URL).host;
-  expect(config.ios?.associatedDomains).toContain(`applinks:${host}`);
-  expect(appleAppSiteAssociation.applinks.details[0]?.appIDs).toContain(
-    `${config.ios?.appleTeamId}.${identifier}`,
-  );
-  expect(config.android?.intentFilters?.[0]?.data).toEqual([
-    { scheme: "https", host, pathPrefix: "/threads/" },
+  [undefined, "com.screddy.ide.mobile"],
+  ["development", "com.screddy.ide.mobile.dev"],
+  ["preview", "com.screddy.ide.mobile.preview"],
+  ["production", "com.screddy.ide.mobile"],
+])(
+  "isolates the Screddy iOS and Android identifiers for APP_VARIANT=%j",
+  async (value, identifier) => {
+    const config = await loadConfig(value);
+    expect(config.ios?.bundleIdentifier).toBe(identifier);
+    expect(config.android?.package).toBe(identifier);
+    expect(config.name).toMatch(/^Screddy/);
+    expect(config.scheme).toMatch(/^screddy-mobile/);
+    expect(config.ios?.appleTeamId).toBeUndefined();
+    expect(config.extra?.eas?.projectId).toBeUndefined();
+    expect(config.updates?.enabled).toBe(false);
+    expect(config.ios?.associatedDomains).toBeUndefined();
+    expect(config.android?.intentFilters).toBeUndefined();
+  },
+);
+
+it("pins only a complete pair of distinct environment IDs for a personal build", async () => {
+  const mac = "c981e1a9-5bdf-41b8-abd6-6154bfe6308e";
+  const src = "d5cbad7f-5729-48c9-ae74-b7d32b9eb1df";
+  vi.stubEnv("SCREDDY_HANDOFF_MAC_ID", mac);
+  vi.stubEnv("SCREDDY_HANDOFF_SRC_ID", src);
+  expect((await loadConfig("production")).extra?.screddyHandoff).toEqual({ mac, src });
+  for (const invalid of [mac, "https://example.test", undefined]) {
+    vi.stubEnv("SCREDDY_HANDOFF_SRC_ID", invalid);
+    await expect(loadConfig("production")).rejects.toThrow("two distinct environment IDs");
+  }
+  vi.stubEnv("SCREDDY_HANDOFF_MAC_ID", undefined);
+  expect((await loadConfig("production")).extra?.screddyHandoff).toBeUndefined();
+});
+
+it("keeps the notification plugin from re-adding push entitlements to Personal Team builds", async () => {
+  vi.stubEnv("T3CODE_IOS_PERSONAL_TEAM", "1");
+  vi.stubEnv("T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID", "com.example.screddy.duo");
+  const personal = await loadConfig("production");
+  expect(personal.ios?.bundleIdentifier).toBe("com.example.screddy.duo");
+  expect(personal.plugins).toContainEqual([
+    "expo-notifications",
+    expect.objectContaining({ enableRemoteNotifications: false }),
   ]);
-  expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);
+  vi.stubEnv("T3CODE_IOS_PERSONAL_TEAM", "0");
+  expect((await loadConfig("production")).plugins).toContainEqual([
+    "expo-notifications",
+    expect.objectContaining({ enableRemoteNotifications: true }),
+  ]);
+});
+
+it("enables automatic sign-in setup only for an account fingerprint with both hosts", async () => {
+  vi.stubEnv("SCREDDY_CONNECT_ACCOUNT_SHA256", "a".repeat(64));
+  await expect(loadConfig("production")).rejects.toThrow("account fingerprint");
+  vi.stubEnv("SCREDDY_HANDOFF_MAC_ID", "c981e1a9-5bdf-41b8-abd6-6154bfe6308e");
+  vi.stubEnv("SCREDDY_HANDOFF_SRC_ID", "d5cbad7f-5729-48c9-ae74-b7d32b9eb1df");
+  expect((await loadConfig("production")).extra?.screddyAccountHash).toBe("a".repeat(64));
+  vi.stubEnv("SCREDDY_CONNECT_ACCOUNT_SHA256", "user_example");
+  await expect(loadConfig("production")).rejects.toThrow("account fingerprint");
 });

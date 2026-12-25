@@ -1,20 +1,9 @@
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Random from "effect/Random";
 import * as Schema from "effect/Schema";
-
-import * as DesktopEnvironment from "./DesktopEnvironment.ts";
-import { makeComponentLogger } from "./DesktopObservability.ts";
-
-/**
- * Copies the bundled Token Speedometer into Token Monitor's plug-in folder and nothing else.
- * Token Monitor runs a plug-in only once its user approves that exact content, so a new copy
- * waits for approval there; trust settings and package installs stay Token Monitor's.
- */
-const { logInfo, logWarning } = makeComponentLogger("desktop-token-monitor-plugin");
 
 const BUNDLE_RESOURCE = "token-monitor-speedometer";
 const BUNDLE_SOURCE = "integrations/token-monitor-speedometer";
@@ -112,6 +101,7 @@ const tokenMonitorBusy = Effect.fn("DesktopTokenMonitorPlugin.tokenMonitorBusy")
   return yield* fs.exists(path.join(tokenMonitorDir, "plugin-manager", "transaction.json"));
 });
 
+/** Explicit copy only. Starting the IDE must not change Token Monitor's installed plug-ins. */
 export const syncPlugin = Effect.fn("DesktopTokenMonitorPlugin.syncPlugin")(function* (input: {
   readonly bundleDir: string;
   readonly tokenMonitorDir: string;
@@ -209,29 +199,3 @@ export const tokenMonitorDirectory = (environment: {
   readonly path: Path.Path;
   readonly appDataDirectory: string;
 }) => environment.path.join(environment.appDataDirectory, TOKEN_MONITOR_FOLDER);
-
-/** Best effort at startup: a failure is logged and never holds up the app. */
-export const sync = Effect.gen(function* () {
-  const environment = yield* DesktopEnvironment.DesktopEnvironment;
-  const bundleDir = bundleDirectory(environment);
-  const tokenMonitorDir = tokenMonitorDirectory(environment);
-  const result = yield* syncPlugin({ bundleDir, tokenMonitorDir });
-  if (result.status === "installed" || result.status === "updated") {
-    yield* logInfo(
-      "copied the Token Speedometer into Token Monitor; approve it there to turn it on",
-      {
-        ...result,
-        tokenMonitorDir,
-      },
-    );
-  } else {
-    yield* logInfo("Token Speedometer sync", { ...result, tokenMonitorDir });
-  }
-}).pipe(
-  Effect.catchCause((cause) =>
-    logWarning("could not copy the Token Speedometer into Token Monitor", {
-      cause: Cause.pretty(cause),
-    }),
-  ),
-  Effect.withSpan("desktop.tokenMonitorPlugin.sync"),
-);

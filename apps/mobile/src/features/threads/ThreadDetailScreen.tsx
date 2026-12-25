@@ -227,6 +227,7 @@ export interface ThreadDetailScreenProps {
   };
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
   readonly setupWorkingStartedAt?: string | null;
+  readonly handoffLabel?: string | null;
   readonly canOperateThread: boolean;
   readonly machine?: MachineSwitchControl | null;
   readonly movingMachine?: boolean;
@@ -1839,6 +1840,13 @@ function ThreadDetailBody(
                     <>
                       <ThreadComposer
                         isDraft={Boolean(props.draftMode)}
+                        handoffLabel={
+                          !props.activePendingApproval &&
+                          !props.activePendingUserInput &&
+                          props.queuedRunEdit === null
+                            ? (props.handoffLabel ?? null)
+                            : null
+                        }
                         machine={
                           props.activePendingApproval ||
                           props.activePendingUserInput ||

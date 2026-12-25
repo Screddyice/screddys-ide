@@ -1,3 +1,4 @@
+import { useScreddyHandoff } from "../../state/use-screddy-handoff";
 import { useThreadMachine } from "../../state/use-machine-switch";
 import * as Dialog from "../../components/ui/Dialog";
 import { useRememberThreadProject } from "./useRememberThreadProject";
@@ -379,11 +380,23 @@ function ThreadRouteContent(
   const selectedThreadDetail = Option.getOrNull(selectedThreadDetailState.data);
   const { selectedThreadCwd } = useSelectedThreadWorktree();
   const startSideChat = useStartSideChat();
+  const handoff = useScreddyHandoff(selectedThreadProject, selectedThread);
   const navigation = useNavigation();
   const machine = useThreadMachine(selectedThreadProject, selectedThread);
   const composer = useThreadComposerState({
     startSideChat,
+    handoff,
     machine,
+    onHandoff: ({ environmentId, threadId }) => {
+      handoff?.remember({ environmentId, threadId });
+      if (navigation.isFocused())
+        navigation.dispatch(
+          StackActions.replace("Thread", {
+            environmentId: String(environmentId),
+            threadId: String(threadId),
+          }),
+        );
+    },
     onMoved: ({ environmentId, threadId }) => {
       // The user may have left this thread while its work was moving.
       if (!navigation.isFocused()) return;
@@ -999,6 +1012,7 @@ function ThreadRouteContent(
               />
             )
           }
+          handoffLabel={composer.handoffLabel}
           canOperateThread={canOperateThread}
           machine={machine.control}
           movingMachine={composer.isMoving}

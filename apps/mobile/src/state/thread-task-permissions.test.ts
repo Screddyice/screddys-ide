@@ -1,5 +1,6 @@
 import {
   AuthOrchestrationOperateScope,
+  EnvironmentId,
   DEFAULT_SERVER_SETTINGS,
   MessageId,
   ProjectId,
@@ -8,6 +9,7 @@ import {
   RunId,
   RuntimeRequestId,
   TurnItemId,
+  ThreadId,
   type ModelSelection,
   type OrchestrationV2ThreadProjection,
   type RuntimeMode,
@@ -15,6 +17,7 @@ import {
 } from "@t3tools/contracts";
 import {
   v2Now,
+  v2Project,
   v2Projection,
 } from "../../../../packages/client-runtime/src/state/orchestrationV2TestFixtures";
 import type { DraftComposerImageAttachment } from "../lib/composerImages";
@@ -414,6 +417,75 @@ describe("mobile task permissions", () => {
         threadId: "thread",
         text: "Keep my draft",
       }),
+    );
+  });
+
+  it("routes one offline follow-up with the selected model, only after a durable write", async () => {
+    state.connectionState = "offline";
+    state.pendingRequests = { approvals: [], userInputs: [] };
+    const target = { ...v2Project, environmentId: EnvironmentId.make("src") };
+    const onHandoff = vi.fn();
+    const check = vi.fn<() => string | null>(() => null);
+    state.draft.modelSelection = {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "sonnet",
+    };
+    const compose = (resumeId: ThreadId | null = null) =>
+      useThreadComposerState({
+        ...NO_SIDE_CHATS,
+        handoff: { target, label: "SRC", check, resumeId },
+        onHandoff,
+      });
+    await compose().onSendMessage();
+    expect(state.enqueue).not.toHaveBeenCalled();
+    expect(state.clearDraft).not.toHaveBeenCalled();
+    state.projection = {
+      ...v2Projection,
+      messages: [
+        {
+          id: MessageId.make("source"),
+          threadId: v2Projection.thread.id,
+          text: "Last checkpoint",
+          role: "assistant",
+          createdBy: "agent",
+          creationSource: "provider",
+          createdAt: v2Now,
+          updatedAt: v2Now,
+          runId: null,
+          nodeId: null,
+          streaming: false,
+          attachments: [],
+        },
+      ],
+    };
+    check.mockReturnValueOnce("No access");
+    await compose().onSendMessage();
+    expect(state.enqueue).not.toHaveBeenCalled();
+    state.enqueue.mockRejectedValueOnce(new Error("disk full"));
+    await compose().onSendMessage();
+    expect(onHandoff).not.toHaveBeenCalled();
+    expect(state.clearDraft).not.toHaveBeenCalled();
+    const composer = compose();
+    await Promise.all([composer.onSendMessage(), composer.onSendMessage()]);
+    expect(state.enqueue).toHaveBeenCalledTimes(2);
+    expect(state.enqueue).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        environmentId: "src",
+        threadId: "uuid",
+        modelSelection: state.draft.modelSelection,
+        text: expect.stringContaining("Last checkpoint"),
+        creation: expect.objectContaining({ projectId: target.id }),
+      }),
+    );
+    expect(onHandoff).toHaveBeenCalledExactlyOnceWith({ environmentId: "src", threadId: "uuid" });
+    expect(state.clearDraft).toHaveBeenCalledOnce();
+
+    await compose(ThreadId.make("previous")).onSendMessage();
+    expect(state.enqueue).toHaveBeenLastCalledWith(
+      expect.objectContaining({ threadId: "previous" }),
+    );
+    expect(state.enqueue).not.toHaveBeenLastCalledWith(
+      expect.objectContaining({ creation: expect.anything() }),
     );
   });
 

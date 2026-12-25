@@ -1,3 +1,4 @@
+import { isHandoffDraft } from "../../state/screddy-handoff";
 import { MachineMenu } from "./MachineMenu";
 import type { MachineSwitchControl } from "../../state/use-machine-switch";
 import { useSidebarWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
@@ -207,8 +208,9 @@ function useCompactComposerEditor(text: ScaledTextRole, value: string) {
 
 export interface ThreadComposerProps {
   readonly isDraft?: boolean;
-  readonly machine: MachineSwitchControl | null;
-  readonly movingMachine: boolean;
+  readonly handoffLabel?: string | null;
+  readonly machine?: MachineSwitchControl | null;
+  readonly movingMachine?: boolean;
   readonly canOperateThread: boolean;
   readonly placeholder: string;
   readonly contentMaxWidth?: number;
@@ -454,7 +456,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const [previewVideo, setPreviewVideo] = useState<VideoPreviewSource | null>(null);
   const composerOwnerKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
   const composerDraftKey = props.draftKey ?? composerOwnerKey;
-  const { text: draftMessage, attachments: draftAttachments } = useComposerDraft(composerDraftKey);
+  const draftAtRender = useComposerDraft(composerDraftKey);
+  const { text: draftMessage, attachments: draftAttachments } = draftAtRender;
+  const targetLabel = isHandoffDraft(draftAtRender) ? props.handoffLabel : null;
   const queuedEdit = props.queuedEdit ?? null;
   const hasContent =
     draftMessage.trim().length > 0 ||
@@ -488,13 +492,16 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     canSteer: props.canSteerActiveTurn,
     followUpBehavior: props.followUpBehavior,
     deliveryDeferred:
-      (props.machine?.route.kind !== "move" && props.connectionState !== "connected") ||
+      (props.machine?.route.kind !== "move" &&
+        !targetLabel &&
+        props.connectionState !== "connected") ||
       props.queueCount > 0 ||
       attachmentsUploading,
   });
-  const sendLabel = sendPresentation.label;
+  const sendLabel = targetLabel ? "Send to " + targetLabel : sendPresentation.label;
   const currentModelSelection = props.selectedThread.modelSelection;
   const modelUnavailable =
+    !targetLabel &&
     props.connectionState === "connected" &&
     isModelSelectionUnavailable(
       props.serverConfig,
@@ -713,7 +720,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     armAgentAwarenessLiveActivityForLocalWork({
       environmentId: props.environmentId,
       threadTitle: props.selectedThread.title,
-      projectTitle: props.environmentLabel ?? "T3 Code",
+      projectTitle: props.environmentLabel ?? "Screddy",
     });
   };
 
@@ -879,7 +886,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           </Text>
         ) : null}
         {props.machine ? (
-          <MachineMenu control={props.machine} moving={props.movingMachine} />
+          <MachineMenu control={props.machine} moving={props.movingMachine === true} />
+        ) : targetLabel ? (
+          <Text className="px-3 py-2 text-xs text-foreground-muted">
+            {props.isDraft ? "New thread starts on " : "Next message continues on "}
+            {targetLabel}
+            {props.isDraft ? "." : " with the last synced conversation."}
+          </Text>
         ) : null}
         {modelUnavailable ? (
           <Button
@@ -1059,7 +1072,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                         : undefined,
                     )
                   }
-                  submitTitle={sendPresentation.label}
+                  submitTitle={sendLabel}
                   alternateSubmitTitle={
                     sendPresentation.alternate === null
                       ? sendPresentation.label

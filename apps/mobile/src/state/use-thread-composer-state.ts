@@ -1,4 +1,9 @@
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { handoffContext, canHandOffThread, isHandoffDraft } from "./screddy-handoff";
+import type { useScreddyHandoff } from "./use-screddy-handoff";
+import {
+  threadRuntimeIsActive,
+  type EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
 import { gitEnvironment } from "./git";
 import { isPlainText, type MachineMove, prepareMachineMove } from "./machine-move";
 import type { useThreadMachine } from "./use-machine-switch";
@@ -8,7 +13,6 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { readEnvironmentScope } from "./session";
 import { useAtomValue } from "@effect/atom-react";
 import { shouldCompactBeforeSend } from "@t3tools/client-runtime/state/context-window";
-import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import { resolveActiveThreadRun } from "@t3tools/client-runtime/state/thread-workflows";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { resolvePendingHandoff } from "@t3tools/client-runtime/handoff";
@@ -33,7 +37,7 @@ import {
   type ModelSelection,
   type RuntimeMode,
   type ScopedThreadRef,
-  type ThreadId,
+  ThreadId,
 } from "@t3tools/contracts";
 
 import {
@@ -184,6 +188,11 @@ export function useThreadDraftForThread(input: {
 }
 
 export function useThreadComposerState(input: {
+  readonly handoff?: Pick<
+    NonNullable<ReturnType<typeof useScreddyHandoff>>,
+    "target" | "check" | "resumeId" | "label"
+  > | null;
+  readonly onHandoff?: (destination: ScopedThreadRef) => void;
   /** Forks the thread into a side chat that gets `prompt`; resolves false when it did not start. */
   readonly startSideChat: (
     source: ScopedThreadRef,
@@ -217,6 +226,7 @@ export function useThreadComposerState(input: {
   const [isSavingQueuedEdit, setIsSavingQueuedEdit] = useState(false);
   const savingQueuedEditRef = useRef(false);
   const startingSideChatRef = useRef(false);
+  const handingOff = useRef(false);
   const takeOverWork = useAtomCommand(gitEnvironment.takeOverWork, {
     label: "move thread to another machine",
     reportFailure: false,
@@ -408,6 +418,19 @@ export function useThreadComposerState(input: {
     : null;
 
   const activeThreadBusy = threadRuntimeIsActive(selectedThreadRuntime);
+  const handoff =
+    selectedThreadShell &&
+    !selectedThreadCreation &&
+    !activeThreadBusy &&
+    !runlessWorkActive &&
+    !isCompacting &&
+    !queueHeld &&
+    !resumableRunId &&
+    selectedThreadQueueCount === 0 &&
+    !queuedRunEdit &&
+    canHandOffThread(selectedThreadShell)
+      ? input.handoff
+      : null;
   const interruptibleRunId = threadRuntimeHasInterruptibleRun(selectedThreadRuntime)
     ? (selectedThreadRuntime?.activeRunId ?? null)
     : null;
@@ -748,6 +771,91 @@ export function useThreadComposerState(input: {
       return null;
     }
 
+    // Sending is the ownership boundary. Connectivity changes by themselves must never
+    // launch another run or replay a message already in the original outbox.
+    if (
+      handoff &&
+      input.onHandoff &&
+      !beforeDispatch &&
+      !followUpOverride &&
+      !isFreshSessionPending(threadKey) &&
+      isHandoffDraft(draft)
+    ) {
+      if (handingOff.current) return null;
+      const problem = handoff.check(modelSelection);
+      if (problem) {
+        Dialog.alert("Handoff unavailable", problem);
+        return null;
+      }
+      const message = handoffContext(
+        selectedThreadMessages ?? [],
+        thread.branch ?? null,
+        thread.modelSelection.model,
+        text,
+      );
+      if (!message) {
+        Dialog.alert(
+          "History unavailable",
+          "Keep this draft and reconnect the original machine to sync its history, or shorten the message.",
+        );
+        return null;
+      }
+      const { target } = handoff;
+      const resumeId = handoff.resumeId;
+      if (
+        resumeId &&
+        queuedMessagesByThreadKey[scopedThreadKey(target.environmentId, resumeId)]?.length
+      ) {
+        Dialog.alert(
+          "Handoff waiting",
+          "The other thread has messages waiting to send. Your draft is still here.",
+        );
+        return null;
+      }
+      const destination = {
+        environmentId: target.environmentId,
+        threadId: resumeId ?? ThreadId.make(uuidv4()),
+      };
+      const metadata = makeQueuedMessageMetadata();
+      handingOff.current = true;
+      const queued = await settlePromise(() =>
+        enqueueThreadOutboxMessage({
+          ...destination,
+          commandId: CommandId.make(metadata.commandId),
+          messageId: MessageId.make(metadata.messageId),
+          createdAt: metadata.createdAt,
+          text: message,
+          attachments: [],
+          modelSelection,
+          runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
+          interactionMode: thread.interactionMode,
+          ...(resumeId
+            ? {}
+            : {
+                creation: {
+                  projectId: target.id,
+                  projectTitle: target.title,
+                  projectCwd: target.workspaceRoot,
+                  workspaceMode: "local",
+                  branch: thread.branch ?? null,
+                  worktreePath: null,
+                },
+              }),
+        }),
+      );
+      handingOff.current = false;
+      if (AsyncResult.isFailure(queued)) {
+        Dialog.alert("Could not save handoff", "Your draft is still here. Try again.");
+        return null;
+      }
+      const current = getComposerDraftSnapshot(threadKey);
+      if (current.text === draft.text && !current.context && !current.attachments.length) {
+        clearComposerDraftContent(threadKey);
+      }
+      input.onHandoff(destination);
+      return null;
+    }
+
     if (modelUnavailable) {
       alertModelUnavailable();
       return null;
@@ -964,6 +1072,7 @@ export function useThreadComposerState(input: {
   };
 
   return {
+    handoffLabel: handoff?.label ?? null,
     isMoving,
     feedbackSubmissions,
     dismissFeedback,

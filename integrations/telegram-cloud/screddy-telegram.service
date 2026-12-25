@@ -1,0 +1,33 @@
+[Unit]
+Description=Screddy IDE personal Telegram bridge for SRC
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/credstore.encrypted/screddy-telegram
+ConditionPathExists=/var/lib/screddy-telegram/state.json
+
+[Service]
+User=screddy
+Group=screddy
+WorkingDirectory=/opt/screddy-telegram
+StateDirectory=screddy-telegram
+StateDirectoryMode=0700
+UMask=0077
+LoadCredentialEncrypted=screddy-telegram:/etc/credstore.encrypted/screddy-telegram
+ExecStart=/usr/bin/flock -n /var/lib/screddy-telegram/poll.lock /usr/bin/node integrations/telegram-cloud/service.mjs serve
+Restart=on-failure
+RestartSec=30
+RestartPreventExitStatus=78
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+# The T3 CLI opens and revokes its short-lived session in the running server's home.
+ReadWritePaths=/home/screddy/.t3/userdata
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

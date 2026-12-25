@@ -1,3 +1,7 @@
+import { useAtomValue } from "@effect/atom-react";
+import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
+import { personalAccountHash } from "../../state/screddy-handoff-pair";
+import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { uuidv4 } from "../../lib/uuid";
 import { ThreadUndoNotice } from "./ThreadUndoNotice";
 import { use } from "react";
@@ -52,6 +56,14 @@ export function HomeRouteScreen() {
   const { environments: workspaceEnvironments, state: catalogState } = useWorkspaceState();
   const { savedConnectionsById } = useSavedRemoteConnections();
   const navigation = useNavigation();
+  const session = useAtomValue(managedRelaySessionAtom);
+  const showPersonalSignIn = Boolean(
+    personalAccountHash &&
+    hasCloudPublicConfig() &&
+    !session &&
+    !catalogState.hasConnections &&
+    !catalogState.isLoadingConnections,
+  );
   const selectTab = useSelectWorkspaceTab();
   const workspace = useWorkspaceTabs();
   const [localSearchQuery, setLocalSearchQuery] = useState("");
@@ -168,7 +180,7 @@ export function HomeRouteScreen() {
     <AndroidHomeFabLayout onStartNewTask={startNewTask}>
       <>
         <WorkspaceListHeader
-          accessibilityLabel="T3 Code, Threads"
+          accessibilityLabel="Screddy, Threads"
           onOpenEnvironments={() => openSettings(navigation, "SettingsEnvironments")}
           search={{
             value: searchQuery,
@@ -190,6 +202,9 @@ export function HomeRouteScreen() {
         />
 
         <HomeScreen
+          onPersonalSignIn={
+            showPersonalSignIn ? () => navigation.navigate("SettingsAuth") : undefined
+          }
           catalogState={catalogState}
           environments={environments}
           onAddConnection={() => openSettings(navigation, "SettingsEnvironmentNew")}

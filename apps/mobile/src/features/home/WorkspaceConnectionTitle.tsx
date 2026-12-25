@@ -1,6 +1,7 @@
 import { createContext, use, useEffect, useState, type ReactNode } from "react";
 import { Animated, Platform, Pressable, View } from "react-native";
 
+import { DashboardTitle } from "../usage/DashboardTitle";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -105,12 +106,13 @@ export function WorkspaceConnectionTitle(props: {
   const { scale } = useAndroidControlSizing();
 
   if (status === null) {
+    const brand = size === "navbar" ? <DashboardTitle fallback={props.brand} /> : props.brand;
     return props.grow ? (
       <View style={{ alignItems: "center", flex: 1, flexDirection: "row", minWidth: 0 }}>
-        {props.brand}
+        {brand}
       </View>
     ) : (
-      <>{props.brand}</>
+      <>{brand}</>
     );
   }
 

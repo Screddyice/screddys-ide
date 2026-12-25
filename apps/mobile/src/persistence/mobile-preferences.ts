@@ -88,6 +88,21 @@ const ThreadProject = Schema.Struct({
   projectId: Schema.NonEmptyString,
 });
 const isThreadProject = Schema.is(ThreadProject);
+const HandoffPair = Schema.Struct({
+  mac: Schema.optional(EnvironmentId),
+  src: Schema.optional(EnvironmentId),
+});
+const isHandoffPair = Schema.is(HandoffPair);
+const HandoffReturns = Schema.Array(
+  Schema.Struct({
+    fromEnvironmentId: EnvironmentId,
+    fromThreadId: ThreadId,
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    updatedAt: Schema.String,
+  }),
+);
+const isHandoffReturns = Schema.is(HandoffReturns);
 const ThreadRef = { environmentId: EnvironmentId, threadId: ThreadId };
 const MachineSwitch = Schema.Struct({
   mac: Schema.optional(EnvironmentId),
@@ -124,6 +139,8 @@ export interface Preferences {
   readonly hiddenNavigationTabs?: readonly string[];
   readonly pullRequestHideTestFiles?: boolean;
   readonly pullRequestMergeMethod?: PullRequestMergeMethod;
+  readonly handoffReturns?: typeof HandoffReturns.Type;
+  readonly handoffPair?: typeof HandoffPair.Type;
   readonly liveActivitiesEnabled?: boolean;
   readonly themeId?: MobileThemeId;
   readonly lightThemeId?: MobileThemeId;
@@ -211,6 +228,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     hiddenNavigationTabs?: readonly string[];
     pullRequestHideTestFiles?: boolean;
     pullRequestMergeMethod?: PullRequestMergeMethod;
+    handoffReturns?: typeof HandoffReturns.Type;
+    handoffPair?: typeof HandoffPair.Type;
     liveActivitiesEnabled?: boolean;
     themeId?: MobileThemeId;
     lightThemeId?: MobileThemeId;
@@ -270,6 +289,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.pullRequestMergeMethod = parsed.pullRequestMergeMethod;
   }
 
+  if (isHandoffReturns(parsed.handoffReturns))
+    preferences.handoffReturns = parsed.handoffReturns.slice(0, 100);
+  if (isHandoffPair(parsed.handoffPair)) preferences.handoffPair = parsed.handoffPair;
   if (typeof parsed.liveActivitiesEnabled === "boolean") {
     preferences.liveActivitiesEnabled = parsed.liveActivitiesEnabled;
   }

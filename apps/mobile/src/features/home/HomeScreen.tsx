@@ -114,6 +114,7 @@ interface HomeScreenProps {
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
   readonly onProjectChange: (projectKey: string | null) => void;
   readonly onAddConnection: () => void;
+  readonly onPersonalSignIn?: (() => void) | undefined;
   readonly onOpenSettings: () => void;
   readonly onStartNewTask: () => void;
   readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
@@ -681,10 +682,19 @@ export function HomeScreen(props: HomeScreenProps) {
       ? null
       : (props.savedConnectionsById[props.selectedEnvironmentId]?.environmentLabel ??
         "this environment");
-  const emptyState = deriveEmptyState({
-    catalogState: props.catalogState,
-    projectCount: props.projects.length,
-  });
+  const connectionAction = props.onPersonalSignIn ?? props.onAddConnection;
+  const connectionLabel = props.onPersonalSignIn ? "Sign in to T3 Connect" : "Add environment";
+  const emptyState = props.onPersonalSignIn
+    ? {
+        title: "Set up Screddy’s IDE",
+        detail:
+          "Sign in with your personal account to connect your Mac and SRC. Screddy uses your Mac whenever it’s available.",
+        loading: false,
+      }
+    : deriveEmptyState({
+        catalogState: props.catalogState,
+        projectCount: props.projects.length,
+      });
 
   if (!hasAnyThreads) {
     return (
@@ -707,20 +717,16 @@ export function HomeScreen(props: HomeScreenProps) {
               <EmptyState
                 title={emptyState.title}
                 detail={emptyState.detail}
-                actionLabel={
-                  !props.catalogState.hasReadyEnvironment ? "Add environment" : undefined
-                }
-                onAction={
-                  !props.catalogState.hasReadyEnvironment ? props.onAddConnection : undefined
-                }
+                actionLabel={!props.catalogState.hasReadyEnvironment ? connectionLabel : undefined}
+                onAction={!props.catalogState.hasReadyEnvironment ? connectionAction : undefined}
                 action={
                   Platform.OS === "android" && !props.catalogState.hasReadyEnvironment ? (
                     <FloatingActionButton
-                      label="Add environment"
+                      label={connectionLabel}
                       icon="plus"
                       variant="extended"
                       tone="primary"
-                      onPress={props.onAddConnection}
+                      onPress={connectionAction}
                     />
                   ) : undefined
                 }

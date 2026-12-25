@@ -1,3 +1,4 @@
+import { completionState, useMissionControlCompletions } from "./missionControlCompletions";
 import type { MissionControlItem } from "@t3tools/contracts";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
@@ -131,8 +132,11 @@ export function MissionControlDueBanner() {
     };
   }, [enabled]);
 
+  const completed = useMissionControlCompletions();
   const shown = dueItems(items, today).filter(
-    (item) => !dismissed.has(dueDismissKey(item.id, item.due)),
+    (item) =>
+      completionState(completed, item) !== "completed" &&
+      !dismissed.has(dueDismissKey(item.id, item.due)),
   );
   const count = shown.length;
   const round = useCardRounds(

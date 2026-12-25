@@ -4,6 +4,7 @@ import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
 import { createEnvironmentSubscriptionAtomFamily } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthFilesystemReadScope,
+  DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProjectId,
   type VcsListRefsResult,
@@ -20,6 +21,7 @@ import type { ComposerDraft } from "../../state/use-composer-drafts";
 
 const mocks = vi.hoisted(() => ({
   projects: vi.fn(),
+  handoff: vi.fn(),
   status: vi.fn(),
   refs: vi.fn(),
   readFile: vi.fn(),
@@ -42,6 +44,7 @@ vi.mock("../../state/atom-registry", () => ({
       mocks.registry().set(atom, value),
   },
 }));
+vi.mock("../../state/use-screddy-handoff", () => ({ useScreddyHandoff: mocks.handoff }));
 vi.mock("../../state/entities", () => ({
   useProjects: mocks.projects,
   useThreadShells: () => [],
@@ -129,6 +132,7 @@ function setup() {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.useFakeTimers();
   vi.clearAllMocks();
+  mocks.handoff.mockReturnValue(null);
   const registry = AtomRegistry.make();
   mocks.registry.mockReturnValue(registry);
   const projects = [project("one", "a"), project("one", "b"), project("two", "b")];
@@ -364,6 +368,53 @@ it("uses cached repository capability and branch defaults while offline", async 
   await screen.render(true);
   expect(screen.current.draftKey).toBe(draftKey);
   expect(screen.current.selectedBranchName).toBe("main");
+});
+
+it("offers the destination model for a new offline task and preserves the default worktree", async () => {
+  using screen = setup();
+  screen.offline();
+  const target = screen.projects[2]!;
+  const check = vi.fn(() => null);
+  mocks.handoff.mockReturnValue({
+    target,
+    label: "SRC",
+    check,
+    config: {
+      settings: DEFAULT_SERVER_SETTINGS,
+      providers: [
+        {
+          instanceId: "claudeAgent",
+          driver: "claudeAgent",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          models: [{ slug: "sonnet", name: "Sonnet", capabilities: null }],
+        },
+      ],
+    },
+  });
+  await screen.render(true);
+  act(() => screen.current.setPrompt("Continue here"));
+  expect(screen.current.selectedModel?.model).toBe("sonnet");
+  const metadata = {
+    commandId: "command",
+    messageId: "msg",
+    threadId: "new",
+    createdAt: "2026-12-14T00:00:00Z",
+  };
+  expect(screen.current.buildPendingTaskMessage(metadata)).toMatchObject({
+    environmentId: target.environmentId,
+    creation: {
+      projectId: target.id,
+      projectCwd: target.workspaceRoot,
+      workspaceMode: "worktree",
+      branch: "main",
+    },
+    modelSelection: { model: "sonnet" },
+  });
+  expect(check).toHaveBeenCalledOnce();
+  act(() => screen.current.setPrompt("/clear"));
+  expect(screen.current.handoff).toBeNull();
 });
 
 it("starts a new thread on the reachable machine until the user picks one", async () => {

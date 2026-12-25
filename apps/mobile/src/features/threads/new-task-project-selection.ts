@@ -153,6 +153,7 @@ export function newTaskDestination(options: {
   readonly useLastProject: boolean | undefined;
   readonly currentProject: ProjectRef | undefined;
   readonly lastProject: ProjectRef | undefined;
+  readonly personalHosts?: ReadonlyArray<EnvironmentId>;
 }) {
   const find = (ref: ProjectRef | undefined) =>
     ref &&
@@ -160,11 +161,28 @@ export function newTaskDestination(options: {
       (project) => project.environmentId === ref.environmentId && project.id === ref.projectId,
     );
   // A remembered project that was archived since opens the picker; the current one still wins.
+  const firstPersonalProject = () => {
+    if (options.currentProject || options.lastProject) return undefined;
+    for (const host of options.personalHosts ?? []) {
+      const matches = options.projects.filter(
+        (project) =>
+          project.environmentId === host &&
+          !project.archivedAt &&
+          !project.isScratch &&
+          project.repositoryIdentity?.canonicalKey.toLowerCase() ===
+            "github.com/screddyice/screddys-ide",
+      );
+      if (matches.length > 0) return matches.length === 1 ? matches[0] : undefined;
+    }
+    return undefined;
+  };
   const last = find(options.lastProject);
   const project =
     options.useLastProject === false
       ? undefined
-      : (find(options.currentProject) ?? (last?.archivedAt == null ? last : undefined));
+      : (find(options.currentProject) ??
+        (last?.archivedAt == null ? last : undefined) ??
+        firstPersonalProject());
   return project
     ? {
         draft: {
