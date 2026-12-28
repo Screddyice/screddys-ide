@@ -546,27 +546,31 @@ export function createNewThreadHandler(router: AnyRouter) {
         racedDraft.draftId !== storedDraftThread?.draftId &&
         readThreadShell(scopeThreadRef(racedDraft.environmentId, racedDraft.threadId)) === null
       ) {
-        if (
-          options?.transferFrom &&
-          composerDraftHasUserContent(getComposerDraft(racedDraft.draftId))
-        )
-          return null;
-        const reused = reuseModel(racedDraft.draftId, racedDraft.environmentId);
-        if (reused === null) return null;
-        setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, racedDraft.draftId, {
-          threadId: racedDraft.threadId,
-          createdAt: racedDraft.createdAt,
-          runtimeMode: racedDraft.runtimeMode,
-          interactionMode: racedDraft.interactionMode,
-          ...pickExplicitWorkspaceOptions(options),
-        });
-        const pick = reused ?? destinationModel;
-        if (pick)
-          setModelSelection(racedDraft.draftId, pick, {
-            replaceOptions: true,
-            explicit: Boolean(reused && !options?.transferFrom),
+        const composer = getComposerDraft(racedDraft.draftId);
+        const hasContent = composerDraftHasUserContent(composer);
+        const onDestination = racedDraft.environmentId === projectRef.environmentId;
+        // A newer draft owns its edits. Never relocate it or replace its selection
+        // with a default computed before the project file arrived.
+        if (hasContent && (options?.transferFrom || !onDestination)) return null;
+        if (!hasContent) {
+          const reused = reuseModel(racedDraft.draftId, racedDraft.environmentId);
+          if (reused === null) return null;
+          setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, racedDraft.draftId, {
+            threadId: racedDraft.threadId,
+            createdAt: racedDraft.createdAt,
+            runtimeMode: racedDraft.runtimeMode,
+            interactionMode: racedDraft.interactionMode,
+            ...pickExplicitWorkspaceOptions(options),
           });
-        seedPrompt(racedDraft.draftId);
+          const keepPick = onDestination && hasExplicitComposerModelSelection(composer);
+          const pick = reused ?? (keepPick ? null : destinationModel);
+          if (pick)
+            setModelSelection(racedDraft.draftId, pick, {
+              replaceOptions: true,
+              explicit: Boolean(reused && !options?.transferFrom),
+            });
+          seedPrompt(racedDraft.draftId);
+        }
         await router.navigate({
           to: "/draft/$draftId",
           params: { draftId: racedDraft.draftId },

@@ -46,6 +46,7 @@ const testState = vi.hoisted(() => {
         ? null
         : {
             logicalProjectKey: "remote-project",
+            environmentId: "environment-primary",
             promotedTo: null,
             threadId: "thread-open",
             createdAt: "2026-01-01T00:00:00.000Z",
@@ -533,7 +534,7 @@ it("leaves an open draft untouched when no destination model is ready", async ()
   testState.reset(null);
   testState.openEmptyDraft("explicit-draft");
   const { resolveMachineModel } = await import("../providerInstances");
-  vi.mocked(resolveMachineModel).mockReturnValueOnce(null);
+  vi.mocked(resolveMachineModel).mockReturnValueOnce(null).mockReturnValueOnce(null);
   await expect(
     useNewThreadHandler()(
       { environmentId: "environment-ssh", projectId: "project-remote" } as never,
@@ -542,3 +543,29 @@ it("leaves an open draft untouched when no destination model is ready", async ()
   ).resolves.toBeNull();
   expect(testState.draftStore.setLogicalProjectDraftThreadId).not.toHaveBeenCalled();
 });
+
+it.each([false, true])(
+  "keeps the newer destination choice while loading settings (text %s)",
+  async (withText) => {
+    testState.reset(null, { envMode: null, startFromOrigin: false });
+    testState.openEmptyDraft("source");
+    testState.giveUserText("source");
+    testState.draftStore.getDraftSessionByLogicalProjectKey
+      .mockReturnValueOnce(null)
+      .mockReturnValueOnce({
+        draftId: "explicit-draft",
+        environmentId: "environment-ssh",
+        threadId: "newer",
+        promotedTo: null,
+      });
+    const pending = useNewThreadHandler()({
+      environmentId: "environment-ssh",
+      projectId: "project-remote",
+    } as never);
+    if (withText) testState.giveUserText("explicit-draft");
+    testState.completeProjectFileRead(null);
+    expect((await pending)?.draftId).toBe("explicit-draft");
+    expect(testState.draftStore.setModelSelection).not.toHaveBeenCalled();
+    expect(testState.draftStore.setPrompt).not.toHaveBeenCalled();
+  },
+);
