@@ -30,7 +30,16 @@ const testState = vi.hoisted(() => {
     }),
   };
   const draftStore = {
-    getComposerDraft: vi.fn((draftId: string) => ({ draftId })),
+    getComposerDraft: vi.fn((draftId: string) => ({
+      draftId,
+      ...(draftId === "explicit-draft"
+        ? {
+            activeProvider: "mac",
+            modelSelectionExplicit: true,
+            modelSelectionByProvider: { mac: { instanceId: "mac", model: "chosen" } },
+          }
+        : {}),
+    })),
     getDraftSessionByLogicalProjectKey: vi.fn(() => storedDraft),
     getDraftSession: vi.fn(() =>
       openDraftRoute === null
@@ -202,12 +211,15 @@ vi.mock("../composerDraftStore", () => {
 });
 vi.mock("../lib/chatThreadActions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/chatThreadActions")>()),
-  hasExplicitComposerModelSelection: () => false,
+
   resolveNewThreadModelSelectionOverride: () => null,
 }));
 vi.mock("../providerInstances", () => ({
   resolveDefaultProviderModelSelection: () => null,
-  resolveMachineModel: () => ({ instanceId: "codex", model: "hosted" }),
+  resolveMachineModel: (...args: unknown[]) => ({
+    instanceId: "codex",
+    model: (args[4] as { model?: string } | null)?.model ?? "hosted",
+  }),
 }));
 vi.mock("../lib/t3ProjectFileDefaults", () => ({
   readT3ProjectFile: () => testState.projectFileRead,
@@ -481,4 +493,23 @@ describe("default project selection", () => {
       ),
     ).toEqual({ environmentId: "first", projectId: "project" });
   });
+});
+
+it("maps an explicit choice on the reused draft instead of taking the other machine default", async () => {
+  testState.reset({
+    draftId: "explicit-draft",
+    threadId: "thread-existing",
+    environmentId: "environment-primary",
+    promotedTo: null,
+  });
+  testState.openEmptyDraft("explicit-draft");
+  await useNewThreadHandler()(
+    { environmentId: "environment-ssh", projectId: "project-remote" } as never,
+    { envMode: "local" },
+  );
+  expect(testState.draftStore.setModelSelection).toHaveBeenCalledWith(
+    "explicit-draft",
+    { instanceId: "codex", model: "chosen" },
+    expect.objectContaining({ explicit: true }),
+  );
 });
