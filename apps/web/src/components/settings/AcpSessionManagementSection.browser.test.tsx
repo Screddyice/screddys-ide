@@ -281,9 +281,21 @@ it.each([true, false])(
       value: { sessions: [session], nextCursor: "page-2" },
     });
     await using screen = await renderSection({ canList, projects: [project, second] });
-    await screen.getByRole("combobox").click();
-    if (canList) await userEvent.keyboard("{ArrowDown}{Enter}");
-    else await screen.getByRole("option", { name: "Second", exact: true }).click();
+    const picker = screen.getByRole("combobox");
+    const secondOption = screen.getByRole("option", { name: "Second", exact: true });
+    if (canList) {
+      // Open with the keyboard so a hovering pointer cannot select the first row.
+      picker.element().focus();
+      await userEvent.keyboard("{Enter}");
+      await expect.element(secondOption).toBeVisible();
+      await userEvent.keyboard("{End}");
+      await expect.element(secondOption).toHaveAttribute("data-highlighted");
+      await userEvent.keyboard("{Enter}");
+    } else {
+      await picker.click();
+      await secondOption.click();
+    }
+    await expect.element(picker).toHaveTextContent("Second");
     await expect
       .element(
         screen.getByRole("combobox", {

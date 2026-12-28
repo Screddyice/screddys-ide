@@ -4,12 +4,12 @@ Helpers so Screddy's IDE can enter the Mac administrator password when a prompt 
 
 **No secret values belong in this folder, in git, or in logs.** Passwords live in the login Keychain as generic passwords:
 
-| Key                    | Keychain service                   | Account   |
-| ---------------------- | ---------------------------------- | --------- |
-| `admin-password`       | `screddys-ide.admin-password`      | `screddy` |
-| `1password-password`   | `screddys-ide.1password-password`  | `screddy` |
-| `bitwarden-password`   | `screddys-ide.bitwarden-password`  | `screddy` |
-| `bitwarden-client-id`  | `screddys-ide.bitwarden-client-id` | `screddy` |
+| Key                       | Keychain service                       | Account   |
+| ------------------------- | -------------------------------------- | --------- |
+| `admin-password`          | `screddys-ide.admin-password`          | `screddy` |
+| `1password-password`      | `screddys-ide.1password-password`      | `screddy` |
+| `bitwarden-password`      | `screddys-ide.bitwarden-password`      | `screddy` |
+| `bitwarden-client-id`     | `screddys-ide.bitwarden-client-id`     | `screddy` |
 | `bitwarden-client-secret` | `screddys-ide.bitwarden-client-secret` | `screddy` |
 
 ## Install
@@ -42,8 +42,6 @@ The first use may show a Keychain dialog. Choose **Always Allow** for the helper
 Prefer the official `op` CLI with 1Password 8's desktop-app integration (Settings → Developer → Integrate with 1Password CLI). If the CLI is not signed in, `get-login` explains what is missing. `op signin` without app integration also needs the account Secret Key; the Keychain entry is the account password only.
 
 Passkeys cannot be exported by the CLI. Once the 1Password app is unlocked, its browser extension or the app itself should handle passkey prompts.
-
-
 
 ## Bitwarden CLI
 

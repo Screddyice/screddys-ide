@@ -267,7 +267,9 @@ it("lists every connector on the Connections page with its state, and sets them 
   await expect.element(list.getByText("Feeding context", { exact: true })).toBeVisible();
   await expect.element(list.getByText("Not answering")).toBeVisible();
   await expect.element(list.getByText("Reconnect it in Composio.", { exact: false })).toBeVisible();
-  await expect.element(list.getByText("Not set up")).toBeVisible();
+  await expect
+    .element(list.getByRole("listitem").filter({ hasText: "Linear" }).getByText("Not set up"))
+    .toBeVisible();
   await expect.element(list.getByText("Add your Composio Linear connection.")).toBeVisible();
 
   await list.getByRole("button", { name: "Check again" }).click();
@@ -361,7 +363,14 @@ it("sits on one of the Team Nebula covers in both themes, and lets it show throu
         );
         expect(alpha(card.backgroundColor)).toBeLessThan(1);
         expect(card.backdropFilter).toContain("blur");
-        expect(card.backgroundColor.startsWith("rgba(255, 255, 255")).toBe(!dark);
+        if (dark) {
+          expect(card.backgroundColor).toBe("rgba(38, 42, 50, 0.7)");
+          expect(card.backgroundImage).toBe("none");
+        } else {
+          expect(card.backgroundImage).toContain("linear-gradient(");
+          expect(card.backgroundImage).toContain("rgba(255, 255, 255, 0.86)");
+          expect(card.backgroundImage).toContain("rgba(255, 255, 255, 0.7)");
+        }
         // Secondary text on glass is stronger than on a solid page, to hold 4.5:1 over any cover.
         const muted = document.querySelector(
           '[data-slot="sidebar-inset"] .text-muted-foreground:not([data-slot="toggle"])',
@@ -383,7 +392,7 @@ it("sits on one of the Team Nebula covers in both themes, and lets it show throu
       }
       // The map sits in clear glass: a faint tint and a blur, never a dark fill.
       const map = screen.getByRole("region", { name: "Your context" }).element();
-      expect(getComputedStyle(map).backgroundImage).toBe("none");
+      expect(getComputedStyle(map).backgroundImage).toContain("rgba(255, 255, 255, 0.22)");
       expect(alpha(getComputedStyle(map).backgroundColor)).toBeLessThan(0.3);
       expect(getComputedStyle(map).backdropFilter).toContain("blur");
       // The map's action wears the theme's action colour, like New thread. Dark theme's is a
