@@ -3121,11 +3121,19 @@ export default function ChatView(props: ChatViewProps) {
   });
   const takeoverTarget =
     canContinueOnMachine && !composerHasNonPromptContent && !resumableRunId && activeThread
-      ? offlineTakeoverTarget(
+      ? (offlineTakeoverTarget(
           activeThread.environmentId,
           logicalProjectEnvironments,
           destinationReady,
-        )
+        ) ??
+        offlineTakeoverTarget(
+          activeThread.environmentId,
+          logicalProjectEnvironments,
+          (id) => environmentById.get(id)?.connection.phase === "connected",
+        ) ??
+        offlineTakeoverTarget(activeThread.environmentId, logicalProjectEnvironments, (id) =>
+          environmentById.has(id),
+        ))
       : null;
   const hadSession = useAtomValue(
     environmentCatalog.sessionGenerationAtom(environmentId),
@@ -3140,13 +3148,7 @@ export default function ChatView(props: ChatViewProps) {
       ? takeoverTarget
       : null;
   const onOfflineSend = async (message: string) => {
-    if (
-      !takeoverTarget ||
-      !machineCanRunThreads(takeoverTarget.environmentId) ||
-      !activeThread ||
-      transferring.current
-    )
-      return "unavailable" as const;
+    if (!takeoverTarget || !activeThread || transferring.current) return "unavailable" as const;
     return runMachineTransfer(
       transferring,
       {

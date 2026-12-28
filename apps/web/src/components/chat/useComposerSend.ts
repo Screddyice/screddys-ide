@@ -452,10 +452,12 @@ export function useComposerSend(input: ComposerSendInput) {
       // A replacement socket may still be opening; give it the chance to answer first.
       if (readEnvironmentPresentation(environmentId)?.connection.phase === "connecting") {
         pendingTransfer.current.add(routeThreadKey);
+        sendInFlightRef.current = true;
         const answered = await machineAnswers(environmentId);
+        sendInFlightRef.current = false;
         pendingTransfer.current.delete(routeThreadKey);
         if (currentRouteThreadKeyRef.current !== routeThreadKey) return;
-        if (promptRef.current !== promptAtSend || sendInFlightRef.current) return;
+        if (promptRef.current !== promptAtSend) return;
         reconnected = answered;
         if (
           reconnected &&

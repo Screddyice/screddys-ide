@@ -32,6 +32,9 @@ import {
 import { createEnvironmentSessionAtoms } from "./session.ts";
 
 const PROBE_GRACE = "2 seconds";
+// A remote socket can stall for a few seconds and still be alive, so a silent probe waits
+// this long for an answer or a frame before the socket is given up.
+const PROBE_PATIENCE = "8 seconds";
 const REPLACEMENT_TIMEOUT = "10 seconds";
 const RECONNECT_TIMEOUT = "10 seconds";
 const SESSION_GRANTS_TIMEOUT = "6 seconds";
@@ -90,12 +93,6 @@ export const confirmEnvironmentReachable = Effect.fn(
     Effect.map((now) => Option.exists(now, (value) => value === session)),
   );
   const receivedFrame = session.inboundFrames.pipe(Effect.map((frames) => frames !== framesBefore));
-  // A busy host can be slow to answer the probe while its socket still delivers.
-  if (Option.isNone(answered) && (yield* sameSession) && (yield* receivedFrame)) return true;
-  if (yield* sameSession) yield* supervisor.retryNow;
-  const replaced = firstState(supervisor, (state) => state !== start).pipe(
-    Effect.andThen(reconnectEnvironment(REPLACEMENT_TIMEOUT)),
-  );
   const lateAnswer = Fiber.join(probe).pipe(
     Effect.flatMap((ok) => (ok ? Effect.succeed(true) : Effect.never)),
   );
@@ -105,7 +102,28 @@ export const confirmEnvironmentReachable = Effect.fn(
     Effect.andThen(sameSession),
     Effect.flatMap((same) => (same ? Effect.succeed(true) : Effect.never)),
   );
-  const outcome = yield* Effect.raceAllFirst([lateAnswer, lateFrame, replaced]).pipe(
+  const sessionLost = firstState(
+    supervisor,
+    (state) => state !== start && state.phase !== "connected",
+  );
+  if (Option.isNone(answered)) {
+    // Asking the supervisor to retry would hold a slow host to its 3 second health check.
+    const patient = yield* Effect.raceAllFirst([
+      lateAnswer,
+      lateFrame,
+      sessionLost.pipe(Effect.as(false)),
+    ]).pipe(Effect.timeoutOption(PROBE_PATIENCE));
+    if (Option.isSome(patient)) return patient.value;
+  }
+  if (!(yield* sameSession)) return yield* reconnectEnvironment(REPLACEMENT_TIMEOUT);
+  yield* supervisor.retryNow;
+  const replaced = sessionLost.pipe(Effect.andThen(reconnectEnvironment(REPLACEMENT_TIMEOUT)));
+  // The supervisor keeps a socket whose own health check answers, and then nothing changes.
+  const kept = Effect.sleep("4 seconds").pipe(
+    Effect.andThen(sameSession),
+    Effect.flatMap((same) => (same ? Effect.succeed(true) : Effect.never)),
+  );
+  const outcome = yield* Effect.raceAllFirst([lateAnswer, lateFrame, kept, replaced]).pipe(
     Effect.timeoutOption(REPLACEMENT_TIMEOUT),
   );
   return Option.getOrElse(outcome, () => false);
@@ -123,18 +141,25 @@ export const awaitThreadGrants = Effect.fn("EnvironmentCatalog.awaitThreadGrants
     sessionGrantsScope(result.value, AuthOrchestrationOperateScope);
   yield* AtomRegistry.mount(registry, sessionAtom);
   const initial = registry.get(sessionAtom);
-  // The atom can still hold the failure of the connection that just came back.
-  const stale = initial._tag === "Failure" ? initial : null;
-  if (stale !== null && !stale.waiting) registry.refresh(sessionAtom);
-  const settled = yield* AtomRegistry.toStream(registry, sessionAtom).pipe(
-    Stream.filter(
-      (result) =>
-        grants(result) || (result !== stale && !AsyncResult.isInitial(result) && !result.waiting),
-    ),
-    Stream.runHead,
-    Effect.timeoutOption(SESSION_GRANTS_TIMEOUT),
-    Effect.map(Option.flatten),
-  );
+  if (grants(initial) && !initial.waiting) {
+    // Current grants are enough; the config check below still waits for this connection.
+  } else {
+    // Anything else may belong to the connection that just ended, including a denial.
+    if (!initial.waiting) registry.refresh(sessionAtom);
+  }
+  const settled =
+    grants(initial) && !initial.waiting
+      ? Option.some(initial)
+      : yield* AtomRegistry.toStream(registry, sessionAtom).pipe(
+          Stream.filter(
+            (result) =>
+              grants(result) ||
+              (result !== initial && !AsyncResult.isInitial(result) && !result.waiting),
+          ),
+          Stream.runHead,
+          Effect.timeoutOption(SESSION_GRANTS_TIMEOUT),
+          Effect.map(Option.flatten),
+        );
   if (!Option.exists(settled, grants)) return false;
   const config = yield* AtomRegistry.toStream(registry, configAtom).pipe(
     Stream.filter((value) => value !== null),

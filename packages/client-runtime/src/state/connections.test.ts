@@ -215,9 +215,30 @@ describe("confirming an environment is reachable", () => {
         .provide(confirmEnvironmentReachable())
         .pipe(Effect.forkChild({ startImmediately: true }));
       frames = 1;
-      yield* TestClock.adjust("2 seconds");
+      yield* TestClock.adjust("3 seconds");
       expect(yield* Fiber.join(result)).toBe(true);
       expect(yield* Queue.size(busy.retries)).toBe(0);
+
+      const slow = yield* makeSupervisor(connected, fakeSession(Effect.sleep("5 seconds")));
+      const slowResult = yield* slow
+        .provide(confirmEnvironmentReachable())
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust("5 seconds");
+      expect(yield* Fiber.join(slowResult)).toBe(true);
+      expect(yield* Queue.size(slow.retries)).toBe(0);
+    }),
+  );
+
+  it.effect("keeps a socket the supervisor's own health check accepts", () =>
+    Effect.gen(function* () {
+      const { retries, provide } = yield* makeSupervisor(connected, fakeSession(Effect.never));
+      const result = yield* provide(confirmEnvironmentReachable()).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* TestClock.adjust("10 seconds");
+      yield* Queue.take(retries);
+      yield* TestClock.adjust("4 seconds");
+      expect(yield* Fiber.join(result)).toBe(true);
     }),
   );
 
@@ -234,7 +255,7 @@ describe("confirming an environment is reachable", () => {
         const result = yield* provide(confirmEnvironmentReachable()).pipe(
           Effect.forkChild({ startImmediately: true }),
         );
-        yield* TestClock.adjust("2 seconds");
+        yield* TestClock.adjust("10 seconds");
         yield* Queue.take(retries);
         yield* SubscriptionRef.set(session, Option.none());
         yield* SubscriptionRef.set(state, connecting);
@@ -280,8 +301,12 @@ describe("waiting for thread grants", () => {
       registry.set(config, {} as ServerConfig);
       expect(yield* Fiber.join(result)).toBe(true);
 
-      registry.set(session, AsyncResult.success(grants(false)));
-      expect(yield* awaitThreadGrants(registry, session, config)).toBe(false);
+      registry.set(session, AsyncResult.waiting(AsyncResult.success(grants(false))));
+      const denied = yield* awaitThreadGrants(registry, session, config).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      registry.set(session, AsyncResult.success(grants(true)));
+      expect(yield* Fiber.join(denied)).toBe(true);
     }).pipe(Effect.scoped),
   );
 });
