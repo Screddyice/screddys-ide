@@ -429,6 +429,7 @@ export function useComposerSend(input: ComposerSendInput) {
       (threadDetailLoading && !offlineText) ||
       readPendingEnvironmentChange() !== null ||
       sendInFlightRef.current ||
+      pendingTransfer.current.has(routeThreadKey) ||
       feedbackUploadsInFlightRef.current.has(routeThreadKey)
     ) {
       notifyDirectAnnotationAttached();
@@ -449,16 +450,29 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     let reconnected = false;
+    // Held until this send claims the composer, including after the machine reconnects,
+    // so a second send cannot dispatch the same prompt while this one is still deciding.
+    let heldReconnect = false;
+    const releaseReconnect = () => {
+      if (!heldReconnect) return;
+      heldReconnect = false;
+      pendingTransfer.current.delete(routeThreadKey);
+    };
     if (offlineText) {
-      if (pendingTransfer.current.has(routeThreadKey)) return;
       // A replacement socket may still be opening; give it the chance to answer first.
       if (readEnvironmentPresentation(environmentId)?.connection.phase === "connecting") {
         pendingTransfer.current.add(routeThreadKey);
+        heldReconnect = true;
         const answered = await machineAnswers(environmentId);
-        pendingTransfer.current.delete(routeThreadKey);
         // A machine switch chosen meanwhile owns the thread now.
-        if (transferring.current || currentRouteThreadKeyRef.current !== routeThreadKey) return;
-        if (promptRef.current !== promptAtSend) return;
+        if (transferring.current || currentRouteThreadKeyRef.current !== routeThreadKey) {
+          releaseReconnect();
+          return;
+        }
+        if (promptRef.current !== promptAtSend) {
+          releaseReconnect();
+          return;
+        }
         reconnected = answered;
         if (
           reconnected &&
@@ -473,6 +487,7 @@ export function useComposerSend(input: ComposerSendInput) {
               description: "Send your message again.",
             }),
           );
+          releaseReconnect();
           return;
         }
       }
@@ -483,7 +498,10 @@ export function useComposerSend(input: ComposerSendInput) {
           takeoverSend,
           promptAtSend,
         );
-        if (result === "failed") return;
+        if (result === "failed") {
+          releaseReconnect();
+          return;
+        }
         if (result === "queued") {
           const here = currentRouteThreadKeyRef.current === routeThreadKey;
           const latest = here
@@ -496,6 +514,7 @@ export function useComposerSend(input: ComposerSendInput) {
               composerRef.current?.resetCursorState();
             }
           }
+          releaseReconnect();
           return;
         }
       }
@@ -512,6 +531,7 @@ export function useComposerSend(input: ComposerSendInput) {
         }),
         id: `chat-send-environment-unavailable:${toastSlot}`,
       });
+      releaseReconnect();
       return;
     }
     const sendCtx = composerRef.current?.getSendContext();
@@ -531,6 +551,7 @@ export function useComposerSend(input: ComposerSendInput) {
           description: sideChatDisabledReason,
         }),
       );
+      releaseReconnect();
       return;
     }
     if (onSideChat && sendCtx && sideChatCommand && sideChatDisabledReason === null) {
@@ -550,6 +571,7 @@ export function useComposerSend(input: ComposerSendInput) {
             description: "Remove the attachments and context, then send it again.",
           }),
         );
+        releaseReconnect();
         return;
       }
       const started = await onSideChat(sideChatCommand.prompt);
@@ -563,18 +585,22 @@ export function useComposerSend(input: ComposerSendInput) {
         setComposerDraftPrompt(composerDraftTarget, "");
         composerRef.current?.resetCursorState();
       }
+      releaseReconnect();
       return;
     }
     if (answeringQuestion) {
       if (directAnnotation) {
         notifyDirectAnnotationAttached();
+        releaseReconnect();
         return;
       }
       onAdvanceActivePendingUserInput();
+      releaseReconnect();
       return;
     }
     if (!sendCtx?.providerAvailable) {
       notifyDirectAnnotationAttached();
+      releaseReconnect();
       return;
     }
     const multipleModelSelections = sendCtx.multipleModelSelections;
@@ -602,6 +628,7 @@ export function useComposerSend(input: ComposerSendInput) {
           });
     if (multipleModelBlock === "server-outdated") {
       setThreadError(activeThread.id, "Update this server before starting multiple models.");
+      releaseReconnect();
       return;
     }
     if (multipleModelBlock === "needs-new-git-thread") {
@@ -613,6 +640,7 @@ export function useComposerSend(input: ComposerSendInput) {
             "Multiple models need a new thread in a Git project. Each gets its own worktree.",
         }),
       );
+      releaseReconnect();
       return;
     }
     const {
@@ -660,6 +688,7 @@ export function useComposerSend(input: ComposerSendInput) {
           description: `This machine's agent can't read "${strandedThread.title}". Remove it, or switch back to ${owner} to send.`,
         }),
       );
+      releaseReconnect();
       return;
     }
     if (queuedRunEdit.isEditing) {
@@ -678,6 +707,7 @@ export function useComposerSend(input: ComposerSendInput) {
         },
         setThreadError,
       );
+      releaseReconnect();
       return;
     }
     const {
@@ -715,6 +745,7 @@ export function useComposerSend(input: ComposerSendInput) {
             description: "Send a message before you submit feedback.",
           }),
         );
+        releaseReconnect();
         return;
       }
       feedbackUploadsInFlightRef.current.add(routeThreadKey);
@@ -750,6 +781,7 @@ export function useComposerSend(input: ComposerSendInput) {
         feedbackUploadsInFlightRef.current.delete(routeThreadKey);
       });
 
+      releaseReconnect();
       return;
     }
     const composerHoldsOnlyText =
@@ -765,6 +797,7 @@ export function useComposerSend(input: ComposerSendInput) {
       promptRef.current = "";
       clearComposerDraftContent(composerDraftTarget);
       composerRef.current?.resetCursorState();
+      releaseReconnect();
       return;
     }
     // Read once: an arm made while this send is in flight belongs to the next message.
@@ -783,6 +816,7 @@ export function useComposerSend(input: ComposerSendInput) {
           }),
         );
       }
+      releaseReconnect();
       return;
     }
     if (!activeProject) {
@@ -793,6 +827,7 @@ export function useComposerSend(input: ComposerSendInput) {
           description: "This draft no longer points to an available project.",
         }),
       );
+      releaseReconnect();
       return;
     }
     const threadIdForSend = activeThread.id;
@@ -839,6 +874,7 @@ export function useComposerSend(input: ComposerSendInput) {
     });
     if (missingWorktreeBaseBranch) {
       setThreadError(threadIdForSend, "Select a base branch before sending in New worktree mode.");
+      releaseReconnect();
       return;
     }
     // Records bind attachments by the id each side knows: the local id for the optimistic
@@ -869,6 +905,7 @@ export function useComposerSend(input: ComposerSendInput) {
       text: messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
     });
     if (composerRef.current?.validateProviderInput(outgoingMessageText) === false) {
+      releaseReconnect();
       return;
     }
 
@@ -895,12 +932,21 @@ export function useComposerSend(input: ComposerSendInput) {
     })) {
       if ("error" in resolved) {
         setThreadError(threadIdForSend, resolved.error);
+        releaseReconnect();
         return;
       }
-      if (composerRef.current?.validateProviderInput(resolved.text) === false) return;
+      if (composerRef.current?.validateProviderInput(resolved.text) === false) {
+        releaseReconnect();
+        return;
+      }
       multipleTargets.push(resolved);
     }
 
+    if (transferring.current) {
+      releaseReconnect();
+      return;
+    }
+    releaseReconnect();
     sendInFlightRef.current = true;
     const sendGeneration = ++composerSendGenerationRef.current;
     const attachmentCapabilitiesBeforeUpload = readLiveAttachmentCapabilities();
@@ -1557,10 +1603,11 @@ async function sendOfflineOnce(
   send: NonNullable<ComposerSendInput["onOfflineSend"]>,
   prompt: string,
 ) {
+  const held = pending.has(key);
   pending.add(key);
   try {
     return await send(prompt);
   } finally {
-    pending.delete(key);
+    if (!held) pending.delete(key);
   }
 }
