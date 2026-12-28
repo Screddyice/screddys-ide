@@ -8,7 +8,7 @@ export const ACTIVE_THROUGHPUT_REFRESH_MS = 2_000;
 export const TOKEN_MONITOR_RATE_MAX_AGE_MS = 15_000;
 /**
  * Token Monitor reports idle whenever no output arrived in the last few seconds, which happens
- * between tool calls while agents are still working; keep the last live rate that long.
+ * between tool calls while agents are still working; remember (but never display as current) the last rate.
  */
 export const TOKEN_MONITOR_IDLE_HOLD_MS = 30_000;
 /** Today's totals stay on the menu longer than the rate; a rate this old is not "now". */
@@ -29,8 +29,8 @@ export interface TokenMonitorPresentOptions {
 /** The live rate is too old to show, so the caller may check whether the plug-in is blocked. */
 const tokenMonitorRateIsStale = (snapshot: TokenMonitorSnapshot | null, now: number) =>
   snapshot === null ||
-  !(snapshot.writtenAt <= now) ||
-  now - snapshot.writtenAt > TOKEN_MONITOR_RATE_MAX_AGE_MS;
+  !(metricObservedAt(snapshot, "rateObservedAt") <= now) ||
+  now - metricObservedAt(snapshot, "rateObservedAt") > TOKEN_MONITOR_RATE_MAX_AGE_MS;
 
 export interface TokenMonitorToday {
   readonly totalTokens: number;
@@ -56,11 +56,27 @@ export interface TokenMonitorLiveRate {
 export interface TokenMonitorSnapshot {
   readonly version: 1;
   readonly writtenAt: number;
+  readonly todayObservedAt?: number | null;
+  readonly limitsObservedAt?: number | null;
+  readonly rateObservedAt?: number | null;
   readonly trayIcon: boolean;
   readonly today: TokenMonitorToday | null;
   readonly limits: readonly TokenMonitorLimit[];
   readonly liveRate: TokenMonitorLiveRate | null;
   readonly error: string | null;
+}
+
+// Legacy snapshots cannot attest to freshness after a failed read.
+export function metricObservedAt(
+  snapshot: TokenMonitorSnapshot,
+  metric: "todayObservedAt" | "limitsObservedAt" | "rateObservedAt",
+): number {
+  const observed = snapshot[metric];
+  return observed === undefined
+    ? metric === "rateObservedAt" || !snapshot.error
+      ? snapshot.writtenAt
+      : Number.NEGATIVE_INFINITY
+    : (observed ?? Number.NEGATIVE_INFINITY);
 }
 
 export type PresentedTokenRate =
@@ -157,7 +173,26 @@ export function parseTokenMonitorSnapshot(text: string): TokenMonitorSnapshot | 
   const error = parseError("error" in parsed ? parsed.error : undefined);
   if (writtenAt === null || today === undefined || limits === null) return null;
   if (liveRate === undefined || error === undefined) return null;
-  return { version: 1, writtenAt, trayIcon: parsed.trayIcon, today, limits, liveRate, error };
+  const times: {
+    todayObservedAt?: number | null;
+    limitsObservedAt?: number | null;
+    rateObservedAt?: number | null;
+  } = {};
+  for (const key of ["todayObservedAt", "limitsObservedAt", "rateObservedAt"] as const) {
+    if (parsed[key] === undefined) continue;
+    if (parsed[key] !== null && finite(parsed[key]) === null) return null;
+    times[key] = finite(parsed[key]);
+  }
+  return {
+    version: 1,
+    writtenAt,
+    trayIcon: parsed.trayIcon,
+    today,
+    limits,
+    liveRate,
+    error,
+    ...times,
+  };
 }
 
 /**
@@ -280,7 +315,7 @@ export function interpretTokenMonitorForSwarm(
   };
 }
 
-/** The last live rate a reader saw, so a brief idle gap does not read as zero. */
+/** The last measured live rate, retained independently of the current measurement. */
 export interface TokenMonitorLiveRateMemory {
   readonly speed: number;
   readonly burn: number | null;
@@ -288,8 +323,7 @@ export interface TokenMonitorLiveRateMemory {
 }
 
 /**
- * Replaces an idle rate with the last live one while Token Monitor still counts active agents and
- * the gap is within TOKEN_MONITOR_IDLE_HOLD_MS. Readers keep the returned memory for the next read.
+ * Retains the last live rate separately during an idle gap, without changing the current measurement.
  */
 export function holdLiveRateThroughIdle(
   snapshot: TokenMonitorSnapshot | null,
@@ -310,13 +344,8 @@ export function holdLiveRateThroughIdle(
   const holding =
     memory !== null &&
     (rate.activeAgents ?? 0) > 0 &&
+    snapshot.writtenAt >= memory.writtenAt &&
     snapshot.writtenAt - memory.writtenAt <= TOKEN_MONITOR_IDLE_HOLD_MS;
   if (!holding) return { snapshot, memory: null };
-  return {
-    snapshot: {
-      ...snapshot,
-      liveRate: { ...rate, state: "live", speed: memory.speed, burn: memory.burn },
-    },
-    memory,
-  };
+  return { snapshot, memory };
 }

@@ -1,4 +1,4 @@
-import unittest, runpy, json, os
+import unittest, runpy, json, os, hashlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -6,6 +6,20 @@ api = runpy.run_path(str(Path(__file__).with_name("local_output.py")))
 
 
 class TestOutput(unittest.TestCase):
+    def test_session_keyed_samples_for_parallel_fallback(self):
+        with TemporaryDirectory() as d:
+            session = "12345678-1234-1234-1234-123456789abc"
+            p = Path(d) / (session + ".jsonl")
+            p.write_text(json.dumps(dict(
+                timestamp="1970-01-01T00:01:41Z",
+                type="assistant", sessionId=session,
+                message=dict(id="m", usage=dict(output_tokens=300)),
+            )) + "\n")
+            reader = api["LocalOutput"]()
+            reader.sample([p], 102)
+            key = "claude:" + hashlib.sha256(session.encode()).hexdigest()
+            self.assertEqual(reader.session_rates(102), [{"at": 102, "rate": 10, "session": key}])
+
     def test_parallel(self):
         with TemporaryDirectory() as d:
             folder = Path(d)

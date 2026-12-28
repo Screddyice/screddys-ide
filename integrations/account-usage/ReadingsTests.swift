@@ -25,6 +25,12 @@ struct ReadingsTests {
     precondition(combinedOutput(0, at: quiet, directory: folder) == 0)
     precondition(combinedOutput(nil, at: quiet, directory: folder) == 0)
     try JSONEncoder().encode(RatePoint(at: when.timeIntervalSince1970, rate: 45)).write(to: fallback)
+    try JSONEncoder().encode([
+      RatePoint(at: when.timeIntervalSince1970, rate: 20, session: "codex:one"),
+      RatePoint(at: when.timeIntervalSince1970, rate: 45, session: "claude:two"),
+    ]).write(to: fallback)
+    precondition(combinedOutput(10, at: when, directory: folder, sessionRates: ["codex:one": 10]) == 75)
+    try JSONEncoder().encode(RatePoint(at: when.timeIntervalSince1970, rate: 45)).write(to: fallback)
     let statusURL = folder.appendingPathComponent(".grok-cloud-personal")
     try JSONEncoder().encode(["active": 1.0, "checked": when.timeIntervalSince1970]).write(to: statusURL)
     precondition(grokEstimates(at: when, directory: folder).first?.label == "Personal running")

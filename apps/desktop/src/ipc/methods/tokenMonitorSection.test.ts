@@ -337,6 +337,26 @@ describe("tokenMonitorMenuItems", () => {
     expect(open).toHaveBeenCalledOnce();
   });
 
+  it("does not show expired totals or limits when the live snapshot is fresh", () => {
+    const items = tokenMonitorMenuItems(
+      {
+        installed: true,
+        awaitingApproval: false,
+        snapshot: parseTokenMonitorSnapshot(
+          snapshot({
+            todayObservedAt: NOW - SNAPSHOT_MAX_AGE_MS - 1,
+            limitsObservedAt: NOW - SNAPSHOT_MAX_AGE_MS - 1,
+          }),
+        ),
+      },
+      NOW,
+      open,
+    );
+    expect(labels(items)).toContain("Output · 120 tok/s");
+    expect(labels(items).some((label) => label?.startsWith("Today ·"))).toBe(false);
+    expect(labels(items).some((label) => label?.includes("% left"))).toBe(false);
+  });
+
   it("marks a partial cost and leaves an unknown cost out", () => {
     const partial = tokenMonitorMenuItems(
       {

@@ -162,12 +162,12 @@ describe("holdLiveRateThroughIdle", () => {
       liveRate: { state: "idle", reason: null, speed: 0, burn: 0, activeAgents },
     });
 
-  it("keeps the last live rate through a short idle gap while agents are active", () => {
+  it("does not present the last live rate as current while agents are idle", () => {
     const live = holdLiveRateThroughIdle(snapshot({ writtenAt: NOW - 10_000 }), null);
     const held = holdLiveRateThroughIdle(idle(NOW, 7), live.memory);
     expect(presentTokenMonitorRate(held.snapshot, NOW)).toMatchObject({
       status: "measured",
-      tokensPerSecond: 42.5,
+      tokensPerSecond: 0,
     });
   });
 

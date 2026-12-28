@@ -1,6 +1,7 @@
 import { formatTokensPerSecond } from "@t3tools/shared/agentSwarm";
 import {
   presentTokenMonitorRate,
+  metricObservedAt,
   TOKEN_MONITOR_AWAITING_APPROVAL,
   TOKEN_MONITOR_TOTALS_MAX_AGE_MS,
   type TokenMonitorSnapshot,
@@ -74,14 +75,18 @@ export function tokenMonitorMenuItems(
       ),
     );
   } else {
-    if (fresh.today !== null) {
+    const isFresh = (metric: "todayObservedAt" | "limitsObservedAt") => {
+      const age = now - metricObservedAt(fresh, metric);
+      return age >= 0 && age <= SNAPSHOT_MAX_AGE_MS;
+    };
+    if (fresh.today !== null && isFresh("todayObservedAt")) {
       const cost =
         fresh.today.knownUsd === null
           ? ""
           : ` · ${formatUsd(fresh.today.knownUsd)}${fresh.today.costComplete ? "" : "+"}`;
       items.push(info(`Today · ${formatTokens(fresh.today.totalTokens)} tokens${cost}`));
     }
-    const rows = fresh.limits.flatMap((provider) =>
+    const rows = (isFresh("limitsObservedAt") ? fresh.limits : []).flatMap((provider) =>
       provider.windows.map((window) => {
         const left = Math.round(Math.min(100, Math.max(0, window.remainingPercent)));
         return info(`${provider.label} ${window.label} · ${left}% left`);

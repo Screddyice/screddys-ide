@@ -125,10 +125,23 @@ function settleQuery(host, query, timeoutMs = queryTimeoutMs) {
   });
 }
 
-function buildSharedSnapshot({ now, trayIcon, today, limits, liveRate, error }) {
+function buildSharedSnapshot({
+  now,
+  trayIcon,
+  today,
+  limits,
+  liveRate,
+  error,
+  todayObservedAt,
+  limitsObservedAt,
+  rateObservedAt,
+}) {
   return {
     version: 1,
     writtenAt: now,
+    todayObservedAt,
+    limitsObservedAt,
+    rateObservedAt,
     // While true, Screddy knows the speedometer has drawn its menu-bar icon.
     trayIcon,
     today,
@@ -263,12 +276,15 @@ exports.activate = ({ host, log } = {}) => {
   let limits = [];
   let totalsError = null;
   let lastTotalsAt = 0;
+  let todayObservedAt = null;
+  let limitsObservedAt = null;
   let running = null;
   let pending = false;
   async function writeOnce() {
     const now = Date.now();
     const refreshTotals = lastTotalsAt === 0 || now - lastTotalsAt >= totalsEveryMs;
     const rateSettled = await settleQuery(host, { resource: "liveRate" });
+    const rateObservedAt = Date.now();
     const liveRate = rateSettled.ok
       ? liveRateFrom(rateSettled.result)
       : {
@@ -288,17 +304,35 @@ exports.activate = ({ host, log } = {}) => {
       const failures = [];
       if (usageSettled.ok) {
         const next = todayFrom(usageSettled.result);
-        if (next) today = next;
-        else failures.push("Token Monitor returned no usage total");
+        if (next) {
+          today = next;
+          todayObservedAt = Date.now();
+        } else failures.push("Token Monitor returned no usage total");
       } else failures.push(`Could not read today's usage (${usageSettled.error})`);
-      if (limitsSettled.ok) limits = limitsFrom(limitsSettled.result);
-      else failures.push(`Could not read plan limits (${limitsSettled.error})`);
+      if (
+        limitsSettled.ok &&
+        limitsSettled.result?.availability === "available" &&
+        Array.isArray(limitsSettled.result.rows)
+      ) {
+        limits = limitsFrom(limitsSettled.result);
+        limitsObservedAt = Date.now();
+      } else failures.push(`Could not read plan limits (${limitsSettled.error ?? "unavailable"})`);
       totalsError = failures.length > 0 ? failures.join("; ") : null;
     }
     const error = [rateError, totalsError].filter(Boolean).join("; ") || null;
     await writeSnapshotFile(
       snapshotDirectory,
-      buildSharedSnapshot({ now: Date.now(), trayIcon, today, limits, liveRate, error }),
+      buildSharedSnapshot({
+        now: Date.now(),
+        trayIcon,
+        today,
+        limits,
+        liveRate,
+        error,
+        todayObservedAt,
+        limitsObservedAt,
+        rateObservedAt,
+      }),
     );
   }
   // One write at a time. A tick that arrives while a query is still settling
