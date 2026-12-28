@@ -1,3 +1,4 @@
+import { toastManager } from "~/components/ui/toast";
 import {
   scopedProjectKey,
   scopeProjectRef,
@@ -257,9 +258,13 @@ export function createNewThreadHandler(router: AnyRouter) {
       if (!draft?.activeProvider || !hasExplicitComposerModelSelection(draft)) return undefined;
       const selection = draft.modelSelectionByProvider[draft.activeProvider];
       if (!selection) return undefined;
-      if (from === projectRef.environmentId) return selection;
+      if (from === projectRef.environmentId) return undefined;
       const mapped = resolveDestination(from, selection);
-      if (!mapped) throw new Error("No signed-in hosted model is ready on the destination.");
+      if (!mapped)
+        toastManager.add({
+          type: "error",
+          title: "No signed-in hosted model is ready on the destination.",
+        });
       return mapped;
     };
     if (changingMachine && options?.transferFrom && !options.modelSelection && !destinationModel) {
@@ -432,6 +437,7 @@ export function createNewThreadHandler(router: AnyRouter) {
           emptyStoredDraftThread.draftId,
           emptyStoredDraftThread.environmentId,
         );
+        if (reused === null) return null;
         if (workspaceContext) {
           setDraftThreadContext(emptyStoredDraftThread.draftId, {
             ...workspaceContext,
@@ -496,6 +502,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       !composerDraftHasUserContent(getComposerDraft(currentRouteTarget.draftId))
     ) {
       const reused = reuseModel(currentRouteTarget.draftId, latestActiveDraftThread.environmentId);
+      if (reused === null) return Promise.resolve(null);
       if (
         hasBranchOption ||
         hasWorktreePathOption ||
@@ -545,6 +552,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         )
           return null;
         const reused = reuseModel(racedDraft.draftId, racedDraft.environmentId);
+        if (reused === null) return null;
         setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, racedDraft.draftId, {
           threadId: racedDraft.threadId,
           createdAt: racedDraft.createdAt,

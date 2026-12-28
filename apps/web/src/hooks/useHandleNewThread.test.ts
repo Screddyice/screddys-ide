@@ -118,6 +118,7 @@ const testState = vi.hoisted(() => {
       draftStore.createIndependentDraft.mockClear();
       draftStore.setLogicalProjectDraftThreadId.mockClear();
       draftStore.setPrompt.mockClear();
+      draftStore.setModelSelection.mockClear();
       projectFileRead = new Promise<null>((resolve) => {
         completeProjectFileRead = resolve;
       });
@@ -214,12 +215,13 @@ vi.mock("../lib/chatThreadActions", async (importOriginal) => ({
 
   resolveNewThreadModelSelectionOverride: () => null,
 }));
+vi.mock("~/components/ui/toast", () => ({ toastManager: { add: vi.fn() } }));
 vi.mock("../providerInstances", () => ({
   resolveDefaultProviderModelSelection: () => null,
-  resolveMachineModel: (...args: unknown[]) => ({
+  resolveMachineModel: vi.fn((...args: unknown[]) => ({
     instanceId: "codex",
     model: (args[4] as { model?: string } | null)?.model ?? "hosted",
-  }),
+  })),
 }));
 vi.mock("../lib/t3ProjectFileDefaults", () => ({
   readT3ProjectFile: () => testState.projectFileRead,
@@ -512,4 +514,31 @@ it("maps an explicit choice on the reused draft instead of taking the other mach
     { instanceId: "codex", model: "chosen" },
     expect.objectContaining({ explicit: true }),
   );
+});
+
+it("leaves same-machine stored draft selection to the new thread default policy", async () => {
+  testState.reset({
+    draftId: "explicit-draft",
+    threadId: "thread-existing",
+    environmentId: "environment-ssh",
+    promotedTo: null,
+  });
+  await useNewThreadHandler()(
+    { environmentId: "environment-ssh", projectId: "project-remote" } as never,
+    { envMode: "local" },
+  );
+  expect(testState.draftStore.setModelSelection).not.toHaveBeenCalled();
+});
+it("leaves an open draft untouched when no destination model is ready", async () => {
+  testState.reset(null);
+  testState.openEmptyDraft("explicit-draft");
+  const { resolveMachineModel } = await import("../providerInstances");
+  vi.mocked(resolveMachineModel).mockReturnValueOnce(null);
+  await expect(
+    useNewThreadHandler()(
+      { environmentId: "environment-ssh", projectId: "project-remote" } as never,
+      { envMode: "local" },
+    ),
+  ).resolves.toBeNull();
+  expect(testState.draftStore.setLogicalProjectDraftThreadId).not.toHaveBeenCalled();
 });
