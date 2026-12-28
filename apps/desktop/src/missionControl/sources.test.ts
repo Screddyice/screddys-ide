@@ -365,7 +365,10 @@ it("can limit the connector list to configured sources without probing them", as
         healthCommand: NodePath.join(dir, "health-reader"),
       }),
     );
-    const catalog = connectorCatalog(await bindingsAt(dir));
+    const bindings = (await bindingsAt(dir))!;
+    const catalog = connectorCatalog(bindings);
+    const partial = connectorCatalog({ ...bindings, srcosCredentialFile: "/fixture/srcos.json" });
+    expect(partial.map(({ source }) => source)).toEqual(["srcos", "context", "lessons", "health"]);
     expect(catalog.map(({ source }) => source)).toEqual(["context", "health"]);
     expect(connectorCatalog(undefined).some(({ source }) => source === "email")).toBe(true);
   } finally {

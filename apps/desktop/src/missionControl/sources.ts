@@ -1095,7 +1095,13 @@ export function connectorCatalog(bindings: Bindings | undefined) {
       enabled: Boolean(bindings?.healthCommand),
       needs: "Point it at your local health server.",
     },
-  ].filter(({ enabled }) => !bindings?.hideUnconfiguredConnectors || enabled);
+  ].filter(
+    ({ source, enabled }) =>
+      !bindings?.hideUnconfiguredConnectors ||
+      enabled ||
+      // Lessons uses the SRC OS setup form even when its tenant is missing.
+      (source === "srcos" && Boolean(bindings.srcosCredentialFile)),
+  );
 }
 
 export function sourceStatus(
