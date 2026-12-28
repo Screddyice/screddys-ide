@@ -33,6 +33,7 @@ type Items = {
   note?: string;
 };
 export type Bindings = {
+  hideUnconfiguredConnectors?: boolean;
   mail: Account[];
   slack: string;
   linear: string;
@@ -221,6 +222,7 @@ function parseBindings(raw: Obj): Bindings {
   );
   return {
     mail,
+    ...(raw.hideUnconfiguredConnectors === true ? { hideUnconfiguredConnectors: true } : {}),
     linearEmail: /^[\w.+-]+@[\w.-]+$/.test(linearEmail) ? linearEmail : undefined,
     nebosUrl: httpsOrigin(raw.nebosUrl),
     contextFile: localPath(raw.contextFile),
@@ -1093,7 +1095,7 @@ export function connectorCatalog(bindings: Bindings | undefined) {
       enabled: Boolean(bindings?.healthCommand),
       needs: "Point it at your local health server.",
     },
-  ];
+  ].filter(({ enabled }) => !bindings?.hideUnconfiguredConnectors || enabled);
 }
 
 export function sourceStatus(
