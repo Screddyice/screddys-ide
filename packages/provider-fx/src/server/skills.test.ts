@@ -16,7 +16,10 @@ describe("discoverFxSkills", () => {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       // The workspace sits under the fake HOME, so the upward walk stops there.
-      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-fx-skills-home-" });
+      const temporaryPath = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-fx-skills-home-",
+      });
+      const home = yield* fileSystem.realPath(temporaryPath);
       const parent = path.join(home, "projects");
       const workspace = path.join(parent, "app");
       const writeSkill = (root: string, name: string) =>
@@ -63,7 +66,10 @@ describe("discoverFxSkills", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-fx-skills-home-" });
+      const temporaryPath = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-fx-skills-home-",
+      });
+      const home = yield* fileSystem.realPath(temporaryPath);
       const workspace = path.join(home, "app");
       const writeSkillFile = (folder: string, contents: string) =>
         fileSystem
@@ -168,7 +174,10 @@ describe("discoverFxSkills", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-fx-skills-home-" });
+      const temporaryPath = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-fx-skills-home-",
+      });
+      const home = yield* fileSystem.realPath(temporaryPath);
       for (const [root, name] of [
         ["dotfiles/fx-skills", "managed"],
         [".claude/skills", "compat"],

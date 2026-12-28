@@ -118,7 +118,10 @@ it.layer(NodeServices.layer)("build-npm-launcher", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-npm-launcher-test-" });
+        const temporaryPath = yield* fs.makeTempDirectoryScoped({
+          prefix: "t3-npm-launcher-test-",
+        });
+        const root = yield* fs.realPath(temporaryPath);
         const output = yield* buildNpmLauncher({
           version: VERSION,
           outputDir: path.join(root, "out"),
@@ -363,7 +366,10 @@ fs.readFileSync = (file, ...rest) => {
           "#!/bin/sh\nkill -TERM $$\n",
           '#!/bin/sh\ntrap \'echo caught > "$T3CODE_TEST_TERM"; exit 42\' TERM\necho ready > "$T3CODE_TEST_READY"\nwhile :; do :; done\n',
         ]) {
-          const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-npm-validation-test-" });
+          const temporaryPath = yield* fs.makeTempDirectoryScoped({
+            prefix: "t3-npm-validation-test-",
+          });
+          const root = yield* fs.realPath(temporaryPath);
           const output = yield* buildNpmLauncher({
             version: VERSION,
             outputDir: path.join(root, "out"),
