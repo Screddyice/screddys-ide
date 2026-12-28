@@ -7,6 +7,7 @@ import { expect, it } from "vite-plus/test";
 import {
   bindingsAt,
   connector,
+  connectorCatalog,
   readMail,
   readSlack,
   reconnectConnector,
@@ -351,4 +352,26 @@ it("reads a capped sample as working, and only failed reads as partly available"
   expect(status({ status: "fulfilled", value: { items: [], partial: true, degraded: true } })).toBe(
     "partial",
   );
+});
+
+it("can limit the connector list to configured sources without probing them", async () => {
+  const dir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "screddy-catalog-"));
+  try {
+    await NodeFSP.writeFile(
+      NodePath.join(dir, "mission-control.json"),
+      JSON.stringify({
+        hideUnconfiguredConnectors: true,
+        contextFile: NodePath.join(dir, "workspace"),
+        healthCommand: NodePath.join(dir, "health-reader"),
+      }),
+    );
+    const bindings = (await bindingsAt(dir))!;
+    const catalog = connectorCatalog(bindings);
+    const partial = connectorCatalog({ ...bindings, srcosCredentialFile: "/fixture/srcos.json" });
+    expect(partial.map(({ source }) => source)).toEqual(["srcos", "context", "lessons", "health"]);
+    expect(catalog.map(({ source }) => source)).toEqual(["context", "health"]);
+    expect(connectorCatalog(undefined).some(({ source }) => source === "email")).toBe(true);
+  } finally {
+    await NodeFSP.rm(dir, { recursive: true, force: true });
+  }
 });
