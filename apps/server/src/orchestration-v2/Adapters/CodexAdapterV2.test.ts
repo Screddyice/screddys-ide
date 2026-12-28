@@ -122,6 +122,25 @@ describe("CodexAdapterV2 context usage", () => {
 });
 
 describe("CodexAdapterV2 assistant message streaming", () => {
+  it.effect("shows the first answer delta immediately and batches the rest", () =>
+    Effect.gen(function* () {
+      const updates = yield* Ref.make<ReadonlyArray<ProviderTextDeltaUpdate>>([]);
+      const stream = yield* makeProviderTextDeltaCoalescer({
+        immediateFirstDelta: true,
+        flushIntervalMs: 50,
+        emit: (update) => Ref.update(updates, (current) => [...current, update]),
+      });
+      const id = { turnId: "turn", itemId: "answer" };
+      for (const delta of ["a", "b", "c"]) yield* stream.append({ ...id, delta });
+      assert.deepEqual(yield* Ref.get(updates), [{ ...id, text: "a", completed: false }]);
+      yield* TestClock.adjust("50 millis");
+      assert.deepEqual(
+        (yield* Ref.get(updates)).map((u) => u.text),
+        ["a", "abc"],
+      );
+      assert.equal(yield* stream.complete(id), "abc");
+    }),
+  );
   it.effect("flushes buffered text synchronously before item and turn completion", () =>
     Effect.gen(function* () {
       const updates = yield* Ref.make<ReadonlyArray<ProviderTextDeltaUpdate>>([]);

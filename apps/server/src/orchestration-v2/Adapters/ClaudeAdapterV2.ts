@@ -161,6 +161,7 @@ import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import { snapshotMcpApp } from "../../mcpApps/McpAppSnapshot.ts";
 import { resolveClaudeSdkExecutablePath } from "../../provider/Drivers/ClaudeExecutable.ts";
 import {
+  hasClaudeSkillMention,
   planClaudeSkillDispatch,
   type ClaudeSkillTarget,
 } from "../../provider/Drivers/ClaudeSkillDispatch.ts";
@@ -11312,16 +11313,20 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               promptUuid === null
                 ? null
                 : yield* makeClaudeUserMessageWithAttachments({
-                    text: applyClaudePromptEffortPrefix(
-                      turnInput.message.text,
-                      compileClaudeModelSelection(turnInput.modelSelection, modelCatalog)
-                        .promptEffort,
-                    ),
+                    text: isCompactionCommandMessage({ ...turnInput.message, role: "user" })
+                      ? "/compact Preserve the current goal, constraints, verified progress, open work and relevant CMEM decisions and observation IDs already in this thread. Keep memory separate from live evidence. Omit secrets."
+                      : applyClaudePromptEffortPrefix(
+                          turnInput.message.text,
+                          compileClaudeModelSelection(turnInput.modelSelection, modelCatalog)
+                            .promptEffort,
+                        ),
                     attachments: turnInput.message.attachments,
                     attachmentsDir,
                     fileSystem,
                     pdfReservation,
-                    skills: yield* userInvocableSkills(turnInput.runtimePolicy.cwd),
+                    ...(hasClaudeSkillMention(turnInput.message.text)
+                      ? { skills: yield* userInvocableSkills(turnInput.runtimePolicy.cwd) }
+                      : {}),
                     uuid: promptUuid,
                   }).pipe(
                     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -11789,7 +11794,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               attachmentsDir,
               fileSystem,
               pdfReservation,
-              skills: yield* userInvocableSkills(currentTurn.input.runtimePolicy.cwd),
+              ...(hasClaudeSkillMention(turnInput.message.text)
+                ? { skills: yield* userInvocableSkills(currentTurn.input.runtimePolicy.cwd) }
+                : {}),
             }).pipe(
               Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
               Effect.provideService(Path.Path, path),

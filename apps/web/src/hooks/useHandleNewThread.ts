@@ -1,3 +1,4 @@
+import { toastManager } from "~/components/ui/toast";
 import {
   scopedProjectKey,
   scopeProjectRef,
@@ -8,6 +9,7 @@ import {
   type ModelSelection,
   ProviderInstanceId,
   type ScopedProjectRef,
+  type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
 import { type AnyRouter, useRouter } from "@tanstack/react-router";
@@ -54,7 +56,10 @@ import { useAtomValue } from "@effect/atom-react";
 import { defaultProjectFallbackReadyAtom } from "../state/projects";
 import { useThreadRouteTarget } from "./useThreadRouteTarget";
 import { readUnloadedThreadCount } from "../state/olderSettledShelf";
-import { resolveProjectDefaultProviderModelSelection } from "../providerInstances";
+import {
+  resolveMachineModel,
+  resolveProjectDefaultProviderModelSelection,
+} from "../providerInstances";
 import { replaceRetiredModelSelection } from "@t3tools/shared/modelPicker";
 import { exhaustedUsageWindow, resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 
@@ -109,6 +114,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       pane?: { readonly signal?: AbortSignal };
       /** Composer text for the draft, set before it shows. A draft with user text keeps it. */
       prompt?: string;
+      transferFrom?: ScopedThreadRef;
       modelSelection?: ModelSelection;
     },
   ): Promise<{ draftId: DraftId; threadId: ThreadId } | null> => {
@@ -134,22 +140,32 @@ export function createNewThreadHandler(router: AnyRouter) {
     const seedPrompt = (draftId: DraftId) => {
       if (options?.prompt === undefined) return;
       if (composerDraftHasUserContent(getComposerDraft(draftId))) return;
+      if (options.transferFrom) {
+        setDraftThreadContext(draftId, {
+          environmentSelection: "manual",
+          loadBalancedEnvironmentId: null,
+        });
+      }
       setPrompt(draftId, options.prompt);
     };
     const requestingRouteHref = router.state.location.href;
     const routeChangedSinceRequest = () => router.state.location.href !== requestingRouteHref;
     const currentRouteTarget = getCurrentRouteTarget();
-    const carrySourceShell =
-      currentRouteTarget?.kind === "server" ? readThreadShell(currentRouteTarget.threadRef) : null;
-    const carrySourceDraft =
-      currentRouteTarget?.kind === "draft" ? getDraftSession(currentRouteTarget.draftId) : null;
-    const carrySourceComposer = currentRouteTarget
-      ? getComposerDraft(
-          currentRouteTarget.kind === "server"
-            ? currentRouteTarget.threadRef
-            : currentRouteTarget.draftId,
-        )
-      : null;
+    // A sidebar transfer may start on a different thread from the visible route.
+    const sourceRef =
+      options?.transferFrom ??
+      (currentRouteTarget?.kind === "server" ? currentRouteTarget.threadRef : null);
+    const sourceDraftId =
+      !sourceRef && currentRouteTarget?.kind === "draft" ? currentRouteTarget.draftId : null;
+    const sourceId =
+      sourceRef?.environmentId ??
+      (sourceDraftId ? getDraftSession(sourceDraftId)?.environmentId : undefined);
+    const changingMachine = sourceId !== undefined && sourceId !== projectRef.environmentId;
+    const carryTarget =
+      options?.transferFrom || !changingMachine ? (sourceRef ?? sourceDraftId) : null;
+    const carrySourceShell = carryTarget && sourceRef ? readThreadShell(sourceRef) : null;
+    const carrySourceDraft = carryTarget && sourceDraftId ? getDraftSession(sourceDraftId) : null;
+    const carrySourceComposer = carryTarget ? getComposerDraft(carryTarget) : null;
     const composerActiveProvider = carrySourceComposer?.activeProvider ?? null;
     const composerModelSelection = composerActiveProvider
       ? (carrySourceComposer?.modelSelectionByProvider[composerActiveProvider] ?? null)
@@ -215,14 +231,59 @@ export function createNewThreadHandler(router: AnyRouter) {
             model: replacedDefault.model,
           }
         : defaultSelection;
+    const resolveDestination = (
+      from: ScopedProjectRef["environmentId"] | undefined,
+      selection: ModelSelection | null,
+    ) =>
+      resolveMachineModel(
+        environmentServerConfigs.get(projectRef.environmentId)?.providers ?? [],
+        targetServerSettings,
+        projectRef.projectId,
+        projectDefaultModelSelection,
+        selection,
+        from && selection
+          ? environmentServerConfigs
+              .get(from)
+              ?.providers?.find((provider) => provider.instanceId === selection.instanceId)?.driver
+          : undefined,
+      );
+    const destinationModel = changingMachine
+      ? resolveDestination(sourceId, carryModelSelection)
+      : null;
+    // Reuse belongs to the draft being moved, even if another route was visible.
+    const reuseModel = (id: DraftId, from: ScopedProjectRef["environmentId"]) => {
+      if (options?.modelSelection || options?.transferFrom)
+        return options.modelSelection ?? destinationModel;
+      const draft = getComposerDraft(id);
+      if (!draft?.activeProvider || !hasExplicitComposerModelSelection(draft)) return undefined;
+      const selection = draft.modelSelectionByProvider[draft.activeProvider];
+      if (!selection) return undefined;
+      if (from === projectRef.environmentId) return undefined;
+      const mapped = resolveDestination(from, selection);
+      if (!mapped)
+        toastManager.add({
+          type: "error",
+          title: "No signed-in hosted model is ready on the destination.",
+        });
+      return mapped;
+    };
+    if (changingMachine && options?.transferFrom && !options.modelSelection && !destinationModel) {
+      return Promise.reject(
+        new Error(
+          "No signed-in hosted model is ready on the destination. Check its provider settings.",
+        ),
+      );
+    }
     const defaultRuntimeMode = projectSettings.settings.defaultRuntimeMode;
     const resolveModelSelectionOverride = (
       destinationDraftId: DraftId,
       destinationHasExplicitPick = false,
     ) =>
       resolveNewThreadModelSelectionOverride({
-        projectDefaultSelection: projectDefaultModelSelection ?? null,
-        carrySelection: carryModelSelection,
+        projectDefaultSelection: changingMachine
+          ? destinationModel
+          : (projectDefaultModelSelection ?? null),
+        carrySelection: changingMachine ? null : carryModelSelection,
         carrySourceDraftId:
           currentRouteTarget?.kind === "draft" ? currentRouteTarget.draftId : null,
         destinationDraftId,
@@ -284,7 +345,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       };
     };
     const initializeNewDraft = (draftId: DraftId) => {
-      applyStickyState(draftId);
+      if (!changingMachine) applyStickyState(draftId);
       const modelSelectionOverride =
         options?.modelSelection ?? resolveModelSelectionOverride(draftId);
       if (modelSelectionOverride) {
@@ -372,6 +433,11 @@ export function createNewThreadHandler(router: AnyRouter) {
             }),
           };
         }
+        const reused = reuseModel(
+          emptyStoredDraftThread.draftId,
+          emptyStoredDraftThread.environmentId,
+        );
+        if (reused === null) return null;
         if (workspaceContext) {
           setDraftThreadContext(emptyStoredDraftThread.draftId, {
             ...workspaceContext,
@@ -381,13 +447,17 @@ export function createNewThreadHandler(router: AnyRouter) {
         }
         const storedDraft = getComposerDraft(emptyStoredDraftThread.draftId);
         const storedDraftHasExplicitModelPick = hasExplicitComposerModelSelection(storedDraft);
-        if (!storedDraftHasExplicitModelPick) applyStickyState(emptyStoredDraftThread.draftId);
-        const modelSelectionOverride = resolveModelSelectionOverride(
-          emptyStoredDraftThread.draftId,
-          storedDraftHasExplicitModelPick,
-        );
+        if (!changingMachine && !storedDraftHasExplicitModelPick)
+          applyStickyState(emptyStoredDraftThread.draftId);
+        const modelSelectionOverride =
+          reused ??
+          resolveModelSelectionOverride(
+            emptyStoredDraftThread.draftId,
+            storedDraftHasExplicitModelPick,
+          );
         if (modelSelectionOverride) {
           setModelSelection(emptyStoredDraftThread.draftId, modelSelectionOverride, {
+            explicit: Boolean(reused && !options?.transferFrom && storedDraftHasExplicitModelPick),
             replaceOptions: true,
           });
         }
@@ -431,6 +501,8 @@ export function createNewThreadHandler(router: AnyRouter) {
       latestActiveDraftThread.promotedTo == null &&
       !composerDraftHasUserContent(getComposerDraft(currentRouteTarget.draftId))
     ) {
+      const reused = reuseModel(currentRouteTarget.draftId, latestActiveDraftThread.environmentId);
+      if (reused === null) return Promise.resolve(null);
       if (
         hasBranchOption ||
         hasWorktreePathOption ||
@@ -446,6 +518,12 @@ export function createNewThreadHandler(router: AnyRouter) {
         interactionMode: latestActiveDraftThread.interactionMode,
         ...pickExplicitWorkspaceOptions(options),
       });
+      const pick = reused ?? destinationModel;
+      if (pick)
+        setModelSelection(currentRouteTarget.draftId, pick, {
+          replaceOptions: true,
+          explicit: Boolean(reused && !options?.transferFrom),
+        });
       seedPrompt(currentRouteTarget.draftId);
       return Promise.resolve({
         draftId: currentRouteTarget.draftId,
@@ -468,14 +546,31 @@ export function createNewThreadHandler(router: AnyRouter) {
         racedDraft.draftId !== storedDraftThread?.draftId &&
         readThreadShell(scopeThreadRef(racedDraft.environmentId, racedDraft.threadId)) === null
       ) {
-        setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, racedDraft.draftId, {
-          threadId: racedDraft.threadId,
-          createdAt: racedDraft.createdAt,
-          runtimeMode: racedDraft.runtimeMode,
-          interactionMode: racedDraft.interactionMode,
-          ...pickExplicitWorkspaceOptions(options),
-        });
-        seedPrompt(racedDraft.draftId);
+        const composer = getComposerDraft(racedDraft.draftId);
+        const hasContent = composerDraftHasUserContent(composer);
+        const onDestination = racedDraft.environmentId === projectRef.environmentId;
+        // A newer draft owns its edits. Never relocate it or replace its selection
+        // with a default computed before the project file arrived.
+        if (hasContent && (options?.transferFrom || !onDestination)) return null;
+        if (!hasContent) {
+          const reused = reuseModel(racedDraft.draftId, racedDraft.environmentId);
+          if (reused === null) return null;
+          setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, racedDraft.draftId, {
+            threadId: racedDraft.threadId,
+            createdAt: racedDraft.createdAt,
+            runtimeMode: racedDraft.runtimeMode,
+            interactionMode: racedDraft.interactionMode,
+            ...pickExplicitWorkspaceOptions(options),
+          });
+          const keepPick = onDestination && hasExplicitComposerModelSelection(composer);
+          const pick = reused ?? (keepPick ? null : destinationModel);
+          if (pick)
+            setModelSelection(racedDraft.draftId, pick, {
+              replaceOptions: true,
+              explicit: Boolean(reused && !options?.transferFrom),
+            });
+          seedPrompt(racedDraft.draftId);
+        }
         await router.navigate({
           to: "/draft/$draftId",
           params: { draftId: racedDraft.draftId },

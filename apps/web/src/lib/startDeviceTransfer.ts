@@ -105,17 +105,20 @@ async function prepareSourceBranch(source: {
  * transcript, or this device's last copy when the source cannot be reached (offline, too large).
  */
 async function sourceHistoryFile(source: {
+  readonly offline?: boolean;
   readonly threadRef: ScopedThreadRef;
   readonly title: string;
 }): Promise<{ readonly file: File | null; readonly history: TransferHistory }> {
   const { environmentId, threadId } = source.threadRef;
-  const live = await runAtomCommand(
-    appAtomRegistry,
-    orchestrationEnvironment.threadTranscript,
-    { environmentId, input: { threadId } },
-    { label: "Read the thread for a Device Transfer", reportFailure: false },
-  );
-  if (live._tag === "Success") {
+  const live = source.offline
+    ? null
+    : await runAtomCommand(
+        appAtomRegistry,
+        orchestrationEnvironment.threadTranscript,
+        { environmentId, input: { threadId } },
+        { label: "Read the thread for a Device Transfer", reportFailure: false },
+      );
+  if (live?._tag === "Success") {
     return { file: threadContextAttachment(environmentId, live.value), history: { kind: "full" } };
   }
   const local = localTransferTranscript({
@@ -145,6 +148,7 @@ export async function startDeviceTransfer(input: {
     /** The source checkout (worktree or project folder); null skips the branch check. */
     readonly cwd: string | null;
     readonly machineLabel: string;
+    readonly offline?: boolean;
   };
   readonly target: DeviceTransferTarget;
   /** The user's own message, sent after the handoff note when the draft is sent. */
@@ -157,21 +161,36 @@ export async function startDeviceTransfer(input: {
     prepareSourceBranch(source),
     sourceHistoryFile(source),
   ]);
+  const prompt = [
+    deviceTransferPrompt({
+      sourceLabel: source.machineLabel,
+      title: source.title,
+      ...prepared,
+      history: carried.history,
+    }),
+    ...(input.message?.trim() ? [input.message.trim()] : []),
+  ].join("\n\n");
   const created = await input.newThread(scopeProjectRef(target.environmentId, target.projectId), {
+    transferFrom: source.threadRef,
     branch: prepared.branch,
     envMode: "local",
     startFromOrigin: false,
-    prompt: [
-      deviceTransferPrompt({
-        sourceLabel: source.machineLabel,
-        title: source.title,
-        ...prepared,
-        history: carried.history,
-      }),
-      ...(input.message?.trim() ? [input.message.trim()] : []),
-    ].join("\n\n"),
+    prompt,
   });
-  if (!created) return;
+  if (!created) {
+    throw new Error(
+      input.autoSend
+        ? "Could not open the destination draft. Your message is still here."
+        : "Could not open the destination draft. Check the selected machine and try again.",
+    );
+  }
+  const store = useComposerDraftStore.getState();
+  if (
+    store.getDraftSession(created.draftId)?.environmentId !== target.environmentId ||
+    store.getComposerDraft(created.draftId)?.prompt !== prompt
+  ) {
+    throw new Error("The destination draft changed. Review it before continuing.");
+  }
   if (carried.file !== null) {
     const { file } = carried;
     useComposerDraftStore.getState().addFiles(created.draftId, [

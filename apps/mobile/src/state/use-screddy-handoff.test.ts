@@ -108,6 +108,25 @@ it("keeps only thread identifiers and revision for a round trip, and checks the 
   expect(outgoing.target).toEqual(target);
   expect(outgoing.check(original.modelSelection)).toContain("unavailable on SRC");
   expect(outgoing.check(selection)).toBeNull();
+  const account = {
+    ...server("linux", "codex", original.modelSelection.model).providers[0],
+    instanceId: "codex_src",
+  };
+  const remote = data.configs().get(src);
+  remote.settings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    providerInstances: {
+      codex_src: { enabled: true, driver: "codex" },
+      codex_other: { enabled: true, driver: "codex" },
+    },
+  };
+  remote.providers.push(account);
+  const mapped = outgoing.resolveModel(original.modelSelection);
+  expect(mapped.instanceId).toBe("codex_src");
+  expect(outgoing.check(mapped)).toBeNull();
+  remote.providers.push({ ...account, instanceId: "codex_other" });
+  expect(outgoing.resolveModel(original.modelSelection)).toEqual(original.modelSelection);
+  remote.providers.splice(1);
   data.scope.mockReturnValueOnce(false);
   expect(outgoing.check(selection)).toContain("permission");
   outgoing.remember({ environmentId: src, threadId: continued.id });
@@ -128,4 +147,8 @@ it("keeps only thread identifiers and revision for a round trip, and checks the 
   expect(incoming.check(original.modelSelection)).toBeNull();
   data.previous.mockReturnValue({ ...original, updatedAt: "changed" });
   expect(useScreddyHandoff(target, continued)?.resumeId).toBeNull();
+  prefs = { ...prefs, machineSwitch: { mac, cloud: src } };
+  expect(useScreddyHandoff(target, continued)).toBeNull();
+  connect("offline");
+  expect(useScreddyHandoff(origin, original)).toBeNull();
 });

@@ -11,7 +11,11 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import { AsyncResult } from "effect/reactivity";
 
-import { isModelSelectionUnavailable, resolveSelectableModelSelection } from "../lib/modelOptions";
+import {
+  handoffModel,
+  isModelSelectionUnavailable,
+  resolveSelectableModelSelection,
+} from "../lib/modelOptions";
 import { useProjects, useServerConfigs, useThreadShell } from "./entities";
 import { mobilePreferencesAtom, updateMobilePreferencesAtom } from "./preferences";
 import { selectedHandoffPair } from "./screddy-handoff-pair";
@@ -25,9 +29,13 @@ export function useScreddyHandoff(
 ) {
   const save = useAtomSet(updateMobilePreferencesAtom);
   const preferences = useAtomValue(mobilePreferencesAtom);
-  const pair = AsyncResult.isSuccess(preferences)
-    ? selectedHandoffPair(preferences.value)
-    : undefined;
+  // A configured machine switch owns both moves and decisions to stay or block.
+  // Never let the older phone fallback override a pin or a project restriction.
+  const machines = AsyncResult.isSuccess(preferences) ? preferences.value.machineSwitch : undefined;
+  const pair =
+    AsyncResult.isSuccess(preferences) && !(machines?.mac && machines.cloud)
+      ? selectedHandoffPair(preferences.value)
+      : undefined;
   const projects = useProjects();
   const configs = useServerConfigs();
   const { connectedEnvironments } = useRemoteConnectionStatus();
@@ -77,6 +85,8 @@ export function useScreddyHandoff(
         }),
       });
     },
+    resolveModel: (selection: ModelSelection) =>
+      handoffModel(config, selection, target.id, configs.get(project.environmentId)),
     check(selection: ModelSelection) {
       if (
         !readEnvironmentScope(environmentId, AuthOrchestrationReadScope) ||

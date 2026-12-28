@@ -497,3 +497,35 @@ export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyAr
     ...(group.updateRequired ? { updateRequired: group.updateRequired } : {}),
   }));
 }
+
+// Account IDs are local to each server. Only remap an unambiguous same-driver, same-model match.
+export function handoffModel(
+  config: T3ServerConfig | null | undefined,
+  selection: ModelSelection,
+  project: ProjectId,
+  source?: T3ServerConfig | null,
+): ModelSelection {
+  if (!config) return selection;
+  const direct = config.providers.find((p) => p.instanceId === selection.instanceId);
+  if (direct?.models.some((m) => m.slug === selection.model)) return selection;
+  const driver =
+    source?.providers.find((p) => p.instanceId === selection.instanceId)?.driver ??
+    direct?.driver ??
+    (selection.instanceId === "codex" || /^codex_[a-f0-9-]{36}$/i.test(selection.instanceId)
+      ? "codex"
+      : undefined);
+  if (!driver) return selection;
+  const matches = config.providers.filter((p) => {
+    const candidate = { ...selection, instanceId: p.instanceId };
+    return (
+      p.driver === driver &&
+      p.availability !== "unavailable" &&
+      p.models.some((m) => m.slug === selection.model) &&
+      resolveSelectableModelSelection(config, candidate, project) &&
+      !isModelSelectionUnavailable(config, candidate, project)
+    );
+  });
+  return matches.length === 1 && matches[0]
+    ? { ...selection, instanceId: matches[0].instanceId }
+    : selection;
+}

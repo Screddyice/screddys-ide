@@ -79,3 +79,8 @@ export function approvalRedirectNotice(input: {
   }
   return null;
 }
+
+/** A takeover only creates a destination draft. Commands and attachments belong to the source. */
+export function canSubmitOfflineText(ready: boolean, prompt: string, hasExtras: boolean) {
+  return ready && !hasExtras && prompt.trim() !== "" && !prompt.trimStart().startsWith("/");
+}

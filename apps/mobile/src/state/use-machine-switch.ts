@@ -79,6 +79,7 @@ export function useThreadMachine(
 ): {
   readonly control: MachineSwitchControl | null;
   readonly move: MachineMove | null;
+  readonly pin: (destination: ScopedThreadRef) => void;
   readonly remember: (destination: ScopedThreadRef) => void;
   /** Tries the Mac at once; a phone that lost it can otherwise wait minutes to try again. */
   readonly lookForMac: () => void;
@@ -146,6 +147,16 @@ export function useThreadMachine(
       const usesCloud = saved?.cloud !== undefined && project?.environmentId === saved.cloud;
       if (!usesCloud || mode === "cloud" || !mac?.isEnabled) return;
       if (mac.connectionState !== "connected") void retry(mac.environmentId);
+    },
+    pin: (destination) => {
+      if (!saved?.mac || !saved.cloud || saved.mac === saved.cloud) return;
+      const chosen =
+        destination.environmentId === saved.mac
+          ? "mac"
+          : destination.environmentId === saved.cloud
+            ? "cloud"
+            : null;
+      if (chosen) update((current) => ({ modes: saveMode(destination, chosen, current) }));
     },
     remember: (destination) => {
       if (thread === null) return;

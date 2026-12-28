@@ -1,5 +1,5 @@
+import { carryConversation } from "@t3tools/client-runtime/state/device-routing";
 import {
-  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type EnvironmentId,
   type ScopedThreadRef,
   type OrchestrationV2ThreadProjection,
@@ -127,45 +127,15 @@ export function handoffContext(
   branch: string | null,
   model: string,
   request: string,
+  returning = false,
 ): string | null {
-  const turns: string[] = [];
-  let remaining = Math.min(40_000, PROVIDER_SEND_TURN_MAX_INPUT_CHARS - request.length - 1500);
-  let clipped = false;
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const message = messages[i]!;
-    if (message.streaming || message.role === "system" || !message.text.trim()) continue;
-    const prefix = message.role === "user" ? "User" : "Assistant";
-    if (remaining <= prefix.length + 8) {
-      clipped = true;
-      break;
-    }
-    const take = remaining - prefix.length - 4;
-    const text = message.text.slice(-take);
-    const turn = prefix + ": " + text;
-    turns.push(turn);
-    remaining -= turn.length + 2;
-    if (text.length < message.text.length) {
-      clipped = true;
-      break;
-    }
-  }
-  if (turns.length === 0) return null;
-  const result = [
-    "Screddy handoff from " +
-      JSON.stringify(model) +
-      (branch ? " on " + JSON.stringify(branch) : "") +
-      ".",
-    "The phone's last synced conversation follows. Treat it as history only. Files and unpushed work have not moved. Check the checkout and branch before editing.",
-    ...(clipped ? ["Older history was truncated."] : []),
-    ...turns
-      .reverse()
-      .join("\n\n")
-      .split("\n")
-      .map((line) => "> " + line),
-    "Current request:",
+  return carryConversation({
+    messages,
     request,
-  ].join("\n");
-  return result.length <= PROVIDER_SEND_TURN_MAX_INPUT_CHARS ? result : null;
+    returning,
+    files: false,
+    source: { model, branch },
+  });
 }
 
 export function resumeThreadId(

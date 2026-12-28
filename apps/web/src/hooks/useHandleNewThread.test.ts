@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import type { EnvironmentId, ProjectId, RuntimeMode } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, RuntimeMode, ThreadId } from "@t3tools/contracts";
 
 const testState = vi.hoisted(() => {
   let completeProjectFileRead: (value: null) => void = () => undefined;
@@ -30,13 +30,23 @@ const testState = vi.hoisted(() => {
     }),
   };
   const draftStore = {
-    getComposerDraft: vi.fn((draftId: string) => ({ draftId })),
+    getComposerDraft: vi.fn((draftId: string) => ({
+      draftId,
+      ...(draftId === "explicit-draft"
+        ? {
+            activeProvider: "mac",
+            modelSelectionExplicit: true,
+            modelSelectionByProvider: { mac: { instanceId: "mac", model: "chosen" } },
+          }
+        : {}),
+    })),
     getDraftSessionByLogicalProjectKey: vi.fn(() => storedDraft),
     getDraftSession: vi.fn(() =>
       openDraftRoute === null
         ? null
         : {
             logicalProjectKey: "remote-project",
+            environmentId: "environment-primary",
             promotedTo: null,
             threadId: "thread-open",
             createdAt: "2026-01-01T00:00:00.000Z",
@@ -109,6 +119,7 @@ const testState = vi.hoisted(() => {
       draftStore.createIndependentDraft.mockClear();
       draftStore.setLogicalProjectDraftThreadId.mockClear();
       draftStore.setPrompt.mockClear();
+      draftStore.setModelSelection.mockClear();
       projectFileRead = new Promise<null>((resolve) => {
         completeProjectFileRead = resolve;
       });
@@ -202,10 +213,17 @@ vi.mock("../composerDraftStore", () => {
 });
 vi.mock("../lib/chatThreadActions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/chatThreadActions")>()),
-  hasExplicitComposerModelSelection: () => false,
+
   resolveNewThreadModelSelectionOverride: () => null,
 }));
-vi.mock("../providerInstances", () => ({ resolveDefaultProviderModelSelection: () => null }));
+vi.mock("~/components/ui/toast", () => ({ toastManager: { add: vi.fn() } }));
+vi.mock("../providerInstances", () => ({
+  resolveDefaultProviderModelSelection: () => null,
+  resolveMachineModel: vi.fn((...args: unknown[]) => ({
+    instanceId: "codex",
+    model: (args[4] as { model?: string } | null)?.model ?? "hosted",
+  })),
+}));
 vi.mock("../lib/t3ProjectFileDefaults", () => ({
   readT3ProjectFile: () => testState.projectFileRead,
 }));
@@ -267,6 +285,28 @@ describe.each([
     },
   ],
 ])("useNewThreadHandler with a %s draft", (_, draft) => {
+  it("pins a transfer to its selected machine before navigation", async () => {
+    testState.reset(draft);
+    const opened = await useNewThreadHandler()(
+      { environmentId: "environment-ssh", projectId: "project-remote" } as never,
+      {
+        transferFrom: { environmentId: "mac" as EnvironmentId, threadId: "sidebar" as ThreadId },
+        envMode: "local",
+        prompt: "Continue.",
+      },
+    );
+    expect(testState.draftStore.getComposerDraft).toHaveBeenCalledWith({
+      environmentId: "mac",
+      threadId: "sidebar",
+    });
+    expect(opened).not.toBeNull();
+    expect(testState.draftStore.setDraftThreadContext).toHaveBeenCalledWith(opened?.draftId, {
+      environmentSelection: "manual",
+      loadBalancedEnvironmentId: null,
+    });
+    expect(testState.draftStore.setPrompt).toHaveBeenCalledWith(opened?.draftId, "Continue.");
+  });
+
   it("abandons a delayed draft open when the user navigates elsewhere", async () => {
     testState.reset(draft);
     const openThread = useNewThreadHandler();
@@ -366,6 +406,32 @@ describe("useNewThreadHandler", () => {
     expect(testState.draftStore.setPrompt).not.toHaveBeenCalled();
   });
 
+  it("never queues a transfer into a concurrently edited draft", async () => {
+    testState.reset(null);
+    const raced = {
+      draftId: "draft-raced",
+      environmentId: "environment-ssh",
+      promotedTo: null,
+      threadId: "thread-raced",
+    };
+    testState.draftStore.getDraftSessionByLogicalProjectKey
+      .mockReturnValueOnce(null)
+      .mockReturnValueOnce(raced as never);
+    testState.giveUserText("draft-raced");
+
+    const opened = await useNewThreadHandler()(
+      { environmentId: "environment-ssh", projectId: "project-remote" } as never,
+      {
+        transferFrom: { environmentId: "mac" as EnvironmentId, threadId: "sidebar" as ThreadId },
+        prompt: "Continue.",
+      },
+    );
+
+    expect(opened).toBeNull();
+    expect(testState.router.navigate).not.toHaveBeenCalled();
+    expect(testState.draftStore.setPrompt).not.toHaveBeenCalled();
+  });
+
   it("seeds the prompt into the empty draft that is already open", async () => {
     testState.reset(null);
     testState.openEmptyDraft("draft-open");
@@ -431,3 +497,75 @@ describe("default project selection", () => {
     ).toEqual({ environmentId: "first", projectId: "project" });
   });
 });
+
+it("maps an explicit choice on the reused draft instead of taking the other machine default", async () => {
+  testState.reset({
+    draftId: "explicit-draft",
+    threadId: "thread-existing",
+    environmentId: "environment-primary",
+    promotedTo: null,
+  });
+  testState.openEmptyDraft("explicit-draft");
+  await useNewThreadHandler()(
+    { environmentId: "environment-ssh", projectId: "project-remote" } as never,
+    { envMode: "local" },
+  );
+  expect(testState.draftStore.setModelSelection).toHaveBeenCalledWith(
+    "explicit-draft",
+    { instanceId: "codex", model: "chosen" },
+    expect.objectContaining({ explicit: true }),
+  );
+});
+
+it("leaves same-machine stored draft selection to the new thread default policy", async () => {
+  testState.reset({
+    draftId: "explicit-draft",
+    threadId: "thread-existing",
+    environmentId: "environment-ssh",
+    promotedTo: null,
+  });
+  await useNewThreadHandler()(
+    { environmentId: "environment-ssh", projectId: "project-remote" } as never,
+    { envMode: "local" },
+  );
+  expect(testState.draftStore.setModelSelection).not.toHaveBeenCalled();
+});
+it("leaves an open draft untouched when no destination model is ready", async () => {
+  testState.reset(null);
+  testState.openEmptyDraft("explicit-draft");
+  const { resolveMachineModel } = await import("../providerInstances");
+  vi.mocked(resolveMachineModel).mockReturnValueOnce(null).mockReturnValueOnce(null);
+  await expect(
+    useNewThreadHandler()(
+      { environmentId: "environment-ssh", projectId: "project-remote" } as never,
+      { envMode: "local" },
+    ),
+  ).resolves.toBeNull();
+  expect(testState.draftStore.setLogicalProjectDraftThreadId).not.toHaveBeenCalled();
+});
+
+it.each([false, true])(
+  "keeps the newer destination choice while loading settings (text %s)",
+  async (withText) => {
+    testState.reset(null, { envMode: null, startFromOrigin: false });
+    testState.openEmptyDraft("source");
+    testState.giveUserText("source");
+    testState.draftStore.getDraftSessionByLogicalProjectKey
+      .mockReturnValueOnce(null)
+      .mockReturnValueOnce({
+        draftId: "explicit-draft",
+        environmentId: "environment-ssh",
+        threadId: "newer",
+        promotedTo: null,
+      });
+    const pending = useNewThreadHandler()({
+      environmentId: "environment-ssh",
+      projectId: "project-remote",
+    } as never);
+    if (withText) testState.giveUserText("explicit-draft");
+    testState.completeProjectFileRead(null);
+    expect((await pending)?.draftId).toBe("explicit-draft");
+    expect(testState.draftStore.setModelSelection).not.toHaveBeenCalled();
+    expect(testState.draftStore.setPrompt).not.toHaveBeenCalled();
+  },
+);

@@ -62,6 +62,17 @@ export function offlineTakeoverTarget(
     : null;
 }
 
+/** A manual pick must never fall through to another connected machine. */
+export function selectedTransferTarget(
+  source: EnvironmentId,
+  selected: EnvironmentId,
+  candidates: Parameters<typeof offlineTakeoverTarget>[1],
+  ready: (id: EnvironmentId) => boolean,
+) {
+  const matches = candidates.filter((candidate) => candidate.environmentId === selected);
+  return matches.length === 1 ? offlineTakeoverTarget(source, matches, ready) : null;
+}
+
 export const DEVICE_TRANSFER_ACTION = "transfer";
 export type DeviceTransferActionId = `${typeof DEVICE_TRANSFER_ACTION}:${string}`;
 

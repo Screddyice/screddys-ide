@@ -433,7 +433,7 @@ describe("mobile task permissions", () => {
     const compose = (resumeId: ThreadId | null = null) =>
       useThreadComposerState({
         ...NO_SIDE_CHATS,
-        handoff: { target, label: "SRC", check, resumeId },
+        handoff: { target, label: "SRC", resolveModel: (selection) => selection, check, resumeId },
         onHandoff,
       });
     await compose().onSendMessage();

@@ -56,6 +56,7 @@ import { makeQueuedMessageMetadata } from "../lib/commandMetadata";
 import {
   describeUnavailableModelSelection,
   isModelSelectionUnavailable,
+  handoffModel,
 } from "../lib/modelOptions";
 
 import type { DraftComposerImageAttachment } from "../lib/composerImages";
@@ -190,7 +191,7 @@ export function useThreadDraftForThread(input: {
 export function useThreadComposerState(input: {
   readonly handoff?: Pick<
     NonNullable<ReturnType<typeof useScreddyHandoff>>,
-    "target" | "check" | "resumeId" | "label"
+    "target" | "resolveModel" | "check" | "resumeId" | "label"
   > | null;
   readonly onHandoff?: (destination: ScopedThreadRef) => void;
   /** Forks the thread into a side chat that gets `prompt`; resolves false when it did not start. */
@@ -550,7 +551,13 @@ export function useThreadComposerState(input: {
     },
   ) => {
     if (movingRef.current) return;
-    const { threadKey, draft, text, thread, modelSelection } = message;
+    const { threadKey, draft, text, thread } = message;
+    const modelSelection = handoffModel(
+      move.config,
+      message.modelSelection,
+      move.target.id,
+      selectedEnvironmentRuntime?.serverConfig,
+    );
     const stop = (reason: string) =>
       Dialog.alert(`Not moved to the ${move.label}`, `${reason} Your message is still here.`);
     if (!isPlainText(draft)) {
@@ -782,7 +789,8 @@ export function useThreadComposerState(input: {
       isHandoffDraft(draft)
     ) {
       if (handingOff.current) return null;
-      const problem = handoff.check(modelSelection);
+      const destinationModel = handoff.resolveModel(modelSelection);
+      const problem = handoff.check(destinationModel);
       if (problem) {
         Dialog.alert("Handoff unavailable", problem);
         return null;
@@ -792,6 +800,7 @@ export function useThreadComposerState(input: {
         thread.branch ?? null,
         thread.modelSelection.model,
         text,
+        handoff.resumeId !== null,
       );
       if (!message) {
         Dialog.alert(
@@ -826,7 +835,7 @@ export function useThreadComposerState(input: {
           createdAt: metadata.createdAt,
           text: message,
           attachments: [],
-          modelSelection,
+          modelSelection: destinationModel,
           runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
           interactionMode: thread.interactionMode,
           ...(resumeId

@@ -16,6 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ContextHandoffService from "./ContextHandoffService.ts";
+import { handoffCoverage } from "@t3tools/provider-core/server/handoffBudget";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
 
@@ -325,3 +326,29 @@ it.effect("inherited history stops at a missing fork ancestor", () =>
     assert.deepEqual(items, []);
   }),
 );
+
+it("keeps only recent same-thread CMEM read references without copying tool payloads", () => {
+  const item = importedItem({ role: "assistant", id: "base", text: "", ordinal: 1 });
+  if (item.type !== "assistant_message") throw new Error("Expected assistant fixture");
+  const items = Array.from({ length: 4 }, (_, i) => ({
+    ...item,
+    type: "dynamic_tool" as const,
+    id: TurnItemId.make("read-" + i),
+    toolName: "mcp__private_cmem__team_search",
+    input: "private query",
+    output: "private result",
+  }));
+  const coverage = handoffCoverage({
+    threadId: item.threadId,
+    coveredRunOrdinals: { from: 1, to: 2 },
+    items: [
+      ...items,
+      { ...items[0]!, threadId: ThreadId.make("other") },
+      { ...items[0]!, toolName: "cmem__save_note" },
+      { ...items[0]!, status: "failed" },
+    ],
+  });
+  assert.include(coverage, "read-3, read-2, read-1");
+  assert.notInclude(coverage.split("Source item range")[0]!, "read-0");
+  assert.notInclude(coverage, "private");
+});

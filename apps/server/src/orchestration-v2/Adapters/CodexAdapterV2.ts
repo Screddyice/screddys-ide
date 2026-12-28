@@ -3583,6 +3583,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         });
 
         const agentMessageDeltas = yield* makeProviderTextDeltaCoalescer({
+          immediateFirstDelta: true,
           flushIntervalMs: CODEX_ASSISTANT_DELTA_FLUSH_INTERVAL_MS,
           emit:
             /* Provider events include streaming deltas; avoid a span for each update. */
