@@ -58,7 +58,6 @@ import { ChatBannerLane } from "./chat/ChatBannerLane";
 import * as Schema from "effect/Schema";
 import {
   AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
   AuthSourceControlWriteScope,
   AuthPreviewOperateScope,
   AuthTerminalOperateScope,
@@ -397,6 +396,8 @@ import {
 } from "../deviceTransferStore";
 import { offlineTakeoverTarget, selectedTransferTarget } from "../lib/deviceTransfer";
 import { startDeviceTransfer } from "../lib/startDeviceTransfer";
+import { machineCanRunThreads } from "../lib/machineConnection";
+import { environmentCatalog } from "../connection/catalog";
 import { ThreadNow } from "./chat/ThreadNow";
 import { threadRuntimeIsActive, type ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
@@ -1922,9 +1923,8 @@ export default function ChatView(props: ChatViewProps) {
     (activeEnvironmentUnavailable || canOperateThread);
   const canChangeEnvironment = canRetargetDraft || canContinueOnMachine;
   const destinationReady = (id: EnvironmentId) =>
-    environmentById.get(id)?.connection.phase === "connected" &&
-    readEnvironmentScope(id, AuthOrchestrationReadScope) &&
-    readEnvironmentScope(id, AuthOrchestrationOperateScope);
+    environmentById.get(id)?.connection.phase === "connected" && machineCanRunThreads(id);
+  const canStillContinue = useStableCallback(() => canContinueOnMachine);
   const onEnvironmentChangeStable = useStableCallback(async (id: EnvironmentId) => {
     if (canRetargetDraft) return retargetDraft(id);
     if (
@@ -1939,7 +1939,7 @@ export default function ChatView(props: ChatViewProps) {
       serverThread.environmentId,
       id,
       logicalProjectEnvironments,
-      destinationReady,
+      (candidate) => environmentById.has(candidate),
     );
     if (!target) {
       toastManager.add({
@@ -1963,6 +1963,10 @@ export default function ChatView(props: ChatViewProps) {
           machineLabel: activeEnvironment?.label ?? "This machine",
         },
         target,
+        stillWanted: () =>
+          currentRouteThreadKeyRef.current === routeThreadKey &&
+          canStillContinue() &&
+          !sendInFlightRef.current,
       },
       (error: unknown) => {
         toastManager.add({
@@ -3115,24 +3119,30 @@ export default function ChatView(props: ChatViewProps) {
     scrollToEnd,
     setThreadError,
   });
-  const offlineTakeover =
-    canContinueOnMachine &&
-    !composerHasNonPromptContent &&
-    !resumableRunId &&
-    activeThread &&
-    activeEnvironmentUnavailable &&
-    (activeEnvironment?.connection.phase === "offline" ||
-      activeEnvironment?.connection.phase === "reconnecting")
+  const takeoverTarget =
+    canContinueOnMachine && !composerHasNonPromptContent && !resumableRunId && activeThread
       ? offlineTakeoverTarget(
           activeThread.environmentId,
           logicalProjectEnvironments,
           destinationReady,
         )
       : null;
+  const hadSession = useAtomValue(
+    environmentCatalog.sessionGenerationAtom(environmentId),
+    (generation) => generation > 0,
+  );
+  const activePhase = activeEnvironment?.connection.phase;
+  const offlineTakeover =
+    activeEnvironmentUnavailable &&
+    (activePhase === "offline" ||
+      activePhase === "reconnecting" ||
+      (activePhase === "connecting" && hadSession))
+      ? takeoverTarget
+      : null;
   const onOfflineSend = async (message: string) => {
     if (
-      !offlineTakeover ||
-      !destinationReady(offlineTakeover.environmentId) ||
+      !takeoverTarget ||
+      !machineCanRunThreads(takeoverTarget.environmentId) ||
       !activeThread ||
       transferring.current
     )
@@ -3150,14 +3160,15 @@ export default function ChatView(props: ChatViewProps) {
           offline: true,
           machineLabel: activeEnvironment?.label ?? "This machine",
         },
-        target: offlineTakeover,
+        target: takeoverTarget,
         message,
         autoSend: true,
+        stillWanted: () => currentRouteThreadKeyRef.current === routeThreadKey,
       },
       (error: unknown) => {
         toastManager.add({
           type: "error",
-          title: `Could not continue on ${offlineTakeover.label}`,
+          title: `Could not continue on ${takeoverTarget.label}`,
           description:
             error instanceof Error ? error.message : "Try again once a machine is connected.",
         });
@@ -3238,7 +3249,9 @@ export default function ChatView(props: ChatViewProps) {
     sideChatDisabledReason,
     handleNewThreadInActiveProject,
     persistThreadSettingsForNextTurn,
-    ...(offlineTakeover ? { onOfflineSend } : {}),
+    ...(offlineTakeover || (takeoverTarget && !activeEnvironmentUnavailable)
+      ? { onOfflineSend }
+      : {}),
   });
   const autoSendQueued = useDeviceTransferStore(
     (state) => draftId !== null && state.autoSendDraftIds.has(draftId),
