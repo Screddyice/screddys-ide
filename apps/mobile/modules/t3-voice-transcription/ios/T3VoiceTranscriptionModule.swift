@@ -1,10 +1,24 @@
+import AVFoundation
 import AudioToolbox
 import ExpoModulesCore
 import Foundation
 
 public class T3VoiceTranscriptionModule: Module {
+  private let speech = AVSpeechSynthesizer()
+
   public func definition() -> ModuleDefinition {
     Name("T3VoiceTranscription")
+
+    AsyncFunction("speakReply") { (text: String) in
+      self.speech.stopSpeaking(at: .immediate)
+      let reply = AVSpeechUtterance(string: text)
+      reply.voice = AVSpeechSynthesisVoice(language: Locale.preferredLanguages.first)
+      self.speech.speak(reply)
+    }.runOnQueue(.main)
+
+    AsyncFunction("stopReply") {
+      self.speech.stopSpeaking(at: .immediate)
+    }.runOnQueue(.main)
 
     AsyncFunction("decodeRecording") { (uri: URL) throws -> Data in
       guard uri.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }

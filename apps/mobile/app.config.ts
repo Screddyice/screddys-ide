@@ -217,7 +217,7 @@ const config: ExpoConfig = {
     supportsTablet: true,
     requireFullScreen: process.env.T3_SHOWCASE_CAPTURE_BUILD === "1",
     bundleIdentifier: iosBundleIdentifier,
-    ...(screddyAccountHash && isIosPersonalTeamBuild ? { buildNumber: "2" } : {}),
+    ...(screddyAccountHash && isIosPersonalTeamBuild ? { buildNumber: "15" } : {}),
     infoPlist: {
       UISupportedInterfaceOrientations: [
         "UIInterfaceOrientationPortrait",

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+pnpm --filter @t3tools/mobile exec vp test run src/features/home/MissionContext.test.tsx src/features/home/buildMissionContext.test.ts src/features/home/desktopSnapshot.test.ts src/features/home/missionOrbit.test.ts src/features/home/screemVoice.test.ts
 pnpm --filter @t3tools/shared exec vp test run src/usageLimits.test.ts src/grokBotPrompt.test.ts src/serverSettings.test.ts src/followUpSuggestion.test.ts src/modelCollaboration.test.ts
 pnpm --filter @t3tools/scripts exec vp test run vendor-submodule.test.ts
 pnpm --filter @t3tools/contracts exec vp test run src/orchestrationV2Lineage.test.ts
