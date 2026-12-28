@@ -7,6 +7,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProjectId,
+  ThreadId,
   type VcsListRefsResult,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -413,14 +414,20 @@ it("offers the destination model for a new offline task and preserves the defaul
     modelSelection: { model: "sonnet" },
   });
   expect(check).toHaveBeenCalledOnce();
+  await act(async () =>
+    screen.current.switchEnvironment(screen.current.selectedProject!.environmentId),
+  );
+  expect(screen.current.handoff).toBeNull();
   act(() => screen.current.setPrompt("/clear"));
   expect(screen.current.handoff).toBeNull();
 });
 
 it("starts a new thread on the reachable machine until the user picks one", async () => {
   using screen = setup();
+  const pin = vi.fn();
   // The Mac ("one") is away, so its project "b" continues on "two".
   mocks.machine.mockImplementation((selected: EnvironmentProject | null) => ({
+    pin,
     move: selected === screen.projects[1] ? { target: screen.projects[2] } : null,
     lookForMac: () => {},
   }));
@@ -430,8 +437,14 @@ it("starts a new thread on the reachable machine until the user picks one", asyn
   expect(screen.current.selectedProject).toEqual(screen.projects[2]);
   expect(screen.current.prompt).toBe("keep this draft");
 
+  const threadId = ThreadId.make("created");
+  screen.current.rememberMachine({ environmentId: EnvironmentId.make("two"), threadId });
+  expect(pin).not.toHaveBeenCalled();
   await act(async () => screen.current.switchEnvironment(EnvironmentId.make("one")));
   expect(screen.current.selectedProject).toEqual(screen.projects[1]);
+  const ref = { environmentId: EnvironmentId.make("one"), threadId };
+  screen.current.rememberMachine(ref);
+  expect(pin).toHaveBeenCalledWith(ref);
 });
 
 it("goes back to the Mac only while the draft is empty", async () => {

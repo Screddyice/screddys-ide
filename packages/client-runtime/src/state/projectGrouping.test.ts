@@ -2,7 +2,11 @@ import { EnvironmentId, ProjectId, SourceControlProviderKind } from "@t3tools/co
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentProject } from "./models.ts";
-import { chooseLoadBalancedEnvironment } from "../load-balancing.ts";
+import {
+  chooseLoadBalancedEnvironment,
+  needsAutomaticPick,
+  waitingForCapacity,
+} from "../load-balancing.ts";
 import {
   buildProjectGroups,
   deriveLogicalProjectKeyFromSettings,
@@ -24,6 +28,16 @@ describe("load balancing shared project machines", () => {
     availableMemoryBytes: 8_000,
     totalMemoryBytes: 16_000,
   };
+
+  it("reselects an offline automatic draft without waiting on a slow peer", () => {
+    expect(needsAutomaticPick(true, "mac", "offline", false)).toBe(true);
+    expect(needsAutomaticPick(true, "mac", "reconnecting", false)).toBe(true);
+    expect(needsAutomaticPick(true, "mac", "connecting", false)).toBe(false);
+    expect(needsAutomaticPick(true, "mac", "offline", true)).toBe(false);
+    expect(needsAutomaticPick(false, "mac", "offline", false)).toBe(false);
+    expect(waitingForCapacity("src", [{ pending: true }, { pending: false }])).toBe(false);
+    expect(waitingForCapacity(null, [{ pending: true }])).toBe(true);
+  });
 
   it("compares three machines using free capacity and preference", () => {
     const candidates = [

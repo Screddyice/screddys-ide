@@ -92,6 +92,7 @@ import { environmentPresentations } from "../../state/presentation";
 import {
   approvalRedirectNotice,
   loadBalancingSendWarning,
+  canSubmitOfflineText,
   multipleModelSendBlock,
   referencedThreadContexts,
 } from "./composerSend.logic";
@@ -240,7 +241,7 @@ interface ComposerSendInput {
   readonly sideChatDisabledReason: string | null;
   readonly handleNewThreadInActiveProject: () => void;
   /** Moves the thread to another machine with this message while its own is offline; false if it cannot. */
-  readonly onOfflineSend?: (message: string) => boolean;
+  readonly onOfflineSend?: (message: string) => Promise<"unavailable" | "failed" | "queued">;
   readonly persistThreadSettingsForNextTurn: (input: {
     threadId: ThreadId;
     createdAt: string;
@@ -356,6 +357,7 @@ export function useComposerSend(input: ComposerSendInput) {
     setThreadError,
   });
   const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
+  const pendingTransfer = useRef(new Set<string>());
   const composerSendGenerationRef = useRef(0);
   const environmentUnavailableSendToastSlotRef = useRef(0);
   // A send awaits uploads before it declines, so it reads the approvals pending by then.
@@ -405,13 +407,18 @@ export function useComposerSend(input: ComposerSendInput) {
         }),
       );
     };
+    const offlineText =
+      activeEnvironmentUnavailable &&
+      onOfflineSend !== undefined &&
+      !directAnnotation &&
+      canSubmitOfflineText(true, promptAtSend, draftHasNonPromptContent(composerDraftTarget));
     if (
-      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
+      (!offlineText && !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) ||
       !activeThread ||
       (isSendBusy && !sendQueuesBehindSetup) ||
       isRevertingCheckpoint ||
       !clientSettingsHydrated ||
-      threadDetailLoading ||
+      (threadDetailLoading && !offlineText) ||
       readPendingEnvironmentChange() !== null ||
       sendInFlightRef.current ||
       feedbackUploadsInFlightRef.current.has(routeThreadKey)
@@ -433,17 +440,29 @@ export function useComposerSend(input: ComposerSendInput) {
       });
       return;
     }
-    if (
-      activeEnvironmentUnavailable &&
-      !directAnnotation &&
-      promptAtSend.trim() !== "" &&
-      !draftHasNonPromptContent(composerDraftTarget) &&
-      onOfflineSend?.(promptAtSend)
-    ) {
-      promptRef.current = "";
-      setComposerDraftPrompt(composerDraftTarget, "");
-      composerRef.current?.resetCursorState();
-      return;
+    if (offlineText && onOfflineSend) {
+      if (pendingTransfer.current.has(routeThreadKey)) return;
+      const result = await sendOfflineOnce(
+        pendingTransfer.current,
+        routeThreadKey,
+        onOfflineSend,
+        promptAtSend,
+      );
+      if (result === "failed") return;
+      if (result === "queued") {
+        const here = currentRouteThreadKeyRef.current === routeThreadKey;
+        const latest = here
+          ? promptRef.current
+          : useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt;
+        if (latest === promptAtSend) {
+          setComposerDraftPrompt(composerDraftTarget, "");
+          if (here) {
+            promptRef.current = "";
+            composerRef.current?.resetCursorState();
+          }
+        }
+        return;
+      }
     }
     if (activeEnvironmentUnavailable) {
       const toastSlot = environmentUnavailableSendToastSlotRef.current;
@@ -1425,4 +1444,18 @@ export function useComposerSend(input: ComposerSendInput) {
   };
 
   return { onSend };
+}
+
+async function sendOfflineOnce(
+  pending: Set<string>,
+  key: string,
+  send: NonNullable<ComposerSendInput["onOfflineSend"]>,
+  prompt: string,
+) {
+  pending.add(key);
+  try {
+    return await send(prompt);
+  } finally {
+    pending.delete(key);
+  }
 }

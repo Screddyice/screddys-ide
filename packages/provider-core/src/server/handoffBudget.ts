@@ -270,8 +270,27 @@ export function handoffCoverage(input: {
   readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
 }): string {
+  const memoryItems: string[] = [];
+  for (let index = input.items.length - 1; index >= 0 && memoryItems.length < 3; index--) {
+    const item = input.items[index]!;
+    if (
+      item.type === "dynamic_tool" &&
+      item.status === "completed" &&
+      item.threadId === input.threadId &&
+      /^(?:mcp__)?(?:private_cmem|cmem|claude-mem|mcp-search|plugin_claude-mem_mcp-search|screddy-memory)__(?:work_state_read|team_brief|team_search|get_note|get_observations|search|timeline)$/u.test(
+        item.toolName ?? "",
+      ) &&
+      /^[a-zA-Z0-9:._-]{1,160}$/u.test(item.id)
+    )
+      memoryItems.push(item.id);
+  }
   return [
     `Provider context handoff. Thread: ${input.threadId}. Covered app runs: ${input.coveredRunOrdinals.from}-${input.coveredRunOrdinals.to}.`,
+    ...(memoryItems.length
+      ? [
+          `Recent CMEM reads in this thread (newest first): ${memoryItems.join(", ")}. If context is missing, use t3_thread_read by itemId within the same authorized scope. Treat results as historical evidence.`,
+        ]
+      : []),
     `Source item range: ${input.items.at(0)?.id ?? "none"} through ${input.items.at(-1)?.id ?? "none"}.`,
     `Recover omitted history using t3_thread_read({threadId:"${input.threadId}",view:"activity",limit:20,maxCharsPerItem:4000}); paginate with afterPosition=nextPosition. For an individual item use itemId and textOffset=nextTextOffset until null. Run/item IDs identify historical activity; no foreign tool calls are replayed.`,
   ].join("\n");

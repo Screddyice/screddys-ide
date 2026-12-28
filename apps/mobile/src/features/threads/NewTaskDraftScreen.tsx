@@ -670,6 +670,7 @@ export function NewTaskDraftScreen(props: {
       );
       return null;
     }
+    flow.rememberMachine({ environmentId: message.environmentId, threadId: message.threadId });
     promptInputRef.current?.blur();
     navigation.dispatch(
       CommonActions.setParams(

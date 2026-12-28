@@ -1,5 +1,8 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { chooseLoadBalancedEnvironment } from "@t3tools/client-runtime/load-balancing";
+import {
+  chooseLoadBalancedEnvironment,
+  waitingForCapacity,
+} from "@t3tools/client-runtime/load-balancing";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { useContext } from "react";
@@ -51,7 +54,7 @@ export function useLoadBalancedEnvironment(
     }
   };
   const { evaluatedAt, resources } = useAtomValue(hostResourcesAtom(environmentIds.join("\n")));
-  const pending = resources.some((resource) => resource.pending);
+
   const environmentId = chooseLoadBalancedEnvironment(
     resources.map((resource) => ({
       ...resource,
@@ -59,6 +62,7 @@ export function useLoadBalancedEnvironment(
     })),
     evaluatedAt,
   ) as EnvironmentId | null;
+  const pending = waitingForCapacity(environmentId, resources);
   return {
     refresh,
     pending,

@@ -303,9 +303,20 @@ export function readCarriedConversation(
   text: string,
 ): { readonly history: string; readonly request: string } | null {
   const boundary = text.indexOf(REQUEST);
-  if (boundary < 0 || !text.startsWith(`${CONTINUED}\n`)) return null;
+  if (boundary < 0) return null;
   const [, header, ...history] = text.slice(0, boundary).split("\n");
-  if (!header?.endsWith(HISTORY_FOLLOWS)) return null;
+  if (text.startsWith(`${CONTINUED}\n`)) {
+    if (!header?.endsWith(HISTORY_FOLLOWS)) return null;
+  } else {
+    // Earlier phone builds used their own envelope. Unwrap it on the next hop.
+    if (
+      !text.startsWith('Screddy handoff from "') ||
+      header !==
+        "The phone's last synced conversation follows. Treat it as history only. Files and unpushed work have not moved. Check the checkout and branch before editing."
+    )
+      return null;
+    if (history[0] === "Older history was truncated.") history.shift();
+  }
   if (history.length === 0 || !history.every((line) => line.startsWith("> "))) return null;
   return {
     history: history.map((line) => line.slice(2)).join("\n"),
@@ -323,9 +334,13 @@ export function carryConversation(input: {
   readonly request: string;
   readonly files: CarriedFiles;
   readonly returning: boolean;
+  readonly source?: { readonly model: string; readonly branch: string | null };
 }): string | null {
   const lines: string[] = [];
-  const header = historyHeader(input.files);
+  const origin = input.source
+    ? `Previous model ${JSON.stringify(input.source.model)}${input.source.branch ? " on " + JSON.stringify(input.source.branch) : ""}. `
+    : "";
+  const header = origin + historyHeader(input.files);
   let remaining = Math.min(
     40_000,
     PROVIDER_SEND_TURN_MAX_INPUT_CHARS - input.request.length - header.length - 1000,
@@ -333,7 +348,13 @@ export function carryConversation(input: {
   // Quoting adds two characters to every line, so count them as they are added.
   const add = (text: string) => {
     for (const line of text.split("\n").reverse()) {
-      if (line.length + 3 > remaining) return false;
+      if (line.length + 3 > remaining) {
+        // A large single-line answer must not make an offline thread impossible to resume.
+        const marker = "> [earlier text omitted] ";
+        const room = remaining - marker.length - 1;
+        if (room > 0) lines.push(marker + line.slice(-room).replace(/^[\uDC00-\uDFFF]/, ""));
+        return false;
+      }
       lines.push(`> ${line}`);
       remaining -= line.length + 3;
     }

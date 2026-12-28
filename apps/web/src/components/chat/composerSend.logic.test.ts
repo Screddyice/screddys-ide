@@ -6,6 +6,7 @@ import { threadContextReference } from "../../lib/composerContextRecords";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import {
   approvalRedirectNotice,
+  canSubmitOfflineText,
   loadBalancingSendWarning,
   multipleModelSendBlock,
   referencedThreadContexts,
@@ -123,4 +124,12 @@ describe("approvalRedirectNotice", () => {
     expect(approvalRedirectNotice({ ...settled, declined: false })).toBeNull();
     expect(approvalRedirectNotice(settled)).toBeNull();
   });
+});
+
+it("can continue plain text without an online source model but keeps commands and attached work local", () => {
+  expect(canSubmitOfflineText(true, "continue", false)).toBe(true);
+  expect(canSubmitOfflineText(false, "continue", false)).toBe(false);
+  expect(canSubmitOfflineText(true, " /compact", false)).toBe(false);
+  expect(canSubmitOfflineText(true, "continue", true)).toBe(false);
+  expect(canSubmitOfflineText(true, "  ", false)).toBe(false);
 });

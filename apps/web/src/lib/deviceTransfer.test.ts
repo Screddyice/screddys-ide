@@ -3,6 +3,7 @@ import { expect, it } from "vite-plus/test";
 
 import {
   offlineTakeoverTarget,
+  selectedTransferTarget,
   deviceTransferPrompt,
   parseDeviceTransferPrompt,
   deviceTransferSetupTargets,
@@ -59,6 +60,19 @@ it("hands an offline machine's thread to a connected machine with the project, t
     candidate("cloud", "server"),
     candidate("bare", "server", null),
   ];
+  expect(
+    selectedTransferTarget(mac, env("laptop"), candidates, connected(["laptop", "cloud"])),
+  ).toEqual({ ...project("laptop", "p-laptop"), label: "laptop" });
+  for (const unavailable of ["mac", "cloud", "bare", "other"]) {
+    expect(
+      selectedTransferTarget(
+        mac,
+        env(unavailable),
+        candidates,
+        connected(["mac", "bare", "laptop"]),
+      ),
+    ).toBeNull();
+  }
   expect(offlineTakeoverTarget(mac, candidates, connected(["laptop", "cloud", "bare"]))).toEqual({
     environmentId: "cloud",
     projectId: "p-cloud",

@@ -40,6 +40,7 @@ function providerTextBufferKey(turnId: string, itemId: string): string {
 export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCoalescer")(
   function* (input: {
     readonly flushIntervalMs: number;
+    readonly immediateFirstDelta?: boolean;
     readonly emit: (update: ProviderTextDeltaUpdate) => Effect.Effect<void>;
   }): Effect.fn.Return<ProviderTextDeltaCoalescer, never, Scope.Scope> {
     const buffered = yield* Ref.make(new Map<string, BufferedProviderText>());
@@ -104,18 +105,22 @@ export const makeProviderTextDeltaCoalescer = Effect.fn("makeProviderTextDeltaCo
               Effect.gen(function* () {
                 const shouldSchedule = yield* flushLock.withPermit(
                   Effect.gen(function* () {
+                    const key = providerTextBufferKey(turnId, itemId);
+                    const first =
+                      input.immediateFirstDelta === true && !(yield* Ref.get(buffered)).has(key);
+                    if (first) yield* input.emit({ turnId, itemId, text: delta, completed: false });
                     yield* Ref.update(buffered, (current) => {
-                      const key = providerTextBufferKey(turnId, itemId);
                       const existing = current.get(key);
                       const next = new Map(current);
                       next.set(key, {
                         turnId,
                         itemId,
                         text: `${existing?.text ?? ""}${delta}`,
-                        dirty: true,
+                        dirty: !first,
                       });
                       return next;
                     });
+                    if (first) return false;
                     return yield* Ref.modify(flushScheduled, (scheduled) => [!scheduled, true]);
                   }),
                 );

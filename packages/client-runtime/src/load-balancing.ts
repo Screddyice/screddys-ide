@@ -38,3 +38,25 @@ export function chooseLoadBalancedEnvironment(
   }
   return selected;
 }
+
+/** A resolved automatic draft stays put until its host goes away. */
+export function needsAutomaticPick(
+  automatic: boolean,
+  picked: string | null | undefined,
+  phase: string | undefined,
+  hasAttachments: boolean,
+) {
+  return (
+    automatic &&
+    !hasAttachments &&
+    (!picked || phase === "offline" || phase === "reconnecting" || phase === "error")
+  );
+}
+
+/** A fresh, eligible host can start immediately even if another probe is stalled. */
+export function waitingForCapacity(
+  pick: string | null,
+  probes: ReadonlyArray<{ readonly pending: boolean }>,
+) {
+  return pick === null && probes.some((probe) => probe.pending);
+}

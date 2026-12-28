@@ -458,7 +458,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const composerDraftKey = props.draftKey ?? composerOwnerKey;
   const draftAtRender = useComposerDraft(composerDraftKey);
   const { text: draftMessage, attachments: draftAttachments } = draftAtRender;
-  const targetLabel = isHandoffDraft(draftAtRender) ? props.handoffLabel : null;
+  const targetLabel = isHandoffDraft(draftAtRender)
+    ? props.machine?.route.kind === "move"
+      ? props.machine.route.machine === "cloud"
+        ? "Cloud"
+        : "Mac"
+      : props.handoffLabel
+    : null;
   const queuedEdit = props.queuedEdit ?? null;
   const hasContent =
     draftMessage.trim().length > 0 ||

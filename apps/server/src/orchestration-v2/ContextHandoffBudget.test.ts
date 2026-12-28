@@ -431,10 +431,12 @@ describe("handoff delivery", () => {
       const result = yield* deliverContextHandoffs({
         handoffs: [durable],
         providerThread,
+        recall: () => Effect.succeed("prior decision"),
         budget: 16_000,
         alreadyDeliveredItemIds: new Set(),
         inject: (value) => {
           assert.include(value.context, "omitted 2 items");
+          assert.include(value.context, "prior decision");
           assert.notInclude(
             value.messages.map((item) => item.itemId),
             oversized.itemId,

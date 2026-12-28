@@ -40,11 +40,13 @@ import {
   DEFAULT_HANDOFF_TOKEN_CAP,
   handoffTokenCapConfig,
   handoffBudget,
+  historyCost,
   attachmentTokenAllowance,
   contextUsageForHandoff,
   historicalMessage,
   latestNativeContextUsage,
 } from "@t3tools/provider-core/server/handoffBudget";
+import { recallCmem, cmemNote } from "./CmemRecall.ts";
 import { deliverContextHandoffs, withInlineContext } from "./ContextHandoffDelivery.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -1572,10 +1574,46 @@ export const layer: Layer.Layer<
           ],
         });
       });
+      // The first normal prompt after a successful compact can use the same native
+      // session's snapshot. Never change /compact itself or read memory on ordinary sends.
+      const previous = projection.runs.find((candidate) => candidate.ordinal === run.ordinal - 1);
+      const afterCompact =
+        previous?.status === "completed" &&
+        previous.providerThreadId === providerThread.id &&
+        sameNativeThread &&
+        projection.messages.some(
+          (candidate) =>
+            candidate.id === previous.userMessageId && isCompactionCommandMessage(candidate),
+        ) &&
+        !isCompactionCommandMessage(message) &&
+        !goalCommand &&
+        !noteContinuation &&
+        effectiveHandoffs.length === 0 &&
+        retryHandoff.length === 0 &&
+        sideChatHandoff === undefined;
+      const recall = (source: OrchestrationV2ProviderThread | undefined) =>
+        source && source.appThreadId === projection.thread.id && source.ownerNodeId === null
+          ? recallCmem(source, resolvedRuntimePolicy.cwd, DateTime.toEpochMillis(now))
+          : Effect.succeed("");
       const startWithHandoffs = Effect.fn("ProviderTurnStartService.startWithHandoffs")(
         function* (turnInput: Parameters<typeof session.startTurn>[0], compact = false) {
           const delivery = yield* deliverContextHandoffs({
             handoffs: [...effectiveHandoffs, ...retryHandoff],
+            recall: (pending) => {
+              const ids = new Set(
+                pending
+                  .filter(
+                    (item) =>
+                      item.threadId === projection.thread.id &&
+                      item.strategy !== "fork_delta_summary",
+                  )
+                  .flatMap((item) => item.fromProviderThreadIds),
+              );
+              const source = projection.providerThreads
+                .filter((item) => ids.has(item.id) && item.ownerNodeId === null)
+                .sort((a, b) => (b.lastRunOrdinal ?? 0) - (a.lastRunOrdinal ?? 0))[0];
+              return recall(source);
+            },
             deferInline: compact || goalCommand,
             providerThread: runningProviderThread,
             budget,
@@ -1591,6 +1629,11 @@ export const layer: Layer.Layer<
                 }),
             persist: persistHandoff,
           });
+          let compactNote = "";
+          if (afterCompact && !compact) {
+            const note = cmemNote(yield* recall(providerThread));
+            if (note && historyCost([], note) <= (yield* budget)) compactNote = note;
+          }
           if (!(yield* isCurrentAttemptInStatus("running"))) return;
           const start = compact ? session.compactThread! : session.startTurn;
           // Like history, the side chat context waits for a turn that sends a prompt.
@@ -1598,7 +1641,7 @@ export const layer: Layer.Layer<
             sideChatHandoff === undefined || compact || goalCommand
               ? ""
               : sideChatHandoff.summaryText;
-          const context = [delivery.context, sideChatContext, restartNote]
+          const context = [delivery.context, compactNote, sideChatContext, restartNote]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
@@ -1666,7 +1709,8 @@ export const layer: Layer.Layer<
         retryHandoff.length === 0 &&
         sideChatHandoff === undefined &&
         restartNote === "" &&
-        !noteContinuation
+        !noteContinuation &&
+        !afterCompact
           ? session
           : makeDeliverySession(session, startWithHandoffs);
       return runExecution.startRootRun({

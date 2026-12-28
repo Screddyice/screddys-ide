@@ -1,5 +1,6 @@
 import { isHandoffDraft, canHandOffThread } from "../../state/screddy-handoff";
 import { useThreadOutboxMessages } from "../../state/use-thread-outbox";
+import { useThreadMachine } from "../../state/use-machine-switch";
 import { useScreddyHandoff } from "../../state/use-screddy-handoff";
 import {
   getPromptControlledTraits,
@@ -1324,7 +1325,9 @@ export function ExistingThreadSettingsRouteScreen({
     selectedEnvironmentRuntime,
     selectedThreadProject,
   } = useThreadSelection();
-  const destination = useScreddyHandoff(selectedThreadProject, selectedThread);
+  const legacy = useScreddyHandoff(selectedThreadProject, selectedThread);
+  const { move } = useThreadMachine(selectedThreadProject, selectedThread);
+  const destination = move ?? legacy;
   const outbox = useThreadOutboxMessages();
   // Streamed text would otherwise re-render the whole model picker on every delta.
   const structure = useQuietThreadStructure(selectedThreadDetailRef);
@@ -1348,7 +1351,9 @@ export function ExistingThreadSettingsRouteScreen({
     canHandOffThread(selectedThread)
       ? destination
       : null;
-  const serverConfig = handoff?.config ?? selectedEnvironmentRuntime?.serverConfig ?? null;
+  const serverConfig = handoff
+    ? handoff.config
+    : (selectedEnvironmentRuntime?.serverConfig ?? null);
   const projectId = handoff?.target.id ?? selectedThread.projectId;
   const modelSelection = draftSettings.modelSelection ?? selectedThread.modelSelection;
   const modelDriver = serverConfig?.providers.find(

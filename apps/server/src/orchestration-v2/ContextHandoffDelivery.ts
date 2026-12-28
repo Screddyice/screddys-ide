@@ -5,6 +5,7 @@ import type {
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { ContextHandoffBudgetError } from "@t3tools/provider-core/server/failure";
 import * as Effect from "effect/Effect";
+import { cmemNote } from "./CmemRecall.ts";
 import * as Schema from "effect/Schema";
 import {
   historyCost,
@@ -22,6 +23,9 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     readonly handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>;
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly budget: number | Effect.Effect<number, BudgetError>;
+    readonly recall?: (
+      pending: ReadonlyArray<OrchestrationV2ContextHandoff>,
+    ) => Effect.Effect<string>;
     readonly deferInline?: boolean;
     readonly alreadyDeliveredItemIds: ReadonlySet<string>;
     readonly inject?: (
@@ -78,6 +82,17 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       if (input.deferInline) return { context: "", delivered: Effect.void, unsent: Effect.void };
       return yield* new ContextHandoffBudgetError();
     }
+    // Only spend spare bytes. Recall must never evict an intact conversation item.
+    let context = selected.context;
+    if (
+      selected.omittedItems > 0 &&
+      input.recall &&
+      budget - historyCost(selected.messages, context) > 128
+    ) {
+      const note = cmemNote(yield* input.recall(pending));
+      const extended = context + "\n" + note;
+      if (note && historyCost(selected.messages, extended) <= budget) context = extended;
+    }
     const omittedItemIds = new Set(selected.omittedItemIds);
     const persist = (status: "pending" | "injected" | "inline") =>
       Effect.forEach(
@@ -122,7 +137,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       yield* persist("pending");
       const injected = yield* input.inject({
         messages: selected.messages,
-        context: selected.context,
+        context,
       });
       if (injected) {
         yield* persist("injected");
@@ -137,7 +152,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       return { context: "", delivered: Effect.void, unsent: Effect.void };
     }
     return {
-      context: renderHistory(selected.messages, selected.context),
+      context: renderHistory(selected.messages, context),
       delivered: persist("inline"),
       unsent: Effect.forEach(pending, input.persist, { discard: true }),
     };

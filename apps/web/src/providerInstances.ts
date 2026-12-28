@@ -278,6 +278,42 @@ export function resolveDefaultProviderModelSelection(
   return model ? { instanceId, model } : null;
 }
 
+export function resolveMachineModel(
+  providers: ReadonlyArray<ServerProvider>,
+  settings: ServerSettings,
+  projectId: ProjectId,
+  preferred: ModelSelection | null,
+  carried: ModelSelection | null,
+): ModelSelection | null {
+  const ready = new Set(
+    providerInstanceEntriesFor(providers, settings, projectId)
+      .filter(isProviderInstancePickerReady)
+      .map((entry) => entry.instanceId),
+  );
+  const candidates = providers
+    .filter(
+      (p) =>
+        ready.has(p.instanceId) &&
+        p.installed &&
+        p.auth.status !== "unauthenticated" &&
+        p.availability !== "unavailable" &&
+        !p.instanceId.startsWith("screddy-local-") &&
+        !isRetiredModelPickerDriver(p.driver),
+    )
+    .map((p) => ({ ...p, models: p.models.filter((m) => !m.slug.startsWith("screddy-local/")) }))
+    .filter((p) => p.models.length > 0);
+  for (const choice of [preferred, carried]) {
+    if (
+      choice &&
+      candidates.some(
+        (p) => p.instanceId === choice.instanceId && p.models.some((m) => m.slug === choice.model),
+      )
+    )
+      return choice;
+  }
+  return resolveProjectDefaultProviderModelSelection(candidates, settings, projectId);
+}
+
 export function resolveProjectDefaultProviderModelSelection(
   providers: ReadonlyArray<ServerProvider>,
   settings: ServerSettings,

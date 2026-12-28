@@ -205,7 +205,10 @@ vi.mock("../lib/chatThreadActions", async (importOriginal) => ({
   hasExplicitComposerModelSelection: () => false,
   resolveNewThreadModelSelectionOverride: () => null,
 }));
-vi.mock("../providerInstances", () => ({ resolveDefaultProviderModelSelection: () => null }));
+vi.mock("../providerInstances", () => ({
+  resolveDefaultProviderModelSelection: () => null,
+  resolveMachineModel: () => ({ instanceId: "codex", model: "hosted" }),
+}));
 vi.mock("../lib/t3ProjectFileDefaults", () => ({
   readT3ProjectFile: () => testState.projectFileRead,
 }));
@@ -267,6 +270,20 @@ describe.each([
     },
   ],
 ])("useNewThreadHandler with a %s draft", (_, draft) => {
+  it("pins a transfer to its selected machine before navigation", async () => {
+    testState.reset(draft);
+    const opened = await useNewThreadHandler()(
+      { environmentId: "environment-ssh", projectId: "project-remote" } as never,
+      { transferFrom: "mac" as EnvironmentId, envMode: "local", prompt: "Continue." },
+    );
+    expect(opened).not.toBeNull();
+    expect(testState.draftStore.setDraftThreadContext).toHaveBeenCalledWith(opened?.draftId, {
+      environmentSelection: "manual",
+      loadBalancedEnvironmentId: null,
+    });
+    expect(testState.draftStore.setPrompt).toHaveBeenCalledWith(opened?.draftId, "Continue.");
+  });
+
   it("abandons a delayed draft open when the user navigates elsewhere", async () => {
     testState.reset(draft);
     const openThread = useNewThreadHandler();
@@ -363,6 +380,29 @@ describe("useNewThreadHandler", () => {
     );
 
     expect(opened?.draftId).toBe("draft-raced");
+    expect(testState.draftStore.setPrompt).not.toHaveBeenCalled();
+  });
+
+  it("never queues a transfer into a concurrently edited draft", async () => {
+    testState.reset(null);
+    const raced = {
+      draftId: "draft-raced",
+      environmentId: "environment-ssh",
+      promotedTo: null,
+      threadId: "thread-raced",
+    };
+    testState.draftStore.getDraftSessionByLogicalProjectKey
+      .mockReturnValueOnce(null)
+      .mockReturnValueOnce(raced as never);
+    testState.giveUserText("draft-raced");
+
+    const opened = await useNewThreadHandler()(
+      { environmentId: "environment-ssh", projectId: "project-remote" } as never,
+      { transferFrom: "mac" as EnvironmentId, prompt: "Continue." },
+    );
+
+    expect(opened).toBeNull();
+    expect(testState.router.navigate).not.toHaveBeenCalled();
     expect(testState.draftStore.setPrompt).not.toHaveBeenCalled();
   });
 

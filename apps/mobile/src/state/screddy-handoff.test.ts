@@ -1,3 +1,4 @@
+import { readCarriedConversation } from "@t3tools/client-runtime/state/device-routing";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 import { v2Project } from "../../../../packages/client-runtime/src/state/orchestrationV2TestFixtures";
@@ -115,4 +116,36 @@ it("returns to the saved thread only when its destination is still idle and unch
   expect(resumeThreadId(saved, local, { ...shell, updatedAt: "newer" })).toBeNull();
   expect(resumeThreadId(saved, local, { ...shell, projectId: remote.id })).toBeNull();
   expect(resumeThreadId(saved, local, null)).toBeNull();
+});
+
+it("carries only the new turns back to a resumed thread and hides the transfer from chat", () => {
+  const first = handoffContext(
+    [{ role: "user", text: "original detail", streaming: false }],
+    null,
+    "model",
+    "new detail",
+  )!;
+  expect(readCarriedConversation(first)?.request).toBe("new detail");
+  const back = handoffContext(
+    [{ role: "user", text: first, streaming: false }],
+    null,
+    "model",
+    "resume",
+    true,
+  )!;
+  expect(back).not.toContain("original detail");
+  expect(readCarriedConversation(back)?.history).toBe("User: new detail");
+});
+
+it("keeps the tail even when quoting exceeds the transfer budget", () => {
+  for (const prefix of ["word".repeat(15000), "x\n".repeat(30000)]) {
+    const text = handoffContext(
+      [{ role: "assistant", text: prefix + "latest", streaming: false }],
+      null,
+      "model",
+      "go",
+    );
+    expect(text).toContain("latest");
+    expect(text!.length).toBeLessThan(41000);
+  }
 });

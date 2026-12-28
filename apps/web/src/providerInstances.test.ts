@@ -1,5 +1,6 @@
 import {
   DEFAULT_MODEL_BY_PROVIDER,
+  DEFAULT_SERVER_SETTINGS,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -15,6 +16,7 @@ import {
   isProviderInstancePickerReady,
   isProviderInstancePickerVisible,
   resolveDefaultProviderModelSelection,
+  resolveMachineModel,
   resolveSelectableProviderInstance,
   shouldShowInstanceBadge,
 } from "./providerInstances";
@@ -626,4 +628,23 @@ describe("retired Grok picker", () => {
       }),
     ).toEqual({ instanceId: ProviderInstanceId.make("cursor"), model: "auto" });
   });
+});
+
+it("uses a hosted model actually offered by the destination when changing machines", () => {
+  const codex = provider({
+    provider: ProviderDriverKind.make("codex"),
+    instanceId: "codex",
+    models: [model("hosted")],
+  });
+  const local = provider({
+    provider: ProviderDriverKind.make("opencode"),
+    instanceId: "screddy-local-dev",
+    models: [model("local")],
+  });
+  const pick = { instanceId: codex.instanceId, model: "mac-only" };
+  const choose = (providers: ServerProvider[]) =>
+    resolveMachineModel(providers, DEFAULT_SERVER_SETTINGS, ProjectId.make("project"), null, pick);
+  expect(choose([local, codex])).toEqual({ instanceId: codex.instanceId, model: "hosted" });
+  expect(choose([local, { ...codex, auth: { status: "unauthenticated" } }])).toBeNull();
+  expect(choose([local])).toBeNull();
 });

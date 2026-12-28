@@ -58,6 +58,7 @@ import { ChatBannerLane } from "./chat/ChatBannerLane";
 import * as Schema from "effect/Schema";
 import {
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   AuthSourceControlWriteScope,
   AuthPreviewOperateScope,
   AuthTerminalOperateScope,
@@ -394,10 +395,10 @@ import {
   unconfirmedSeenDestination,
   useDeviceTransferStore,
 } from "../deviceTransferStore";
-import { offlineTakeoverTarget } from "../lib/deviceTransfer";
+import { offlineTakeoverTarget, selectedTransferTarget } from "../lib/deviceTransfer";
 import { startDeviceTransfer } from "../lib/startDeviceTransfer";
 import { ThreadNow } from "./chat/ThreadNow";
-import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
+import { threadRuntimeIsActive, type ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
 import { useTimelineFollow } from "./chat/useTimelineFollow";
 import {
@@ -453,6 +454,23 @@ type ChatViewProps =
     };
 
 const DismissedFallbackWindowSchema = Schema.NullOr(Schema.String);
+
+async function runMachineTransfer(
+  busy: { current: boolean },
+  input: Parameters<typeof startDeviceTransfer>[0],
+  onError: (error: unknown) => void,
+): Promise<"queued" | "failed"> {
+  busy.current = true;
+  try {
+    await startDeviceTransfer(input);
+    return "queued";
+  } catch (error) {
+    onError(error);
+    return "failed";
+  } finally {
+    busy.current = false;
+  }
+}
 
 export default function ChatView(props: ChatViewProps) {
   const {
@@ -1335,7 +1353,7 @@ export default function ChatView(props: ChatViewProps) {
   // onEnvironmentChange only retargets an unsent draft. envLocked alone does not
   // rule out a started thread: one whose machine is offline never loads its
   // messages, so it would otherwise be offered a machine picker that does nothing.
-  const canChangeEnvironment =
+  const canRetargetDraft =
     hasMultipleEnvironments && !envLocked && draftId !== null && !draftThread?.promotedTo;
 
   const loadBalancingSettings = useClientSettings((settings) => ({
@@ -1852,7 +1870,7 @@ export default function ChatView(props: ChatViewProps) {
     autoEnvironmentLabel,
     isEnvironmentChanging,
     readPendingEnvironmentChange,
-    onEnvironmentChangeStable,
+    onEnvironmentChangeStable: retargetDraft,
   } = useDraftEnvironmentRouting({
     draftId,
     draftThread,
@@ -1872,6 +1890,85 @@ export default function ChatView(props: ChatViewProps) {
     sendInFlightRef,
   });
 
+  // A started thread stays on its original host. Open a separate, reviewable
+  // continuation on the chosen machine without touching the source checkout.
+  const transferring = useRef(false);
+  const canContinueOnMachine =
+    isServerThread &&
+    hasMultipleEnvironments &&
+    !isWorking &&
+    !threadRuntimeIsActive(serverThread.runtime) &&
+    serverThread.runtime?.status !== "queued" &&
+    !isProviderSubagent &&
+    !isRevertingCheckpoint &&
+    !isPreparingWorktree &&
+    !pendingApprovals.length &&
+    !pendingUserInputs.length &&
+    !queuedRunEdit.isEditing &&
+    !serverProjection?.runs.some((run) => run.status === "queued") &&
+    !serverThread.hasPendingApprovals &&
+    !serverThread.hasPendingUserInput &&
+    !serverThread.pendingSubagentRequest &&
+    !serverThread.pendingBackgroundTasks.length &&
+    !serverThread.lineage.sideChat &&
+    serverThread.lineage.relationshipToParent !== "subagent" &&
+    !serverThread.delegatedFrom &&
+    !serverThread.linkOrigin &&
+    (activeEnvironmentUnavailable || canOperateThread);
+  const canChangeEnvironment = canRetargetDraft || canContinueOnMachine;
+  const destinationReady = (id: EnvironmentId) =>
+    environmentById.get(id)?.connection.phase === "connected" &&
+    readEnvironmentScope(id, AuthOrchestrationReadScope) &&
+    readEnvironmentScope(id, AuthOrchestrationOperateScope);
+  const onEnvironmentChangeStable = useStableCallback(async (id: EnvironmentId) => {
+    if (canRetargetDraft) return retargetDraft(id);
+    if (
+      !canContinueOnMachine ||
+      !serverThread ||
+      transferring.current ||
+      sendInFlightRef.current ||
+      id === serverThread.environmentId
+    )
+      return;
+    const target = selectedTransferTarget(
+      serverThread.environmentId,
+      id,
+      logicalProjectEnvironments,
+      destinationReady,
+    );
+    if (!target) {
+      toastManager.add({
+        type: "warning",
+        title: "Machine unavailable",
+        description:
+          "Check the connection, project and thread permissions on the selected machine.",
+      });
+      return;
+    }
+    await runMachineTransfer(
+      transferring,
+      {
+        newThread: handleNewThread,
+        source: {
+          threadRef: scopeThreadRef(serverThread.environmentId, serverThread.id),
+          title: serverThread.title,
+          branch: serverThread.branch ?? null,
+          cwd: null,
+          offline: activeEnvironmentUnavailable,
+          machineLabel: activeEnvironment?.label ?? "This machine",
+        },
+        target,
+      },
+      (error: unknown) => {
+        toastManager.add({
+          type: "error",
+          title: "Could not switch machines",
+          description:
+            error instanceof Error ? error.message : "Your original thread is unchanged.",
+        });
+      },
+    );
+  });
   const focusComposer = () => {
     composerRef.current?.focusAtEnd();
   };
@@ -3014,37 +3111,53 @@ export default function ChatView(props: ChatViewProps) {
     setThreadError,
   });
   const offlineTakeover =
-    isServerThread && activeThread && activeEnvironmentUnavailable
+    canContinueOnMachine &&
+    !composerHasNonPromptContent &&
+    !resumableRunId &&
+    activeThread &&
+    activeEnvironmentUnavailable &&
+    (activeEnvironment?.connection.phase === "offline" ||
+      activeEnvironment?.connection.phase === "reconnecting")
       ? offlineTakeoverTarget(
           activeThread.environmentId,
           logicalProjectEnvironments,
-          (id) => environmentById.get(id)?.connection.phase === "connected",
+          destinationReady,
         )
       : null;
-  const onOfflineSend = (message: string) => {
-    if (!offlineTakeover || !activeThread) return false;
-    void startDeviceTransfer({
-      newThread: handleNewThread,
-      source: {
-        threadRef: scopeThreadRef(activeThread.environmentId, activeThread.id),
-        title: activeThread.title,
-        branch: activeThread.branch ?? null,
-        // The machine is offline, so its checkout cannot be checked or pushed.
-        cwd: null,
-        machineLabel: activeEnvironment?.label ?? "This machine",
+  const onOfflineSend = async (message: string) => {
+    if (
+      !offlineTakeover ||
+      !destinationReady(offlineTakeover.environmentId) ||
+      !activeThread ||
+      transferring.current
+    )
+      return "unavailable" as const;
+    return runMachineTransfer(
+      transferring,
+      {
+        newThread: handleNewThread,
+        source: {
+          threadRef: scopeThreadRef(activeThread.environmentId, activeThread.id),
+          title: activeThread.title,
+          branch: activeThread.branch ?? null,
+          // The machine is offline, so its checkout cannot be checked or pushed.
+          cwd: null,
+          offline: true,
+          machineLabel: activeEnvironment?.label ?? "This machine",
+        },
+        target: offlineTakeover,
+        message,
+        autoSend: true,
       },
-      target: offlineTakeover,
-      message,
-      autoSend: true,
-    }).catch((error: unknown) => {
-      toastManager.add({
-        type: "error",
-        title: `Could not continue on ${offlineTakeover.label}`,
-        description:
-          error instanceof Error ? error.message : "Try again once a machine is connected.",
-      });
-    });
-    return true;
+      (error: unknown) => {
+        toastManager.add({
+          type: "error",
+          title: `Could not continue on ${offlineTakeover.label}`,
+          description:
+            error instanceof Error ? error.message : "Try again once a machine is connected.",
+        });
+      },
+    );
   };
   const { onSend } = useComposerSend({
     environmentId,
@@ -3120,14 +3233,18 @@ export default function ChatView(props: ChatViewProps) {
     sideChatDisabledReason,
     handleNewThreadInActiveProject,
     persistThreadSettingsForNextTurn,
-    onOfflineSend,
+    ...(offlineTakeover ? { onOfflineSend } : {}),
   });
   const autoSendQueued = useDeviceTransferStore(
     (state) => draftId !== null && state.autoSendDraftIds.has(draftId),
   );
   const autoSendReady =
     autoSendQueued &&
-    activeThread !== null &&
+    canOperateThread &&
+    !needsLoadBalancing &&
+    !isEnvironmentChanging &&
+    !isPreparingWorktree &&
+    activeThread != null &&
     clientSettingsHydrated &&
     !isSendBusy &&
     !threadDetailLoading &&
@@ -3912,7 +4029,7 @@ export default function ChatView(props: ChatViewProps) {
                                 canResume={resumableRunId !== null || hasHeldQueuedRuns}
                                 isRevertingCheckpoint={isRevertingCheckpoint}
                                 sendDisabledReason={
-                                  !canOperateThread
+                                  !canOperateThread && !offlineTakeover
                                     ? "This connection cannot change threads."
                                     : isEnvironmentChanging
                                       ? "Preparing machine"
@@ -3920,7 +4037,7 @@ export default function ChatView(props: ChatViewProps) {
                                         ? "Rewinding conversation"
                                         : feedbackUploading
                                           ? "Sending feedback"
-                                          : threadDetailLoading
+                                          : threadDetailLoading && !offlineTakeover
                                             ? "Messages loading"
                                             : worktreeSetupBlocksSend
                                               ? "Preparing worktree"
@@ -3947,6 +4064,7 @@ export default function ChatView(props: ChatViewProps) {
                                     ? openUsageLimits
                                     : undefined
                                 }
+                                offlineTextReady={offlineTakeover !== null}
                                 environmentUnavailable={activeEnvironmentUnavailableState}
                                 activePendingApproval={activePendingApproval}
                                 pendingApprovals={pendingApprovals}

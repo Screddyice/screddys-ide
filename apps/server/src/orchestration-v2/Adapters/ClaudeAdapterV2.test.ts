@@ -8745,7 +8745,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         );
         yield* Queue.take(harness.terminalReceipts);
 
-        assert.deepEqual(harness.offeredMessages[0]?.message.content, "/compact");
+        assert.match(String(harness.offeredMessages[0]?.message.content), /^\/compact .*CMEM/);
         const compaction = harness.events.find(
           (event) => event.type === "turn_item.updated" && event.turnItem.type === "compaction",
         );

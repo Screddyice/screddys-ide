@@ -1,3 +1,4 @@
+import { needsAutomaticPick } from "@t3tools/client-runtime/load-balancing";
 import { useLoadBalancedEnvironment } from "../../hooks/useLoadBalancedEnvironment";
 import { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
 import { useScratchProject } from "../../hooks/useScratchProject";
@@ -73,12 +74,19 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   );
   const allProjects = useProjects();
   const { openScratchProject } = useScratchProject();
-  const needsLoadBalancing = automaticEnvironment && !draftThread?.loadBalancedEnvironmentId;
+  const picked = draftThread?.loadBalancedEnvironmentId;
+  const needsLoadBalancing = needsAutomaticPick(
+    automaticEnvironment && !draftThread?.promotedTo,
+    picked,
+    picked ? environmentById.get(picked)?.connection.phase : undefined,
+    composerHasAttachments,
+  );
   const loadBalancingCandidates = needsLoadBalancing
     ? logicalProjectEnvironments
         .filter((candidate) => {
           const environment = environmentById.get(candidate.environmentId);
           return (
+            candidate.projectId !== null &&
             environment?.connection.phase === "connected" &&
             (loadBalancingSettings.loadBalancingWeights[candidate.environmentId] ?? 50) > 0 &&
             referencedThreadContexts.every(
@@ -117,7 +125,15 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     const target = logicalProjectEnvironments.find(
       (environment) => environment.environmentId === loadBalancing.environmentId,
     );
-    if (!target?.projectId) return;
+    const current = getDraftSession(draftId);
+    if (
+      !target?.projectId ||
+      !current ||
+      current.promotedTo ||
+      current.environmentSelection === "manual" ||
+      current.loadBalancedEnvironmentId !== picked
+    )
+      return;
     setDraftThreadContext(draftId, {
       projectRef: scopeProjectRef(target.environmentId, target.projectId),
       environmentSelection: "auto",
@@ -125,6 +141,8 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     });
   }, [
     needsLoadBalancing,
+    getDraftSession,
+    picked,
     loadBalancing.pending,
     loadBalancing.environmentId,
     draftId,
@@ -156,7 +174,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   };
   const onAutoEnvironmentStable = useStableCallback(onAutoEnvironment);
   const autoEnvironmentLabel = automaticEnvironment
-    ? draftThread?.loadBalancedEnvironmentId
+    ? !needsLoadBalancing
       ? "Auto balance"
       : loadBalancing.pending
         ? "Checking machines…"

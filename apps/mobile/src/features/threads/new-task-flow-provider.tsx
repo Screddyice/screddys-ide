@@ -130,6 +130,7 @@ export function branchBadgeLabel(input: {
 
 type NewTaskFlowContextValue = {
   readonly handoff: ReturnType<typeof useScreddyHandoff>;
+  readonly rememberMachine: ReturnType<typeof useThreadMachine>["pin"];
   readonly activeNewTask: { readonly pendingKey: string | null } | null;
   readonly projectScopes: ReadonlyArray<HomeProjectScope>;
   readonly selectedEnvironmentId: EnvironmentId | null;
@@ -412,7 +413,14 @@ export function NewTaskFlowProvider(
     !draft.workspaceSelection?.branch &&
     !draft.workspaceSelection?.worktreePath &&
     draft.workspaceSelection?.mode !== "worktree";
-  const handoff = !selectedWorktreePath && transferable(selectedProjectDraft) ? destination : null;
+  // The user's own choice of machine, or of a branch on it, ends the automatic one for this draft.
+  const [pinnedDraftKey, setPinnedDraftKey] = useState<string | null>(null);
+  const handoff =
+    selectedProjectDraftKey !== pinnedDraftKey &&
+    !selectedWorktreePath &&
+    transferable(selectedProjectDraft)
+      ? destination
+      : null;
   const destinationDefaults = useNewTaskProjectDefaults(handoff?.target ?? null);
   const projectSettings = (handoff ? destinationDefaults : projectDefaults).projectSettings;
   const selectedEnvironmentServerConfig = handoff?.config ?? projectDefaults.serverConfig;
@@ -628,14 +636,12 @@ export function NewTaskFlowProvider(
     return false;
   };
 
-  // The user's own choice of machine, or of a branch on it, ends the automatic one for this draft.
-  const [pinnedDraftKey, setPinnedDraftKey] = useState<string | null>(null);
   const chooseEnvironment = (environmentId: EnvironmentId) => {
     // Pin first: the switch renders before it settles, and would be undone in between.
     setPinnedDraftKey(readFlow().draftKey);
     return switchEnvironment(environmentId);
   };
-  const { move, lookForMac } = useThreadMachine(selectedProject, null);
+  const { move, lookForMac, pin } = useThreadMachine(selectedProject, null);
   const followedEnvironmentId =
     props.active !== false &&
     !submitting &&
@@ -745,11 +751,13 @@ export function NewTaskFlowProvider(
     if (handoff && !transferable(draft)) return null;
     const target = handoff?.target ?? selectedProject;
     const draftModelSelection =
-      resolveSelectableModelSelection(
-        selectedEnvironmentServerConfig,
-        draft.modelSelection ?? null,
-        target.id,
-      ) ?? selectedModel;
+      handoff && draft.modelSelection
+        ? handoff.resolveModel(draft.modelSelection)
+        : (resolveSelectableModelSelection(
+            selectedEnvironmentServerConfig,
+            draft.modelSelection ?? null,
+            target.id,
+          ) ?? selectedModel);
     if ((text.length === 0 && draft.attachments.length === 0) || !draftModelSelection) {
       return null;
     }
@@ -766,7 +774,7 @@ export function NewTaskFlowProvider(
     const workspaceSelection = resolveWorkspaceSelection(draft.workspaceSelection);
     const mode = workspaceSelection.mode;
     if (handoff) {
-      const problem = handoff.check(draft.modelSelection ?? draftModelSelection);
+      const problem = handoff.check(draftModelSelection);
       if (problem) {
         Dialog.alert("Handoff unavailable", problem);
         return null;
@@ -872,6 +880,14 @@ export function NewTaskFlowProvider(
   })();
 
   const value = {
+    rememberMachine: (ref: Parameters<typeof pin>[0]) => {
+      if (
+        pinnedDraftKey !== null &&
+        pinnedDraftKey === selectedProjectDraftKey &&
+        ref.environmentId === selectedEnvironmentId
+      )
+        pin(ref);
+    },
     handoff,
     activeNewTask,
     projectScopes,
