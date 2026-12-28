@@ -6,6 +6,7 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import {
   DEFAULT_SERVER_SETTINGS,
   type ModelSelection,
+  type ProjectId,
   type EnvironmentId,
   type ProviderDriverKind,
   ProviderInstanceId,
@@ -87,6 +88,21 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     picked ? environmentById.get(picked)?.connection.phase : undefined,
     composerHasAttachments,
   );
+  const destinationModel = (id: EnvironmentId, projectId: ProjectId) => {
+    const environment = environmentById.get(id);
+    if (environment?.connection.phase !== "connected") return null;
+    const settings = environment.serverConfig?.settings ?? DEFAULT_SERVER_SETTINGS;
+    const project = allProjects.find((p) => p.environmentId === id && p.id === projectId);
+    return resolveMachineModel(
+      providersByEnvironment.get(id) ?? [],
+      settings,
+      projectId,
+      resolveProjectSettings(settings, projectId, project).settings.defaultModelSelection ?? null,
+      carriedModel,
+      selectedProvider,
+    );
+  };
+  const currentDestinationModel = useStableCallback(destinationModel);
   const replacements = new Map<EnvironmentId, ModelSelection>();
   const loadBalancingCandidates = needsLoadBalancing
     ? logicalProjectEnvironments
@@ -102,16 +118,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
           )
             return false;
           if (picked) {
-            const settings = environment.serverConfig?.settings ?? DEFAULT_SERVER_SETTINGS;
-            const selection = resolveMachineModel(
-              providersByEnvironment.get(candidate.environmentId) ?? [],
-              settings,
-              candidate.projectId,
-              resolveProjectSettings(settings, candidate.projectId).settings
-                .defaultModelSelection ?? null,
-              carriedModel,
-              selectedProvider,
-            );
+            const selection = destinationModel(candidate.environmentId, candidate.projectId);
             if (!selection) return false;
             replacements.set(candidate.environmentId, selection);
             return true;
@@ -272,6 +279,20 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         currentDraft.projectId !== originalDraft.projectId
       )
         return;
+      if (target.environmentId !== currentDraft.environmentId) {
+        const selection = currentDestinationModel(target.environmentId, project.id);
+        if (!selection) {
+          toastManager.add({
+            type: "warning",
+            title: "Could not switch machine",
+            description: "Check the connection and sign in to a hosted model on the destination.",
+          });
+          return;
+        }
+        useComposerDraftStore
+          .getState()
+          .setModelSelection(draftId, selection, { replaceOptions: true });
+      }
       const projectRef = scopeProjectRef(target.environmentId, project.id);
       if (activeProjectIsScratch) {
         setLogicalProjectDraftThreadId(

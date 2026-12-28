@@ -171,7 +171,7 @@ export async function startDeviceTransfer(input: {
     ...(input.message?.trim() ? [input.message.trim()] : []),
   ].join("\n\n");
   const created = await input.newThread(scopeProjectRef(target.environmentId, target.projectId), {
-    transferFrom: source.threadRef.environmentId,
+    transferFrom: source.threadRef,
     branch: prepared.branch,
     envMode: "local",
     startFromOrigin: false,

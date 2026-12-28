@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import type { EnvironmentId, ProjectId, RuntimeMode } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, RuntimeMode, ThreadId } from "@t3tools/contracts";
 
 const testState = vi.hoisted(() => {
   let completeProjectFileRead: (value: null) => void = () => undefined;
@@ -274,8 +274,16 @@ describe.each([
     testState.reset(draft);
     const opened = await useNewThreadHandler()(
       { environmentId: "environment-ssh", projectId: "project-remote" } as never,
-      { transferFrom: "mac" as EnvironmentId, envMode: "local", prompt: "Continue." },
+      {
+        transferFrom: { environmentId: "mac" as EnvironmentId, threadId: "sidebar" as ThreadId },
+        envMode: "local",
+        prompt: "Continue.",
+      },
     );
+    expect(testState.draftStore.getComposerDraft).toHaveBeenCalledWith({
+      environmentId: "mac",
+      threadId: "sidebar",
+    });
     expect(opened).not.toBeNull();
     expect(testState.draftStore.setDraftThreadContext).toHaveBeenCalledWith(opened?.draftId, {
       environmentSelection: "manual",
@@ -398,7 +406,10 @@ describe("useNewThreadHandler", () => {
 
     const opened = await useNewThreadHandler()(
       { environmentId: "environment-ssh", projectId: "project-remote" } as never,
-      { transferFrom: "mac" as EnvironmentId, prompt: "Continue." },
+      {
+        transferFrom: { environmentId: "mac" as EnvironmentId, threadId: "sidebar" as ThreadId },
+        prompt: "Continue.",
+      },
     );
 
     expect(opened).toBeNull();

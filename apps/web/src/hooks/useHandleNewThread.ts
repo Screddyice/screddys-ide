@@ -8,6 +8,7 @@ import {
   type ModelSelection,
   ProviderInstanceId,
   type ScopedProjectRef,
+  type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
 import { type AnyRouter, useRouter } from "@tanstack/react-router";
@@ -112,7 +113,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       pane?: { readonly signal?: AbortSignal };
       /** Composer text for the draft, set before it shows. A draft with user text keeps it. */
       prompt?: string;
-      transferFrom?: ScopedProjectRef["environmentId"];
+      transferFrom?: ScopedThreadRef;
       modelSelection?: ModelSelection;
     },
   ): Promise<{ draftId: DraftId; threadId: ThreadId } | null> => {
@@ -149,17 +150,21 @@ export function createNewThreadHandler(router: AnyRouter) {
     const requestingRouteHref = router.state.location.href;
     const routeChangedSinceRequest = () => router.state.location.href !== requestingRouteHref;
     const currentRouteTarget = getCurrentRouteTarget();
-    const carrySourceShell =
-      currentRouteTarget?.kind === "server" ? readThreadShell(currentRouteTarget.threadRef) : null;
-    const carrySourceDraft =
-      currentRouteTarget?.kind === "draft" ? getDraftSession(currentRouteTarget.draftId) : null;
-    const carrySourceComposer = currentRouteTarget
-      ? getComposerDraft(
-          currentRouteTarget.kind === "server"
-            ? currentRouteTarget.threadRef
-            : currentRouteTarget.draftId,
-        )
-      : null;
+    // A sidebar transfer may start on a different thread from the visible route.
+    const sourceRef =
+      options?.transferFrom ??
+      (currentRouteTarget?.kind === "server" ? currentRouteTarget.threadRef : null);
+    const sourceDraftId =
+      !sourceRef && currentRouteTarget?.kind === "draft" ? currentRouteTarget.draftId : null;
+    const sourceId =
+      sourceRef?.environmentId ??
+      (sourceDraftId ? getDraftSession(sourceDraftId)?.environmentId : undefined);
+    const changingMachine = sourceId !== undefined && sourceId !== projectRef.environmentId;
+    const carryTarget =
+      options?.transferFrom || !changingMachine ? (sourceRef ?? sourceDraftId) : null;
+    const carrySourceShell = carryTarget && sourceRef ? readThreadShell(sourceRef) : null;
+    const carrySourceDraft = carryTarget && sourceDraftId ? getDraftSession(sourceDraftId) : null;
+    const carrySourceComposer = carryTarget ? getComposerDraft(carryTarget) : null;
     const composerActiveProvider = carrySourceComposer?.activeProvider ?? null;
     const composerModelSelection = composerActiveProvider
       ? (carrySourceComposer?.modelSelectionByProvider[composerActiveProvider] ?? null)
@@ -225,12 +230,6 @@ export function createNewThreadHandler(router: AnyRouter) {
             model: replacedDefault.model,
           }
         : defaultSelection;
-    const sourceId =
-      currentRouteTarget?.kind === "server"
-        ? currentRouteTarget.threadRef.environmentId
-        : carrySourceDraft?.environmentId;
-    const changingMachine =
-      (options?.transferFrom ?? sourceId ?? projectRef.environmentId) !== projectRef.environmentId;
     const destinationModel = changingMachine
       ? resolveMachineModel(
           environmentServerConfigs.get(projectRef.environmentId)?.providers ?? [],
@@ -238,10 +237,10 @@ export function createNewThreadHandler(router: AnyRouter) {
           projectRef.projectId,
           projectDefaultModelSelection,
           carryModelSelection,
-          sourceId
+          sourceId && carryModelSelection
             ? environmentServerConfigs
                 .get(sourceId)
-                ?.providers.find(
+                ?.providers?.find(
                   (provider) => provider.instanceId === carryModelSelection?.instanceId,
                 )?.driver
             : undefined,
