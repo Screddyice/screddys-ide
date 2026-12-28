@@ -166,6 +166,7 @@ interface ComposerSendInput {
   readonly environmentId: EnvironmentId;
   readonly routeThreadKey: string;
   readonly currentRouteThreadKeyRef: { readonly current: string | null };
+  readonly transferring: { readonly current: boolean };
   readonly draftId: DraftId | null;
   readonly draftThread: DraftSessionState | null;
   readonly activeThread: EnvironmentThreadShell | undefined;
@@ -266,6 +267,7 @@ export function useComposerSend(input: ComposerSendInput) {
     environmentId,
     routeThreadKey,
     currentRouteThreadKeyRef,
+    transferring,
     draftId,
     draftThread,
     activeThread,
@@ -452,11 +454,10 @@ export function useComposerSend(input: ComposerSendInput) {
       // A replacement socket may still be opening; give it the chance to answer first.
       if (readEnvironmentPresentation(environmentId)?.connection.phase === "connecting") {
         pendingTransfer.current.add(routeThreadKey);
-        sendInFlightRef.current = true;
         const answered = await machineAnswers(environmentId);
-        sendInFlightRef.current = false;
         pendingTransfer.current.delete(routeThreadKey);
-        if (currentRouteThreadKeyRef.current !== routeThreadKey) return;
+        // A machine switch chosen meanwhile owns the thread now.
+        if (transferring.current || currentRouteThreadKeyRef.current !== routeThreadKey) return;
         if (promptRef.current !== promptAtSend) return;
         reconnected = answered;
         if (

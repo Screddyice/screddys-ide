@@ -3181,6 +3181,7 @@ export default function ChatView(props: ChatViewProps) {
     environmentId,
     routeThreadKey,
     currentRouteThreadKeyRef,
+    transferring,
     draftId,
     draftThread,
     activeThread,

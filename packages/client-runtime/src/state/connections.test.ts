@@ -229,6 +229,26 @@ describe("confirming an environment is reachable", () => {
     }),
   );
 
+  it.effect("waits for the replacement when the socket drops during the wait", () =>
+    Effect.gen(function* () {
+      const { state, session, provide } = yield* makeSupervisor(
+        connected,
+        fakeSession(Effect.never),
+      );
+      const result = yield* provide(confirmEnvironmentReachable()).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* TestClock.adjust("3 seconds");
+      yield* SubscriptionRef.set(session, Option.none());
+      yield* SubscriptionRef.set(state, connecting);
+      yield* SubscriptionRef.set(
+        state,
+        connectionState({ phase: "connected", attempt: 1, generation: 2 }),
+      );
+      expect(yield* Fiber.join(result)).toBe(true);
+    }),
+  );
+
   it.effect("keeps a socket the supervisor's own health check accepts", () =>
     Effect.gen(function* () {
       const { retries, provide } = yield* makeSupervisor(connected, fakeSession(Effect.never));

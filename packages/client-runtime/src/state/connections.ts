@@ -111,10 +111,11 @@ export const confirmEnvironmentReachable = Effect.fn(
     const patient = yield* Effect.raceAllFirst([
       lateAnswer,
       lateFrame,
-      sessionLost.pipe(Effect.as(false)),
+      sessionLost.pipe(Effect.as("lost" as const)),
     ]).pipe(Effect.timeoutOption(PROBE_PATIENCE));
-    if (Option.isSome(patient)) return patient.value;
+    if (Option.isSome(patient) && patient.value !== "lost") return patient.value;
   }
+  // The supervisor may already be replacing a socket it found silent.
   if (!(yield* sameSession)) return yield* reconnectEnvironment(REPLACEMENT_TIMEOUT);
   yield* supervisor.retryNow;
   const replaced = sessionLost.pipe(Effect.andThen(reconnectEnvironment(REPLACEMENT_TIMEOUT)));
