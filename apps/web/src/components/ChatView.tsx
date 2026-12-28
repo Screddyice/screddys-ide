@@ -1883,6 +1883,11 @@ export default function ChatView(props: ChatViewProps) {
     referencedThreadContexts,
     activeProviderInstanceId,
     selectedProvider,
+    carriedModel:
+      composerSelectedModelSelection ??
+      activeThread?.modelSelection ??
+      activeProjectDefaultModelSelection ??
+      null,
     composerHasAttachments,
     activeProjectKey,
     activeProjectIsScratch,

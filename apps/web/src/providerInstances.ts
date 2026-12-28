@@ -284,6 +284,7 @@ export function resolveMachineModel(
   projectId: ProjectId,
   preferred: ModelSelection | null,
   carried: ModelSelection | null,
+  sourceDriver?: ProviderDriverKind,
 ): ModelSelection | null {
   const ready = new Set(
     providerInstanceEntriesFor(providers, settings, projectId)
@@ -302,15 +303,29 @@ export function resolveMachineModel(
     )
     .map((p) => ({ ...p, models: p.models.filter((m) => !m.slug.startsWith("screddy-local/")) }))
     .filter((p) => p.models.length > 0);
-  for (const choice of [preferred, carried]) {
-    if (
-      choice &&
-      candidates.some(
-        (p) => p.instanceId === choice.instanceId && p.models.some((m) => m.slug === choice.model),
-      )
-    )
-      return choice;
+  if (carried) {
+    const offers = candidates.filter((p) => p.models.some((m) => m.slug === carried.model));
+    const exact = offers.find(
+      (p) => p.instanceId === carried.instanceId && (!sourceDriver || p.driver === sourceDriver),
+    );
+    if (exact) return carried;
+    // Account IDs are local to a host. Preserve the driver and model before falling back.
+    const compatible = offers.filter((p) =>
+      sourceDriver
+        ? p.driver === sourceDriver
+        : defaultInstanceIdForDriver(p.driver) === carried.instanceId,
+    );
+    const match = compatible.find((p) => p.instanceId === preferred?.instanceId) ?? compatible[0];
+    if (match) return { ...carried, instanceId: match.instanceId };
   }
+  if (
+    preferred &&
+    candidates.some(
+      (p) =>
+        p.instanceId === preferred.instanceId && p.models.some((m) => m.slug === preferred.model),
+    )
+  )
+    return preferred;
   return resolveProjectDefaultProviderModelSelection(candidates, settings, projectId);
 }
 

@@ -178,9 +178,11 @@ export async function startDeviceTransfer(input: {
     prompt,
   });
   if (!created) {
-    if (input.autoSend)
-      throw new Error("Could not open the destination draft. Your message is still here.");
-    return;
+    throw new Error(
+      input.autoSend
+        ? "Could not open the destination draft. Your message is still here."
+        : "Could not open the destination draft. Check the selected machine and try again.",
+    );
   }
   const store = useComposerDraftStore.getState();
   if (

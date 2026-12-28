@@ -238,6 +238,13 @@ export function createNewThreadHandler(router: AnyRouter) {
           projectRef.projectId,
           projectDefaultModelSelection,
           carryModelSelection,
+          sourceId
+            ? environmentServerConfigs
+                .get(sourceId)
+                ?.providers.find(
+                  (provider) => provider.instanceId === carryModelSelection?.instanceId,
+                )?.driver
+            : undefined,
         )
       : null;
     if (changingMachine && options?.transferFrom && !options.modelSelection && !destinationModel) {

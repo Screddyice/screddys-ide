@@ -648,3 +648,48 @@ it("uses a hosted model actually offered by the destination when changing machin
   expect(choose([local, { ...codex, auth: { status: "unauthenticated" } }])).toBeNull();
   expect(choose([local])).toBeNull();
 });
+
+describe("model continuity on a different host", () => {
+  const driver = ProviderDriverKind.make("codex");
+  const destination = provider({
+    provider: driver,
+    instanceId: "cloud",
+    models: [model("default"), model("carried")],
+  });
+  const fallback = { instanceId: destination.instanceId, model: "default" };
+  const carried = { instanceId: ProviderInstanceId.make("mac"), model: "carried" };
+  const choose = (providers: ServerProvider[], selection = carried, kind = driver) =>
+    resolveMachineModel(
+      providers,
+      {
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: {
+          [destination.instanceId]: { driver, enabled: true },
+          [carried.instanceId]: { driver, enabled: true },
+        },
+      },
+      ProjectId.make("project"),
+      fallback,
+      selection,
+      kind,
+    );
+  it("keeps the explicit model ahead of a different destination default", () => {
+    const exact = { ...carried, instanceId: destination.instanceId };
+    expect(choose([destination], exact)).toEqual(exact);
+  });
+  it("maps the same driver and model to a signed-in destination account", () => {
+    const unavailable = {
+      ...destination,
+      instanceId: carried.instanceId,
+      auth: { status: "unauthenticated" as const },
+    };
+    expect(choose([unavailable, destination])).toEqual({
+      ...carried,
+      instanceId: destination.instanceId,
+    });
+  });
+  it("uses a ready destination default if the previous driver is absent", () => {
+    expect(choose([destination], carried, ProviderDriverKind.make("cursor"))).toEqual(fallback);
+    expect(choose([])).toBeNull();
+  });
+});

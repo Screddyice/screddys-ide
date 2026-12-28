@@ -4,12 +4,16 @@ import { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvi
 import { useScratchProject } from "../../hooks/useScratchProject";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import {
+  DEFAULT_SERVER_SETTINGS,
+  type ModelSelection,
   type EnvironmentId,
   type ProviderDriverKind,
   ProviderInstanceId,
   resolveProjectProviderInstanceEnabled,
   type ThreadContextRecord,
 } from "@t3tools/contracts";
+import { resolveMachineModel } from "../../providerInstances";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { toastManager } from "../ui/toast";
@@ -35,6 +39,7 @@ interface DraftEnvironmentRoutingInput {
   };
   readonly referencedThreadContexts: ReadonlyArray<ThreadContextRecord>;
   readonly activeProviderInstanceId: ProviderInstanceId | null;
+  readonly carriedModel: ModelSelection | null;
   readonly selectedProvider: ProviderDriverKind;
   readonly composerHasAttachments: boolean;
   readonly activeProjectKey: string | null;
@@ -61,6 +66,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     referencedThreadContexts,
     activeProviderInstanceId,
     selectedProvider,
+    carriedModel,
     composerHasAttachments,
     activeProjectKey,
     activeProjectIsScratch,
@@ -81,37 +87,54 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     picked ? environmentById.get(picked)?.connection.phase : undefined,
     composerHasAttachments,
   );
+  const replacements = new Map<EnvironmentId, ModelSelection>();
   const loadBalancingCandidates = needsLoadBalancing
     ? logicalProjectEnvironments
         .filter((candidate) => {
           const environment = environmentById.get(candidate.environmentId);
-          return (
-            candidate.projectId !== null &&
-            environment?.connection.phase === "connected" &&
-            (loadBalancingSettings.loadBalancingWeights[candidate.environmentId] ?? 50) > 0 &&
-            referencedThreadContexts.every(
+          if (
+            candidate.projectId === null ||
+            environment?.connection.phase !== "connected" ||
+            (loadBalancingSettings.loadBalancingWeights[candidate.environmentId] ?? 50) <= 0 ||
+            !referencedThreadContexts.every(
               (record) => record.environmentId === candidate.environmentId,
-            ) &&
-            providersByEnvironment
-              .get(candidate.environmentId)
-              ?.some(
-                (provider) =>
-                  (activeProviderInstanceId === null ||
-                    provider.instanceId === activeProviderInstanceId) &&
-                  provider.driver === selectedProvider &&
-                  (environment.serverConfig?.settings
-                    ? resolveProjectProviderInstanceEnabled(
-                        environment.serverConfig.settings,
-                        candidate.projectId,
-                        provider.instanceId,
-                      )
-                    : provider.enabled) &&
-                  provider.installed &&
-                  provider.status !== "error" &&
-                  provider.auth.status !== "unauthenticated" &&
-                  provider.availability !== "unavailable",
-              )
-          );
+            )
+          )
+            return false;
+          if (picked) {
+            const settings = environment.serverConfig?.settings ?? DEFAULT_SERVER_SETTINGS;
+            const selection = resolveMachineModel(
+              providersByEnvironment.get(candidate.environmentId) ?? [],
+              settings,
+              candidate.projectId,
+              resolveProjectSettings(settings, candidate.projectId).settings
+                .defaultModelSelection ?? null,
+              carriedModel,
+              selectedProvider,
+            );
+            if (!selection) return false;
+            replacements.set(candidate.environmentId, selection);
+            return true;
+          }
+          return providersByEnvironment
+            .get(candidate.environmentId)
+            ?.some(
+              (provider) =>
+                (activeProviderInstanceId === null ||
+                  provider.instanceId === activeProviderInstanceId) &&
+                provider.driver === selectedProvider &&
+                (environment.serverConfig?.settings
+                  ? resolveProjectProviderInstanceEnabled(
+                      environment.serverConfig.settings,
+                      candidate.projectId,
+                      provider.instanceId,
+                    )
+                  : provider.enabled) &&
+                provider.installed &&
+                provider.status !== "error" &&
+                provider.auth.status !== "unauthenticated" &&
+                provider.availability !== "unavailable",
+            );
         })
         .map((candidate) => candidate.environmentId)
     : [];
@@ -119,6 +142,9 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     loadBalancingCandidates,
     loadBalancingSettings.loadBalancingWeights,
   );
+  const replacement = loadBalancing.environmentId
+    ? replacements.get(loadBalancing.environmentId)
+    : undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes the resolved load-balanced environment into the draft store once the async pick settles
   useEffect(() => {
     if (!needsLoadBalancing || loadBalancing.pending || !draftId || sendInFlightRef.current) return;
@@ -128,12 +154,18 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     const current = getDraftSession(draftId);
     if (
       !target?.projectId ||
+      (picked && !replacement) ||
       !current ||
       current.promotedTo ||
       current.environmentSelection === "manual" ||
       current.loadBalancedEnvironmentId !== picked
     )
       return;
+    if (replacement) {
+      useComposerDraftStore
+        .getState()
+        .setModelSelection(draftId, replacement, { replaceOptions: true });
+    }
     setDraftThreadContext(draftId, {
       projectRef: scopeProjectRef(target.environmentId, target.projectId),
       environmentSelection: "auto",
@@ -141,6 +173,7 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     });
   }, [
     needsLoadBalancing,
+    replacement,
     getDraftSession,
     picked,
     loadBalancing.pending,
