@@ -14,6 +14,26 @@ const decode = Schema.decodeUnknownOption(Schema.fromJsonString(snapshot));
 export function readSnapshot(text: string, mac: string, now: number) {
   const data = decode(text);
   if (data._tag === "None" || !mac || data.value.mac !== mac) return null;
-  const age = now - data.value.synced;
-  return age >= -60000 && age < 30 * 60000 ? data.value : null;
+  return fresh(data.value, now) ? data.value : null;
+}
+
+function fresh(data: DesktopSnapshot, now: number) {
+  const age = now - data.synced;
+  return age >= -60000 && age < 30 * 60000;
+}
+
+export function keepSnapshot(
+  previous: DesktopSnapshot | null,
+  next: DesktopSnapshot | null,
+  mac: string,
+  now: number,
+) {
+  if (
+    previous &&
+    previous.mac === mac &&
+    fresh(previous, now) &&
+    (!next || previous.synced >= next.synced)
+  )
+    return previous;
+  return next;
 }

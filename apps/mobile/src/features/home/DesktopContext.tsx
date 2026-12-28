@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { AppState, Pressable, Text, View } from "react-native";
 import Constants from "expo-constants";
 import { File, Paths } from "expo-file-system";
-import { readSnapshot, type DesktopSnapshot } from "./desktopSnapshot";
+import { keepSnapshot, readSnapshot, type DesktopSnapshot } from "./desktopSnapshot";
 
 const mac: unknown = Constants.expoConfig?.extra?.screddyHandoff?.mac;
 export function useDesktopContext(selected: string | null) {
@@ -107,15 +107,17 @@ function watchSnapshot(
   let version = 0;
   const refresh = async () => {
     const current = ++version;
+    if (AppState.currentState !== "active") return;
     let next = null;
     try {
-      if (AppState.currentState === "active" && file.exists && file.size < 200000)
+      if (file.exists && file.size < 200000)
         next = readSnapshot(await file.text(), mac, Date.now());
     } catch {
       /* A transfer can be in progress. */
     }
-    if (version === current)
-      setData((previous) => (previous?.synced === next?.synced ? previous : next));
+    if (version !== current) return;
+    const now = Date.now();
+    setData((previous) => keepSnapshot(previous, next, mac, now));
   };
   void refresh();
   const listener = AppState.addEventListener("change", () => void refresh());
