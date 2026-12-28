@@ -74,6 +74,7 @@ import {
 } from "./ideSwarm.ts";
 import {
   parseTokenMonitorHistory,
+  tokenMonitorCalendarMismatch,
   TOKEN_MONITOR_HISTORY_FILE,
   TOKEN_MONITOR_PROVIDERS,
   type TokenMonitorDay,
@@ -275,22 +276,31 @@ export const make = Effect.gen(function* () {
     homeDirectory: yield* HostProcess.HomeDirectory,
     env: hostEnvironment,
   });
-  let tokenMonitorHistory: { readonly key: string; readonly days: TokenMonitorDay[] } | null = null;
+  let tokenMonitorHistory: {
+    readonly key: string;
+    readonly days: TokenMonitorDay[];
+    readonly calendarMismatch: string | null;
+  } | null = null;
   /** Token Monitor's days in this zone, parsed again only when its file changes. */
   const readTokenMonitorDays = Effect.fn("UsageService.readTokenMonitorDays")(function* (
     timeZone: string,
   ) {
     const filePath = path.join(tokenMonitorDir, TOKEN_MONITOR_HISTORY_FILE);
     const info = yield* fileSystem.stat(filePath).pipe(Effect.option);
-    if (Option.isNone(info) || info.value.size > MAX_TOKEN_MONITOR_HISTORY_BYTES) return [];
+    if (Option.isNone(info) || info.value.size > MAX_TOKEN_MONITOR_HISTORY_BYTES)
+      return { days: [], calendarMismatch: null };
     const mtimeMs = Option.getOrUndefined(info.value.mtime)?.getTime() ?? 0;
     const key = `${timeZone}:${info.value.size}:${mtimeMs}`;
     if (tokenMonitorHistory?.key !== key) {
       const text = yield* fileSystem.readFileString(filePath).pipe(Effect.option);
-      if (Option.isNone(text)) return [];
-      tokenMonitorHistory = { key, days: parseTokenMonitorHistory(text.value, timeZone) };
+      if (Option.isNone(text)) return { days: [], calendarMismatch: null };
+      tokenMonitorHistory = {
+        key,
+        days: parseTokenMonitorHistory(text.value, timeZone),
+        calendarMismatch: tokenMonitorCalendarMismatch(text.value, timeZone),
+      };
     }
-    return tokenMonitorHistory.days;
+    return tokenMonitorHistory;
   });
 
   const ratesCachePath = path.join(config.stateDir, "usage-model-rates.json");
@@ -1010,6 +1020,9 @@ export const make = Effect.gen(function* () {
     }
     const crossFileSessions = sharedSessions(filesByDir.flat());
 
+    const toDay = makeDayFormatter(input.timeZone);
+    const ownDays = new Map<string, number>();
+    const coverageSeen = new Set<string>();
     for (const [
       index,
       {
@@ -1058,6 +1071,16 @@ export const make = Effect.gen(function* () {
             eventOccurrences.set(key, occurrence);
             usageRecord = { ...record, dedupeKey: key + ":" + occurrence };
           }
+          // Coverage is independent of the dashboard's model filter, but not of deduplication.
+          if (
+            hourlyWindow === null &&
+            TOKEN_MONITOR_PROVIDERS.some((kind) => kind === record.provider) &&
+            (usageRecord.dedupeKey === null || !coverageSeen.has(usageRecord.dedupeKey))
+          ) {
+            if (usageRecord.dedupeKey !== null) coverageSeen.add(usageRecord.dedupeKey);
+            const key = `${record.provider}:${toDay(record.timestampMs)}`;
+            ownDays.set(key, (ownDays.get(key) ?? 0) + totalTokens(record.totals));
+          }
           if (aggregator.add(usageRecord, dir) && record.sessionId.length > 0) {
             sessionIds.add(record.sessionId);
           }
@@ -1092,30 +1115,45 @@ export const make = Effect.gen(function* () {
     }
 
     if (hourlyWindow === null) {
-      const toDay = makeDayFormatter(input.timeZone);
-      const ownDays = new Set<string>();
-      for (const { records } of filesByDir.flat()) {
-        for (const { provider, timestampMs } of records) {
-          if (TOKEN_MONITOR_PROVIDERS.some((kind) => kind === provider))
-            ownDays.add(`${provider}:${toDay(timestampMs)}`);
-        }
-      }
       const filled = new Set<UsageProviderKind>();
-      for (const { provider, day, records } of yield* readTokenMonitorDays(input.timeZone)) {
-        if (ownDays.has(`${provider}:${day}`)) continue;
+      const overlap = new Map<
+        UsageProviderKind,
+        { days: number; native: number; monitor: number }
+      >();
+      const history = yield* readTokenMonitorDays(input.timeZone);
+      for (const { provider, day, records } of history.days) {
+        if (day < input.sinceDay || day > input.untilDay || records.length === 0) continue;
+        const native = ownDays.get(`${provider}:${day}`);
+        if (native !== undefined) {
+          const counts = overlap.get(provider) ?? { days: 0, native: 0, monitor: 0 };
+          counts.days += 1;
+          counts.native += native;
+          counts.monitor += records.reduce((sum, record) => sum + totalTokens(record.totals), 0);
+          overlap.set(provider, counts);
+          continue;
+        }
         for (const record of records) {
           if (aggregator.add(record, tokenMonitorDir)) filled.add(provider);
         }
       }
-      for (const provider of filled) {
+      for (const provider of TOKEN_MONITOR_PROVIDERS) {
+        const counts = overlap.get(provider);
+        if (!filled.has(provider) && counts === undefined && history.calendarMismatch === null)
+          continue;
+        const message =
+          history.calendarMismatch !== null
+            ? `Token Monitor ${provider} history is in time zone ${history.calendarMismatch}; it cannot be converted to ${input.timeZone} without request timestamps. Totals may be incomplete.`
+            : counts === undefined
+              ? "Daily totals from Token Monitor, for days Screddy could not read itself."
+              : `Token Monitor ${provider} coverage overlap on ${counts.days} day(s): Screddy observed ${counts.native} tokens; Token Monitor observed ${counts.monitor} tokens. The overlapping archive total is not added without request identities. Combined totals may be incomplete.`;
         sources.push({
           fingerprint: { hostId, provider, resolvedHomePath: tokenMonitorDir, volumeId: "" },
-          status: "ok",
+          status: counts !== undefined || history.calendarMismatch !== null ? "partial" : "ok",
           scannedFiles: 1,
           skippedFiles: 0,
           malformedRecords: 0,
           distinctSessions: 0,
-          message: "Daily totals from Token Monitor, for days Screddy could not read itself.",
+          message,
           account: "Token Monitor",
         });
       }

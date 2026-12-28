@@ -3,6 +3,8 @@
 from collections import deque
 from datetime import datetime, timezone, timedelta
 import json
+import hashlib
+import re
 from pathlib import Path
 import time
 
@@ -77,6 +79,17 @@ class LocalOutput:
         self.window = deque()
         self.previous = None
 
+    def session_rates(self, now):
+        keyed = {}
+        for _, _, n, session in self.window:
+            keyed[session] = keyed.get(session, 0) + n
+        if not keyed:
+            return [{"at": now, "rate": 0}]
+        return [
+            dict(at=now, rate=n / 30, **({"session": key} if key else {}))
+            for key, n in keyed.items()
+        ]
+
     def sample(self, paths, now):
         # Keep the offsets through a long gap. Each record's own timestamp limits the window.
         if self.previous is not None and now < self.previous:
@@ -116,9 +129,15 @@ class LocalOutput:
                         if payload.get("type") == "token_count":
                             key = "codex"
                             n = payload["info"]["total_token_usage"]["output_tokens"]
+                            match = re.search(r"([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})$", path.stem)
+                            session_id = match[1] if match else None
+                            provider = "codex"
                         elif row.get("type") == "assistant":
                             key = row["message"]["id"]
                             n = row["message"]["usage"]["output_tokens"]
+                            # A subagent may use its parent's sessionId; its file identity is distinct.
+                            session_id = path.stem if path.stem.startswith("agent-") else row.get("sessionId")
+                            provider = "claude"
                         else:
                             continue
                         if type(n) != int or n < 0 or not isinstance(key, str):
@@ -132,7 +151,11 @@ class LocalOutput:
                             0 < n - before <= 1000000
                             and -1 <= now - stamp < 30
                         ):
-                            self.window.append((path, stamp, n - before))
+                            session = (
+                                provider + ":" + hashlib.sha256(session_id.encode()).hexdigest()
+                                if isinstance(session_id, str) and session_id else None
+                            )
+                            self.window.append((path, stamp, n - before, session))
                     except (
                         TypeError,
                         KeyError,
@@ -144,7 +167,7 @@ class LocalOutput:
             except OSError:
                 continue
         self.window = deque(w for w in self.window if now - w[1] < 30)
-        return sum(n for _, _, n in self.window) / 30
+        return sum(n for _, _, n, _ in self.window) / 30
 
 
 def follow(save):
@@ -157,8 +180,8 @@ def follow(save):
             if not 0 <= now - checked < 8:
                 paths = recent_files(now)
                 checked = now
-            rate = reader.sample(paths, time.time())
-            save("transcripts", time.time(), rate)
+            reader.sample(paths, now)
+            save("transcripts", now, reader.session_rates(now))
         except OSError:
             pass
         time.sleep(2)

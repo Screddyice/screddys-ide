@@ -49,7 +49,8 @@ import SwiftUI
       while !Task.isCancelled {
         let running = !NSRunningApplication.runningApplications(withBundleIdentifier: monitorID).isEmpty
         let local = running ? await archive.sample() : nil
-        let sample = combinedOutput(local, at: Date())
+        let sessions: [String: Double]? = running ? await archive.sessionRates() : nil
+        let sample = combinedOutput(local, at: Date(), sessionRates: sessions)
         let estimates = grokEstimates(at: Date())
         showRate(sample, estimates)
         await publisher.publish(sample, estimates)

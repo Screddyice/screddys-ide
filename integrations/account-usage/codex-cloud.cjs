@@ -42,6 +42,7 @@ const watching = new Map();
 function observe(e) {
   const t = watching.get(e.threadId);
   if (!t || !e.turnId) return;
+  t.seen = Date.now();
   const total = e.tokenUsage?.total,
     last = e.tokenUsage?.last;
   if (
@@ -61,7 +62,19 @@ function observe(e) {
   // Old ledger entries are numeric. Upgrade them on the first new event.
   const previous = typeof entry === "number" ? entry : (entry?.total ?? 0);
   const lastMonth = typeof entry === "number" ? "2026-12" : entry?.month;
-  if (total.totalTokens <= previous) return;
+  const turn = hash(e.turnId);
+  const previousTurn = typeof entry === "object" ? entry.turn : undefined;
+  const completedTurns = typeof entry === "object" ? (entry.completedTurns ?? []) : [];
+  if (completedTurns.includes(turn)) return;
+  // A new turn whose total starts at its last request is evidence of a counter reset.
+  // Lower counters inside the same turn are ambiguous (possibly replayed events).
+  const reset =
+    previousTurn &&
+    previousTurn !== turn &&
+    total.totalTokens <= previous &&
+    total.totalTokens > 0 &&
+    total.totalTokens === last.totalTokens;
+  if (total.totalTokens <= previous && !reset) return;
   if (t.turnId !== e.turnId) {
     t.turnId = e.turnId;
     t.output = 0;
@@ -71,11 +84,20 @@ function observe(e) {
     month = date.slice(0, 7);
   // Never charge a pre-existing thread's historical context to this month.
   const since = Math.max(state.start, new Date(date.slice(0, 7) + "-01T00:00:00").getTime() / 1000);
-  const delta =
-    (previous && lastMonth === month) || (!previous && t.createdAt >= since && !t.forkedFromId)
+  const delta = reset
+    ? last.totalTokens
+    : (previous && lastMonth === month) || (!previous && t.createdAt >= since && !t.forkedFromId)
       ? total.totalTokens - previous
       : last.totalTokens;
-  state.threads[key] = { total: total.totalTokens, month };
+  state.threads[key] = {
+    total: total.totalTokens,
+    month,
+    turn,
+    completedTurns:
+      previousTurn && previousTurn !== turn
+        ? [...completedTurns, previousTurn].slice(-64)
+        : completedTurns,
+  };
   if (!delta) return;
   const bucket = (state.months[month] ??= { first: date, value: 0 });
   bucket.value += delta;
@@ -87,6 +109,27 @@ function observe(e) {
     observed: new Date().toISOString(),
   };
   publish();
+}
+async function listRecentCloudThreads(req, now, deep = false) {
+  const data = [];
+  const cursors = new Set();
+  let cursor;
+  // Discover all recent/active threads in the bounded listing, not just four.
+  // Account totals remain observed rather than complete if tasks finish before subscription.
+  do {
+    const page = await req("thread/list", {
+      archived: false,
+      limit: 50,
+      sortKey: "updated_at",
+      sortDirection: "desc",
+      ...(cursor ? { cursor } : {}),
+    });
+    data.push(...page.data);
+    cursor = page.nextCursor;
+    if (!cursor || cursors.has(cursor)) break;
+    cursors.add(cursor);
+  } while (cursors.size < 10 && (deep || data.at(-1)?.updatedAt >= now - 90));
+  return data;
 }
 if (!auth.accountId || !auth.accessToken || auth.isFedrampAccount) throw Error("unsupported login");
 const dispatcher = new Agent({ connect: { timeout: 12000 } }),
@@ -166,12 +209,9 @@ w.onopen = async () => {
         hash(identity.email) !== pin()
       )
         process.exit(0);
-      const { data } = await req("thread/list", {
-        archived: false,
-        limit: 4,
-        sortKey: "updated_at",
-        sortDirection: "desc",
-      });
+      const now = Date.now();
+      const deep = !lastCheck || now - lastCheck > 60000;
+      const data = await listRecentCloudThreads(req, now / 1000, deep);
       if (!lastCheck || Date.now() - lastCheck > 60000) {
         lastCheck = Date.now();
         fs.writeFileSync(path.join(root, ".codex-cloud-connected"), new Date().toISOString());
