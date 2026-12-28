@@ -6,7 +6,7 @@ root=home/'.local/state/account-usage'
 prefix=b'debug @anysphere/agent: Setting token details for client token ring '
 def save(name,stamp,rate):
     with tempfile.NamedTemporaryFile(dir=root,delete=False,mode='w') as f:
-        json.dump(dict(at=stamp,rate=rate),f)
+        json.dump(rate if isinstance(rate,list) else dict(at=stamp,rate=rate),f)
     os.replace(f.name,root/('.rate-'+name))
 def count(line):
     if not line.startswith(prefix):return 0

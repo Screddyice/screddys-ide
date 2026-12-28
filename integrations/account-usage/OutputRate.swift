@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import SQLite3
 
 struct Counter {
@@ -14,6 +15,7 @@ struct OutputRate {
   private var active = [String: (Date, Double)]()
   private var previous: Date?
   private let lifetime: TimeInterval = 8
+  var sessionRates: [String: Double] { active.mapValues { $0.1 } }
 
   mutating func sample(_ counters: [Counter], at now: Date) -> Int? {
     let gap = previous.map { now.timeIntervalSince($0) } ?? .infinity
@@ -60,6 +62,8 @@ actor Archive {
     return nil
   }
 
+  func sessionRates() -> [String: Double] { rate.sessionRates }
+
   func sample() -> Int? {
     guard
       let number = try? FileManager.default.attributesOfItem(atPath: Self.path)[.systemFileNumber]
@@ -75,19 +79,20 @@ actor Archive {
       return reset()
     }
     sqlite3_busy_timeout(db, 250)
-    // Query just timing counters and opaque rowids via the revision index. No transcript or title leaves SQLite.
+    // Read the entire changed revision range before advancing its cursor; a revision can cover many rows.
     let query = """
-      SELECT rowid, revision,
+      SELECT session_key, revision,
         json_extract(entry_json,'$.periods.allTime.timedOutputTokens'),
         json_extract(entry_json,'$.periods.allTime.timedDurationMs'),
         json_extract(entry_json,'$.periods.allTime.lastUsedAt')
-      FROM sessions WHERE revision > ? ORDER BY revision DESC LIMIT 256
+      FROM sessions WHERE revision > ? ORDER BY revision ASC, session_key ASC
       """
     var statement: OpaquePointer?
     guard sqlite3_prepare_v2(db, query, -1, &statement, nil) == SQLITE_OK else { return reset() }
     defer { sqlite3_finalize(statement) }
     sqlite3_bind_int64(statement, 1, revision)
     var rows: [Counter] = []
+    var nextRevision = revision
     let formatter = ISO8601DateFormatter()
     formatter.formatOptions.insert(.withFractionalSeconds)
     let seconds = ISO8601DateFormatter()
@@ -95,9 +100,10 @@ actor Archive {
       let result = sqlite3_step(statement)
       if result == SQLITE_DONE { break }
       guard result == SQLITE_ROW else { return reset() }
-      revision = max(revision, sqlite3_column_int64(statement, 1))
+      nextRevision = max(nextRevision, sqlite3_column_int64(statement, 1))
       guard sqlite3_column_type(statement, 2) == SQLITE_INTEGER,
         sqlite3_column_type(statement, 3) != SQLITE_NULL,
+        let session = sqlite3_column_text(statement, 0),
         let stamp = sqlite3_column_text(statement, 4)
       else { continue }
       let text = String(cString: stamp)
@@ -106,11 +112,15 @@ actor Archive {
       guard output >= 0, duration.isFinite, duration >= 0,
         let instant = formatter.date(from: text) ?? seconds.date(from: text)
       else { continue }
+      let identity = String(cString: session).split(separator: ":", maxSplits: 1)
+      guard identity.count == 2 else { continue }
+      let digest = SHA256.hash(data: Data(identity[1].utf8)).map { String(format: "%02x", $0) }.joined()
       rows.append(
         Counter(
-          key: String(sqlite3_column_int64(statement, 0)), output: output, duration: duration,
+          key: String(identity[0]) + ":" + digest, output: output, duration: duration,
           lastUsed: instant))
     }
+    revision = nextRevision
     return rate.sample(rows, at: Date())
   }
 }
@@ -118,14 +128,16 @@ actor Archive {
 struct RatePoint: Codable {
   let at: Double
   let rate: Double
+  var session: String? = nil
 }
 
-func combinedOutput(_ local: Int?, at now: Date, directory: URL = folder) -> Int? {
+func combinedOutput(_ local: Int?, at now: Date, directory: URL = folder, sessionRates: [String: Double]? = nil) -> Int? {
   var sum = Double(local ?? 0)
   // The archive also reads zero when Token Monitor stalls, so zero needs a current transcript reading.
   var available = (local ?? 0) > 0
+  var seen = Set(sessionRates?.keys.map { $0 } ?? [])
   for source in ["transcripts", "codex", "claude", "grok-team", "grok-personal"] {
-    if source == "transcripts" && (local ?? 0) > 0 { continue }
+    if source.hasPrefix("grok-") && seen.contains(where: { $0.hasPrefix("grok:") }) { continue }
     let file = directory.appendingPathComponent(".rate-" + source)
     guard let data = try? Data(contentsOf: file), data.count < 65536 else { continue }
     let decoder = JSONDecoder()
@@ -137,6 +149,14 @@ func combinedOutput(_ local: Int?, at now: Date, directory: URL = folder) -> Int
       let lifetime = source == "transcripts" ? 30 : source.hasPrefix("grok") ? 2.5 : 8
       guard age >= -1, age < lifetime, point.rate.isFinite, point.rate < 1e6,
         point.rate > 0 || (source == "transcripts" && point.rate == 0) else { continue }
+      if source == "transcripts" {
+        if let key = point.session, sessionRates != nil {
+          guard seen.insert(key).inserted else { continue }
+        } else if (local ?? 0) > 0 {
+          // Older or unidentified transcript samples cannot prove non-overlap.
+          continue
+        }
+      }
       sum += point.rate
       available = true
     }

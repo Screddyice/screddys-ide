@@ -1756,22 +1756,29 @@ describe("UsageService", () => {
       }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
     );
 
-    it.live("leaves out days Screddy read itself", () =>
-      Effect.gen(function* () {
-        yield* TestClock.setTime(CURSOR_NOW);
-        const own = { text: encodeUnknownJsonString(history), cursorDay: "2026-08-01" };
-        const { tokens: alone } = yield* readWithHistory({ ...own, text: null });
-        const { tokens } = yield* readWithHistory(own);
-        assert.isAbove(alone["cursor 2026-08-01"] ?? 0, 0);
-        assert.strictEqual(tokens["cursor 2026-08-01"], alone["cursor 2026-08-01"]);
-        assert.strictEqual(tokens["cursor 2026-08-02"], 50);
-        // A filter that hides Screddy's own records does not free the day for a second count.
-        const filtered = yield* readWithHistory({
-          ...own,
-          window: { modelFilter: { include: [{ provider: "cursor", model: "grok-4.7-high" }] } },
-        });
-        assert.deepStrictEqual(filtered.tokens, { "cursor 2026-08-02": 50 });
-      }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+    it.live(
+      "reports overlapping daily totals as partial rather than silently discarding coverage",
+      () =>
+        Effect.gen(function* () {
+          yield* TestClock.setTime(CURSOR_NOW);
+          const own = { text: encodeUnknownJsonString(history), cursorDay: "2026-08-01" };
+          const { tokens: alone } = yield* readWithHistory({ ...own, text: null });
+          const { tokens, summary } = yield* readWithHistory(own);
+          assert.isTrue(
+            summary.sources.some(
+              (source) => source.status === "partial" && source.message?.includes("overlap"),
+            ),
+          );
+          assert.isAbove(alone["cursor 2026-08-01"] ?? 0, 0);
+          assert.strictEqual(tokens["cursor 2026-08-01"], alone["cursor 2026-08-01"]);
+          assert.strictEqual(tokens["cursor 2026-08-02"], 50);
+          // A filter that hides Screddy's own records does not free the day for a second count.
+          const filtered = yield* readWithHistory({
+            ...own,
+            window: { modelFilter: { include: [{ provider: "cursor", model: "grok-4.7-high" }] } },
+          });
+          assert.deepStrictEqual(filtered.tokens, { "cursor 2026-08-02": 50 });
+        }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
     );
 
     it.live("is ignored when it cannot describe the requested window", () =>
@@ -1792,8 +1799,15 @@ describe("UsageService", () => {
             },
           },
         ]) {
-          const { tokens } = yield* readWithHistory(input);
+          const { tokens, summary } = yield* readWithHistory(input);
           assert.deepStrictEqual(tokens, { "claude 2026-08-01": 15 });
+          if (input.window?.timeZone === "America/Los_Angeles") {
+            assert.isTrue(
+              summary.sources.some(
+                (source) => source.status === "partial" && source.message?.includes("time zone"),
+              ),
+            );
+          }
         }
       }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
     );

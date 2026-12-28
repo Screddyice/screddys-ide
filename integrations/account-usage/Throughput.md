@@ -3,7 +3,7 @@
 The Account Usage menu and token-monitor.json publish the same recent speed every two seconds when the rate changes. Unchanged values have a periodic heartbeat. The phone uses the existing authenticated dashboard reader and drops stale samples. The result is a sum of recent observed rates, not a billing metric or a measurement of instantaneous decoding.
 
 - Local timed sessions use changes in archive output and model duration.
-- The personal Codex Cloud listener uses the output on observed usage events and the matching completed turn duration, including tool waits. It requires the signed-in Mac. A short task can finish before subscription. Catch-up totals do not enter the rate.
+- The personal Codex Cloud listener uses the output on observed usage events and the matching completed turn duration, including tool waits. It requires the signed-in Mac. The listener follows paginated recent thread listings and periodically searches deeper for active tasks. A short task can finish before subscription, so its monthly token total is observed, not an authoritative account total. Catch-up totals do not enter the rate.
 - Claude Cloud uses per-request output and duration from the five configured environments. SRC streams recent aggregate rates over SSH to live-output.py. Account totals are independent of the rate.
 - Grok Build on the Mac uses outputTokens in newly appended local_loop token ring records, divided by an eight-second observation window for each profile. The watcher ignores old records and never stores log text. Grok Cloud estimates appear separately.
 
@@ -21,7 +21,7 @@ The service uses grok cloud transcript --format json, which returns the conversa
 
 While replies are unavailable the indicator says running. A change in visible output between active observations can produce an approximate rate. When Grok only exposes messages on completion, last is the visible token estimate divided by the entire step duration, including pauses and tools. Last samples clear after 22 seconds. A short run can be missed while the Mac sleeps or the CLI is unavailable. The latest estimates are never added to exact account counts or measured tok/s.
 
-When the local archive reports zero or is unavailable, the menu helper uses a rolling 30-second output rate from recent local Codex and Claude sessions discovered by Agent Sync. The reader baselines Codex's running totals, counts Claude replies from the last 30 seconds even when it finds their session late, ignores repeated records, and publishes only a timestamp and aggregate rate. A positive archive sample takes precedence to avoid double counting. A working agent waiting on a tool can still have no measured output.
+The menu helper also uses a rolling 30-second output rate from recent local Codex and Claude sessions discovered by Agent Sync. The reader baselines Codex's running totals, counts Claude replies from the last 30 seconds even when it finds their session late, ignores repeated records, and publishes only numeric rates, a timestamp and hashed provider/session identities. An active archive sample takes precedence for the same session; unmatched local sessions remain included. Unidentified legacy samples are only used when no archive output is active. A working agent waiting on a tool can still have no measured output.
 
 The reader also follows the transcripts of a Claude session's subagents, including workflow agents, because the parent session writes nothing while it waits for them. A reading stays valid for the 30 seconds it covers. When there is no current reading the menu shows a dash, so `0 tok/s` means that no reply finished in the last 30 seconds.
 
@@ -32,3 +32,7 @@ plutil -replace ProcessType -string Standard ~/Library/LaunchAgents/com.screddy.
 launchctl bootout gui/$(id -u)/com.screddy.account-usage.live-output
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.screddy.account-usage.live-output.plist
 ```
+
+## Coverage and accounting
+
+Device transcripts, synced remote environment transcripts, and provider account reports have different scopes. Daily Token Monitor aggregates lack request identities, so overlapping Cursor and Devin days are reported as partial with separate observed counts, rather than summed. Calendar-day history cannot be rebucketed into another time zone without request timestamps. A provider account total is not added to device totals unless its overlap is known. Account and cloud reports should retain their source and observation time; an unavailable reading is not zero usage.

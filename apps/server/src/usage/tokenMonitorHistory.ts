@@ -72,10 +72,18 @@ const dayTokens = (day: unknown, provider: TokenMonitorProvider) =>
     0,
   );
 
-/** The days Token Monitor counted in `timeZone`; none when it keeps its days in another zone. */
+/** Existing day buckets cannot be shifted between time zones without request timestamps. */
+export function tokenMonitorCalendarMismatch(text: string, timeZone: string): string | null {
+  const file = Option.getOrUndefined(decodeJson(text));
+  if (!isRecord(file) || typeof file.activeCalendar !== "string") return null;
+  if (isRecord(child(file, "calendars")[timeZone])) return null;
+  return file.activeCalendar === timeZone ? null : file.activeCalendar;
+}
+
+/** The days Token Monitor actually counted in the requested zone. */
 export function parseTokenMonitorHistory(text: string, timeZone: string): TokenMonitorDay[] {
   const file = Option.getOrUndefined(decodeJson(text));
-  if (!isRecord(file) || file.activeCalendar !== timeZone) return [];
+  if (!isRecord(file)) return [];
   const calendar = child(child(file, "calendars"), timeZone);
   const settled = child(calendar, "days");
   const live = child(calendar, "liveDays");
