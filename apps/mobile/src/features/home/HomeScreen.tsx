@@ -95,8 +95,12 @@ import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "./thread-sw
 import { useFabScroll } from "./FabScrollContext";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import { ThreadListFilters } from "./ThreadListFilters";
+import { useDesktopContext } from "./DesktopContext";
+import { MissionBackdrop } from "./MissionBackdrop";
+import { MissionContext } from "./MissionContext";
 
 interface HomeScreenProps {
+  readonly contextThreads: ReadonlyArray<EnvironmentThreadShell>;
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly pendingTasks: ReadonlyArray<PendingNewTask>;
@@ -227,8 +231,6 @@ function HomeTopContentSpacer() {
 }
 
 function HomeScrollView(props: ComponentProps<typeof ScrollView>) {
-  const primaryColumn = use(NativePrimaryColumnContext);
-  const sidebarSurface = usePaneRole() === "sidebar" && primaryColumn !== null;
   if (Platform.OS !== "ios") return <ScrollView {...props} />;
 
   // Register the scroll view explicitly; layout and header siblings hide it from UIKit.
@@ -242,8 +244,8 @@ function HomeScrollView(props: ComponentProps<typeof ScrollView>) {
     >
       <ScrollView
         {...props}
-        // UIKit's scroll-edge material needs the scroll view's own surface color.
-        className={cn(props.className, sidebarSurface ? "bg-drawer" : "bg-screen")}
+        // The stationary cover behind the list supplies the scroll-edge surface.
+        className={cn(props.className, "bg-transparent")}
       />
     </ScrollViewMarker>
   );
@@ -398,12 +400,10 @@ export function HomeScreen(props: HomeScreenProps) {
     return map;
   })();
 
+  const visibleScopes = useMemo(() => pickableProjectGroups(projectScopes), [projectScopes]);
   const v2ProjectScopeKey = props.selectedProjectKey;
   // An archived project's filter reads as all projects, matching the filter menu.
-  const v2ScopedProjectGroup = findHomeProjectScope(
-    pickableProjectGroups(projectScopes),
-    v2ProjectScopeKey,
-  );
+  const v2ScopedProjectGroup = findHomeProjectScope(visibleScopes, v2ProjectScopeKey);
   const threadSearch = useThreadSearch(
     searchEnvironmentIds,
     props.searchQuery,
@@ -673,6 +673,7 @@ export function HomeScreen(props: HomeScreenProps) {
     workingShelfEnabled,
   };
 
+  const snapshot = useDesktopContext(props.selectedEnvironmentId);
   const hasAnyThreads =
     props.threads.some((thread) => thread.archivedAt === null) ||
     props.pendingTasks.length > 0 ||
@@ -696,7 +697,11 @@ export function HomeScreen(props: HomeScreenProps) {
         projectCount: props.projects.length,
       });
 
-  if (!hasAnyThreads) {
+  if (
+    !snapshot &&
+    !hasAnyThreads &&
+    !props.projects.some((p) => searchEnvironmentIds.includes(p.environmentId))
+  ) {
     return (
       <View className={containerClassName}>
         <ScreenContent surface={sidebarSurface ? "drawer" : "screen"}>
@@ -746,6 +751,25 @@ export function HomeScreen(props: HomeScreenProps) {
 
   const listHeader = Platform.OS === "ios" ? undefined : <HomeTopContentSpacer />;
 
+  const graph =
+    !hasSearchQuery && (snapshot || searchEnvironmentIds.length > 0) ? (
+      <MissionContext
+        key={props.selectedEnvironmentId ?? "all"}
+        onThread={(target) => {
+          const thread = props.contextThreads.find(
+            (t) => t.environmentId === target.environmentId && t.id === target.id,
+          );
+          if (thread) props.onSelectThread(thread);
+        }}
+        snapshot={snapshot}
+        environments={props.environments}
+        selectedEnvironmentId={props.selectedEnvironmentId}
+        scopes={visibleScopes}
+        threads={props.contextThreads}
+        selectedKey={v2ScopedProjectGroup?.key ?? null}
+        onProjectChange={props.onProjectChange}
+      />
+    ) : null;
   const v2ListHeader = (
     <>
       {listHeader}
@@ -753,7 +777,7 @@ export function HomeScreen(props: HomeScreenProps) {
         <ThreadListFilters
           gutter={sidebarSurface ? 8 : 0}
           environments={props.environments}
-          projects={pickableProjectGroups(projectScopes).map((scope) => ({
+          projects={visibleScopes.map((scope) => ({
             key: scope.key,
             label: scope.title,
           }))}
@@ -763,11 +787,19 @@ export function HomeScreen(props: HomeScreenProps) {
           onProjectChange={props.onProjectChange}
         />
       ) : null}
+      {graph}
     </>
   );
 
   const v2ListEmpty =
-    hasSearchQuery && threadSearch.isPending ? undefined : hasSearchQuery ? (
+    snapshot && !hasAnyThreads && !props.catalogState.hasReadyEnvironment ? (
+      <EmptyState
+        title={emptyState.title}
+        detail={emptyState.detail}
+        actionLabel={connectionLabel}
+        onAction={connectionAction}
+      />
+    ) : hasSearchQuery && threadSearch.isPending ? undefined : hasSearchQuery ? (
       <EmptyState
         title="No results"
         detail={`No threads matching "${props.searchQuery}".`}
@@ -793,7 +825,7 @@ export function HomeScreen(props: HomeScreenProps) {
       />
     );
 
-  if (Platform.OS === "android" && threadListV2Items.length === 0) {
+  if (Platform.OS === "android" && threadListV2Items.length === 0 && !graph) {
     return (
       <ScreenContent surface="screen">
         <View
@@ -810,6 +842,7 @@ export function HomeScreen(props: HomeScreenProps) {
     <View className={containerClassName}>
       <ScreenContent surface="screen">
         <View className={cn("flex-1", Platform.OS !== "android" && contentBackground)}>
+          {graph ? <MissionBackdrop opacity={0.32} /> : null}
           <SwipeableScrollGateProvider enabled={swipeEnabled} activation={swipeRowActivation}>
             <GestureDetector gesture={homeScrollGesture}>
               <AnimatedLegendList

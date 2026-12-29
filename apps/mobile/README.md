@@ -172,3 +172,35 @@ vp run eas:android:dev
 vp run eas:android:preview:dev
 vp run eas:android:preview
 ```
+
+## Paired Mission Control on the personal iPhone
+
+The home graph uses connected project groups and their recent, non-archived threads. On the
+personal Duo build the Mac can also transfer a snapshot directly to the paired app container.
+This is independent of the relay. The device must be reachable through Xcode for updates.
+The app checks its cache in the foreground, accepts only the configured Mac environment ID,
+and hides snapshots after 30 minutes. It displays the last sync time. Health details start closed.
+
+The Mac helper in `scripts/sync-mobile-context.mjs` reads the running desktop priorities socket,
+the desktop's configured physical health reader, and the desktop Connections adapter's
+`personal_tasks` tool. Supply the absolute path of the desktop release's
+`packages/shared/src/connectionReads.ts` as the second argument. For a source-only check use
+`--check` as the first argument. For a transfer use the paired device identifier instead.
+The target is limited to `com.screddy.ide.mobile.duo`. The helper checks the copied bytes,
+prints only aggregate counts, and removes temporary files. It leaves the general MCP health
+filter unchanged. The phone's layout receipt contains only the snapshot timestamp.
+
+On the paired Mac, the user LaunchAgent `com.screddy.mobile-context` runs the bundled helper
+every five minutes. To stop transfers, run
+`launchctl bootout gui/$(id -u)/com.screddy.mobile-context` and move its plist out of
+`~/Library/LaunchAgents`. The most recent snapshot remains in the phone's purgeable cache until
+overwritten or cleared.
+
+Drag horizontally on the globe to spin it, then move vertically to tilt it. Hold the
+center to reset. Tap a project to open a recent thread or narrow the list. Tap the
+Screem icon to record a question. Review the transcript and destination before sending.
+Screem uses the newest connected Texting assistant in the selected scope and keeps
+that destination for the session. It uses the assistant's existing tools and approval
+settings. Only the spoken request goes into the thread. The local read commands use
+the paired snapshot after transcription. Transcription uses your configured voice
+route. Spoken replies use iOS speech synthesis.
