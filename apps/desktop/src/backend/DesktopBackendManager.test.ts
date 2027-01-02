@@ -124,7 +124,7 @@ interface MakeInstanceInput {
   readonly backendOutputLog?: Partial<DesktopObservability.DesktopBackendOutputLogShape>;
   readonly onReady?: Effect.Effect<void>;
   readonly onShutdown?: Effect.Effect<void>;
-  readonly onStateDirOwned?: Effect.Effect<void>;
+  readonly onStateDirOwned?: Effect.Effect<boolean>;
   readonly onStartupFailure?: (
     failure: DesktopBackendManager.BackendStartupFailure,
   ) => Effect.Effect<void>;
@@ -623,10 +623,11 @@ describe("DesktopBackendManager", () => {
             ),
           ),
           httpClientLayer: layerHttpClient(() => Effect.never),
-          onStateDirOwned: Deferred.succeed(refused, undefined).pipe(Effect.asVoid),
+          onStateDirOwned: Deferred.succeed(refused, undefined).pipe(Effect.as(false)),
         });
         yield* instance.start;
         yield* Deferred.await(refused);
+        assert.isFalse(yield* instance.waitForReady(Duration.infinity));
         const snapshot = yield* instance.snapshot;
         assert.isFalse(snapshot.desiredRunning);
         assert.isFalse(snapshot.restartScheduled);
@@ -636,43 +637,59 @@ describe("DesktopBackendManager", () => {
     ),
   );
 
-  it.effect("starts again when the ownership handler forks a restart after taking over", () =>
+  it.effect("keeps readiness waiters across repeated ownership retries", () =>
     Effect.scoped(
       Effect.gen(function* () {
         let startCount = 0;
-        const secondStart = yield* Deferred.make<void>();
+        // The first two processes lose the data directory. Only the third becomes ready.
+        const allowExits = yield* Deferred.make<void>();
+        const recovering = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
         let instanceRef: DesktopBackendManager.DesktopBackendInstance | undefined;
         const instance = yield* makeTestInstance({
           spawnerLayer: Layer.succeed(
             ChildProcessSpawner.ChildProcessSpawner,
             ChildProcessSpawner.make(() =>
-              Effect.gen(function* () {
+              Effect.sync(() => {
                 startCount += 1;
-                if (startCount === 2) yield* Deferred.succeed(secondStart, undefined);
                 return makeProcess({
-                  // The first run finds the data folder taken; the second runs.
                   exitCode:
-                    startCount === 1
-                      ? Effect.succeed(
-                          ChildProcessSpawner.ExitCode(SERVER_EXIT_CODE_STATE_DIR_OWNED),
+                    startCount < 3
+                      ? Deferred.await(allowExits).pipe(
+                          Effect.as(ChildProcessSpawner.ExitCode(SERVER_EXIT_CODE_STATE_DIR_OWNED)),
                         )
                       : Effect.never,
                 });
               }),
             ),
           ),
-          httpClientLayer: layerHttpClient(() => Effect.never),
-          // The handler runs under the instance's lock, so a restart has to be forked.
-          onStateDirOwned: Effect.suspend(() => instanceRef?.start ?? Effect.void).pipe(
-            Effect.forkDetach,
-            Effect.asVoid,
+          httpClientLayer: layerHttpClient((request) =>
+            startCount < 3 ? Effect.never : Effect.succeed(responseForRequest(request, 200)),
+          ),
+          onStateDirOwned: Deferred.succeed(recovering, undefined).pipe(
+            Effect.andThen(Deferred.await(resume)),
+            Effect.andThen(
+              Effect.suspend(() => instanceRef?.start ?? Effect.void).pipe(
+                Effect.forkDetach,
+                Effect.as(true),
+              ),
+            ),
           ),
         });
         instanceRef = instance;
         yield* instance.start;
-        yield* Deferred.await(secondStart).pipe(Effect.timeout("1 second"));
-        assert.equal(startCount, 2);
-        assert.isTrue((yield* instance.snapshot).desiredRunning);
+        const wait = instance
+          .waitForReady(Duration.infinity)
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        const before = yield* wait;
+        yield* Deferred.succeed(allowExits, undefined);
+        yield* Deferred.await(recovering);
+        const during = yield* wait;
+        yield* Deferred.succeed(resume, undefined);
+        assert.isTrue(yield* Fiber.join(before));
+        assert.isTrue(yield* Fiber.join(during));
+        assert.equal(startCount, 3);
+        assert.isTrue((yield* instance.snapshot).ready);
       }).pipe(Effect.provide(TestClock.layer())),
     ),
   );

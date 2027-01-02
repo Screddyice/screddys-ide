@@ -263,7 +263,8 @@ export interface BackendInstanceSpec {
   readonly onReady?: (httpBaseUrl: URL) => Effect.Effect<void>;
   readonly onShutdown?: () => Effect.Effect<void>;
   readonly onPreflightFailed?: (failure: PreflightFailure) => Effect.Effect<boolean>;
-  readonly onStateDirOwned?: () => Effect.Effect<void>;
+  /** True when recovery has queued a replacement backend. */
+  readonly onStateDirOwned?: () => Effect.Effect<boolean>;
   /** Fires on each repeated crash or readiness timeout until the backend becomes ready. */
   readonly onStartupFailure?: (failure: BackendStartupFailure) => Effect.Effect<void>;
   /** Tests use a short budget so a full three-minute probe does not run on the clock. */
@@ -936,11 +937,15 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
 
               if (isCurrentRun && nextState.desiredRunning) {
                 if (stateDirOwned && !stopRequested) {
-                  yield* SubscriptionRef.update(state, (latest) => ({
-                    ...latest,
-                    desiredRunning: false,
-                  }));
-                  yield* (spec.onStateDirOwned?.() ?? Effect.void).pipe(Effect.ignore);
+                  // Publishing a stop here would reject the renderer's pending session request
+                  // even when the ownership handler is about to restart this same instance.
+                  const restarting = yield* spec.onStateDirOwned?.() ?? Effect.succeed(false);
+                  if (!restarting) {
+                    yield* SubscriptionRef.update(state, (latest) => ({
+                      ...latest,
+                      desiredRunning: false,
+                    }));
+                  }
                   return;
                 }
                 yield* scheduleRestart(reason, exitCode);
