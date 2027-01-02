@@ -1,18 +1,42 @@
 // @effect-diagnostics nodeBuiltinImport:off -- In-memory stand-ins for the CLI and socket.
 import * as NodeEvents from "node:events";
 import * as NodeStream from "node:stream";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterAll, afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { readCodexCloud } from "./codexCloud.ts";
 
 const { launch, connect } = vi.hoisted(() => ({ launch: vi.fn(), connect: vi.fn() }));
 vi.mock("node:child_process", () => ({ spawn: launch, execFile: vi.fn() }));
 vi.mock("undici", () => ({
+  getGlobalDispatcher: () => offline,
   WebSocket: function (url: string, options: unknown) {
     return connect(url, options);
   },
 }));
 
+const { MockAgent, WebSocket: TestWebSocket } =
+  await vi.importActual<typeof import("undici")>("undici");
+const offline = new MockAgent();
+offline.disableNetConnect();
+afterAll(() => offline.close());
+
+// Exercise Undici's real handshake failure path using only an in-memory response.
+function rejectUpgrade(
+  status: number,
+  observe?: (socket: InstanceType<typeof TestWebSocket>) => void,
+) {
+  offline
+    .get("https://codex-cloud-backend.chatgpt.com")
+    .intercept({ path: "/" })
+    .reply(status, "private response");
+  connect.mockImplementationOnce((url, options) => {
+    const socket = new TestWebSocket(url, { dispatcher: offline, ...options });
+    observe?.(socket);
+    return socket;
+  });
+}
+
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
   vi.resetAllMocks();
 });
@@ -39,7 +63,7 @@ function profile(tokens: string[], methodOfLogin = "chatgpt") {
     stdout: new NodeStream.PassThrough(),
     kill: vi.fn(),
   });
-  launch.mockReturnValue(client);
+  launch.mockReturnValueOnce(client);
   const requests: { method: string; params: Record<string, unknown> }[] = [];
   client.stdin.on("data", (chunk) => {
     const request = JSON.parse(chunk.toString());
@@ -62,25 +86,25 @@ function profile(tokens: string[], methodOfLogin = "chatgpt") {
             : null;
     client.stdout.write(JSON.stringify({ id, result }) + "\n");
   });
+  const rpcErrors = new Map<string, unknown>();
   connect.mockImplementation(() => {
     const socket = Object.assign(new EventTarget(), {
       send: (text: string) => {
-        const { id } = JSON.parse(text);
-        if (id)
-          queueMicrotask(() =>
-            socket.dispatchEvent(
-              new MessageEvent("message", {
-                data: JSON.stringify({ id, result: id === 1 ? {} : { data: [] } }),
-              }),
-            ),
-          );
+        const { id, method } = JSON.parse(text);
+        if (!id) return;
+        const error = rpcErrors.get(method);
+        rpcErrors.delete(method);
+        const data = JSON.stringify(
+          error ? { id, error } : { id, result: id === 1 ? {} : { data: [] } },
+        );
+        queueMicrotask(() => socket.dispatchEvent(new MessageEvent("message", { data })));
       },
       close: vi.fn(),
     });
     setImmediate(() => socket.dispatchEvent(new Event("open")));
     return socket;
   });
-  return { client, requests };
+  return { client, requests, rpcErrors };
 }
 
 describe("Codex account session", () => {
@@ -110,6 +134,143 @@ describe("Codex account session", () => {
       "wss://codex-cloud-backend.chatgpt.com/",
       expect.objectContaining({ protocols: expect.arrayContaining(["openai-bearer." + fresh]) }),
     );
+  });
+
+  it("refreshes once when the cloud handshake rejects a current token with HTTP 401", async () => {
+    const fresh = fixture(future + 100);
+    const { client, requests } = profile([fixture(future), fresh]);
+    rejectUpgrade(401);
+    await expect(readCodexCloud(home, now)).resolves.toEqual({ data: [] });
+    offline.assertNoPendingInterceptors();
+    expect(requests.filter((r) => r.params?.refreshToken).map((r) => r.method)).toEqual([
+      "account/read",
+    ]);
+    expect(connect).toHaveBeenCalledTimes(2);
+    expect(connect).toHaveBeenLastCalledWith(
+      "wss://codex-cloud-backend.chatgpt.com/",
+      expect.objectContaining({ protocols: expect.arrayContaining(["openai-bearer." + fresh]) }),
+    );
+    expect(client.kill).toHaveBeenCalledOnce();
+  });
+
+  it.each([true, false])(
+    "isolates overlapping 401 and 503 responses (401 first: %s)",
+    async (firstUnauthorized) => {
+      const firstFresh = fixture(future + 10);
+      const secondFresh = fixture(future + 30);
+      const firstProfile = profile([fixture(future), firstFresh]);
+      const secondProfile = profile([fixture(future + 20), secondFresh]);
+      const sockets: InstanceType<typeof TestWebSocket>[] = [];
+      let overlapping = false;
+      for (const status of firstUnauthorized ? [401, 503] : [503, 401]) {
+        rejectUpgrade(status, (socket) => {
+          if (sockets[0]) overlapping = sockets[0].readyState === TestWebSocket.CONNECTING;
+          sockets.push(socket);
+        });
+      }
+      const first = readCodexCloud(home, now);
+      const second = readCodexCloud(home, now);
+      const results = await Promise.allSettled([first, second]);
+      expect(overlapping).toBe(true);
+      expect(results[firstUnauthorized ? 0 : 1]).toMatchObject({
+        status: "fulfilled",
+        value: { data: [] },
+      });
+      expect(results[firstUnauthorized ? 1 : 0]?.status).toBe("rejected");
+      const [retry, noRetry] = firstUnauthorized
+        ? [firstProfile, secondProfile]
+        : [secondProfile, firstProfile];
+      expect(retry.requests.filter((r) => r.params?.refreshToken)).toHaveLength(1);
+      expect(noRetry.requests.some((r) => r.params?.refreshToken)).toBe(false);
+      expect(connect).toHaveBeenCalledTimes(3);
+      expect(connect.mock.calls[2]?.[1].protocols).toContain(
+        "openai-bearer." + (firstUnauthorized ? firstFresh : secondFresh),
+      );
+      expect(connect.mock.calls[0]?.[1].dispatcher).not.toBe(connect.mock.calls[1]?.[1].dispatcher);
+      expect(firstProfile.client.kill).toHaveBeenCalledOnce();
+      expect(secondProfile.client.kill).toHaveBeenCalledOnce();
+      offline.assertNoPendingInterceptors();
+    },
+  );
+
+  it.each([403, 429, 503])("does not refresh on HTTP %i", async (status) => {
+    const { requests } = profile([fixture(future)]);
+    rejectUpgrade(status);
+    await expect(readCodexCloud(home, now)).rejects.toThrow("Codex sign-in");
+    offline.assertNoPendingInterceptors();
+    expect(requests.some((r) => r.params?.refreshToken)).toBe(false);
+    expect(connect).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { method: "initialize", error: { code: 401 } },
+    { method: "thread/list", error: { code: -32000, data: { codexErrorInfo: "unauthorized" } } },
+  ])(
+    "refreshes only once for an explicit $method authentication rejection",
+    async ({ method, error }) => {
+      const { requests, rpcErrors } = profile([fixture(future), fixture(future + 1)]);
+      rpcErrors.set(method, error);
+      await expect(readCodexCloud(home, now)).resolves.toEqual({ data: [] });
+      expect(requests.filter((r) => r.params?.refreshToken)).toHaveLength(1);
+      expect(connect).toHaveBeenCalledTimes(2);
+      expect(connect.mock.results[0]?.value.close).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("never interprets free-form error text as an authentication failure", async () => {
+    const { requests, rpcErrors } = profile([fixture(future)]);
+    rpcErrors.set("thread/list", { code: -32603, message: "401 unauthorized" });
+    await expect(readCodexCloud(home, now)).rejects.toThrow("Codex sign-in");
+    expect(requests.some((r) => r.params?.refreshToken)).toBe(false);
+    expect(connect).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { reason: "expired before connecting", initial: fixture(1), replacement: fixture(future) },
+    { reason: "same token", initial: fixture(future), replacement: fixture(future) },
+    {
+      reason: "different account",
+      initial: fixture(future),
+      replacement: fixture(future + 100, "other"),
+    },
+    { reason: "expired replacement", initial: fixture(future), replacement: fixture(1) },
+  ])("never sends another token after a 401 with $reason", async ({ initial, replacement }) => {
+    const { requests } = profile([initial, replacement]);
+    rejectUpgrade(401);
+    await expect(readCodexCloud(home, now)).rejects.toThrow("sign-in");
+    expect(requests.filter((r) => r.params?.refreshToken)).toHaveLength(1);
+    expect(connect).toHaveBeenCalledOnce();
+  });
+
+  it("stops after the second 401, removes listeners and never logs either token", async () => {
+    const logs = (["debug", "info", "log", "warn", "error"] as const).map((name) =>
+      vi.spyOn(console, name).mockImplementation(() => {}),
+    );
+    const first = fixture(future);
+    const second = fixture(future + 1);
+    const { client, requests } = profile([first, second]);
+    const dispatch = offline.dispatch;
+    rejectUpgrade(401);
+    rejectUpgrade(401);
+    const result = readCodexCloud(home, now);
+    await expect(result).rejects.toThrow("sign-in");
+    await expect(result).rejects.not.toThrow("private response");
+    expect(requests.filter((r) => r.params?.refreshToken)).toHaveLength(1);
+    expect(connect).toHaveBeenCalledTimes(2);
+    expect(client.kill).toHaveBeenCalledOnce();
+    offline.assertNoPendingInterceptors();
+    expect(offline.dispatch).toBe(dispatch);
+    for (const attempt of connect.mock.results) {
+      const socket = attempt.value;
+      expect(socket.readyState).toBe(TestWebSocket.CLOSED);
+      for (const type of ["open", "message", "error", "close"]) {
+        expect(NodeEvents.EventEmitter.getEventListeners(socket, type)).toHaveLength(0);
+      }
+    }
+    for (const token of [first, second]) {
+      await expect(result).rejects.not.toThrow(token);
+      expect(JSON.stringify(logs.map((spy) => spy.mock.calls))).not.toContain(token);
+    }
   });
 
   it.each([

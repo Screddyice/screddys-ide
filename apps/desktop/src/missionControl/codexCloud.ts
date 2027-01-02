@@ -3,7 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeReadline from "node:readline";
 import * as NodePath from "node:path";
 import * as Schema from "effect/Schema";
-import { WebSocket } from "undici";
+import { getGlobalDispatcher, WebSocket } from "undici";
 
 import { obj, rows, str } from "./sources.ts";
 
@@ -14,11 +14,12 @@ export class CodexCloudError extends Schema.TaggedError<
   message: Schema.String,
 }) {}
 
+const isCodexCloudError = Schema.is(CodexCloudError);
 const clientInfo = { name: "screddy", version: "1.0" };
 
 // The CLI owns credential storage (including Keychain) and managed token refresh.
 // Use a private stdio connection. Never copy the profile, log replies or run login.
-async function activeSession(home: string, now: number) {
+async function readWithProfile(home: string, now: number) {
   const directory = process.env.CODEX_HOME || NodePath.join(home, ".codex");
   if (!NodePath.isAbsolute(directory)) throw new Error();
   const child = NodeChildProcess.spawn("codex", ["app-server", "--listen", "stdio://"], {
@@ -56,6 +57,8 @@ async function activeSession(home: string, now: number) {
     await call("initialize", { clientInfo, capabilities: { experimentalApi: true } });
     send({ method: "initialized", params: {} });
     let originalAccount: string | undefined;
+    let rejectedAccess: string | undefined;
+    // Expiry and an explicit server rejection share a single managed refresh.
     for (const refreshToken of [false, true]) {
       const profile = await call("account/read", { refreshToken });
       if (obj(profile.account).type !== "chatgpt") throw new Error();
@@ -80,8 +83,20 @@ async function activeSession(home: string, now: number) {
         !Number.isFinite(claims.exp)
       )
         throw new Error();
-      if (claims.exp > now / 1000 + 30) return { account, access };
       originalAccount = account;
+      if (access === rejectedAccess || claims.exp <= now / 1000 + 30) continue;
+
+      let unauthorized = false;
+      const markUnauthorized = () => {
+        unauthorized = true;
+      };
+      const socket = openAccountSocket(account, access, markUnauthorized);
+      try {
+        return await listCloudThreads(socket, undefined, markUnauthorized);
+      } catch (error) {
+        if (!unauthorized || refreshToken) throw error;
+        rejectedAccess = access;
+      }
     }
     throw new Error();
   } finally {
@@ -91,29 +106,40 @@ async function activeSession(home: string, now: number) {
   }
 }
 
-async function openAccountSocket(home: string, now: number) {
-  try {
-    const { account, access } = await activeSession(home, now);
-    return new WebSocket("wss://codex-cloud-backend.chatgpt.com/", {
-      protocols: ["codex-app-server", "codex-client.desktop", "openai-bearer." + access],
-      headers: {
-        "X-OpenAI-Product-Sku": "codex",
-        "ChatGPT-Account-Id": account,
-        originator: "screddy",
-        "User-Agent": "Screddy/1.0",
-      },
-    });
-  } catch {
-    throw new CodexCloudError({
-      message: "Check the ChatGPT sign-in for Codex on this Mac, then refresh activity.",
-    });
-  }
+function openAccountSocket(account: string, access: string, onUnauthorized: () => void) {
+  // WebSocket reports a generic error on a failed handshake. Observe just this
+  // socket's HTTP response without subscribing to process-wide diagnostics.
+  const dispatcher = getGlobalDispatcher().compose(
+    (dispatch) => (options, handler) =>
+      dispatch(options, {
+        ...handler,
+        onResponseStart(...args) {
+          if (args[1] === 401) onUnauthorized();
+          return handler.onResponseStart?.call(this, ...args);
+        },
+        onRequestUpgrade(...args) {
+          if (args[1] === 401) onUnauthorized();
+          return handler.onRequestUpgrade?.call(this, ...args);
+        },
+      }),
+  );
+  return new WebSocket("wss://codex-cloud-backend.chatgpt.com/", {
+    dispatcher,
+    protocols: ["codex-app-server", "codex-client.desktop", "openai-bearer." + access],
+    headers: {
+      "X-OpenAI-Product-Sku": "codex",
+      "ChatGPT-Account-Id": account,
+      originator: "screddy",
+      "User-Agent": "Screddy/1.0",
+    },
+  });
 }
 
 // Only list metadata. Resuming a thread would attach this client to a live session.
 export async function listCloudThreads(
   socket: Pick<WebSocket, "send" | "close" | "addEventListener">,
   deadline = AbortSignal.timeout(12_000),
+  onUnauthorized?: () => void,
 ) {
   const request = Promise.withResolvers<unknown>();
   const listeners = new AbortController();
@@ -196,7 +222,16 @@ export async function listCloudThreads(
           return readMissing();
         }
         if (reply.id !== (initialized ? 2 : 1)) return;
-        if (reply.error || !reply.result) return fail();
+        if (reply.error) {
+          // Only a matching initialize/list response can reject this session.
+          // A single unreadable thread must not invalidate the whole page.
+          const error = obj(reply.error);
+          if (error.code === 401 || obj(error.data).codexErrorInfo === "unauthorized") {
+            onUnauthorized?.();
+          }
+          return fail();
+        }
+        if (!reply.result) return fail();
         if (initialized) {
           listed = obj(reply.result);
           for (const thread of rows(listed.data).slice(0, 30)) {
@@ -228,5 +263,12 @@ export async function listCloudThreads(
 }
 
 export async function readCodexCloud(home: string, now: number) {
-  return listCloudThreads(await openAccountSocket(home, now));
+  try {
+    return await readWithProfile(home, now);
+  } catch (error) {
+    if (isCodexCloudError(error)) throw error;
+    throw new CodexCloudError({
+      message: "Check the ChatGPT sign-in for Codex on this Mac, then refresh activity.",
+    });
+  }
 }
