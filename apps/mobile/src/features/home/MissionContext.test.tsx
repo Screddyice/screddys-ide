@@ -99,13 +99,17 @@ it("filters by project on tap and clears the graph when the connection drops", a
   const onProjectChange = vi.fn();
   const container = document.createElement("div");
   const root = createRoot(container);
-  const render = (connectionState: string) =>
+  const render = (connectionState: string, cover = false) =>
     act(async () =>
       root.render(
         <MissionContext
           onRunningThread={vi.fn()}
           onThread={vi.fn()}
-          environments={[{ environmentId, label: "Mac", connectionState }]}
+          coverPortrait={cover}
+          environments={[
+            { environmentId, label: "Mac", connectionState },
+            { environmentId: EnvironmentId.make("cloud"), label: "Cloud", connectionState },
+          ]}
           selectedEnvironmentId={null}
           selectedKey={null}
           threads={[]}
@@ -116,6 +120,9 @@ it("filters by project on tap and clears the graph when the connection drops", a
     );
   try {
     await render("connected");
+    expect(container.textContent).toContain("Mac  ·  Cloud");
+    await render("connected", true);
+    expect(container.textContent).toContain("2 connected");
     expect(container.querySelector('[data-testid="mission-cover"]')).not.toBeNull();
     expect(container.textContent).toContain("1 project · 0 recent threads");
     await act(async () => {
