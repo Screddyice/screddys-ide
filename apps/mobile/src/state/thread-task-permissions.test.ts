@@ -1,5 +1,6 @@
 import {
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   EnvironmentId,
   DEFAULT_SERVER_SETTINGS,
   MessageId,
@@ -29,6 +30,7 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
   grantedEnvironments: new Set<string>(),
+  readableEnvironments: new Set<string>(),
   connectionState: "connected",
   draft: {
     text: "Keep my draft",
@@ -103,7 +105,9 @@ vi.mock("./entities", () => ({ useServerConfigs: () => new Map() }));
 vi.mock("./git", () => ({ gitEnvironment: {} }));
 vi.mock("./session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
-    scope === AuthOrchestrationOperateScope && state.grantedEnvironments.has(environmentId),
+    scope === AuthOrchestrationReadScope
+      ? state.readableEnvironments.has(environmentId)
+      : scope === AuthOrchestrationOperateScope && state.grantedEnvironments.has(environmentId),
 }));
 vi.mock("./use-thread-selection", () => ({
   useThreadSelection: () => ({
@@ -199,6 +203,7 @@ const NO_SIDE_CHATS = { startSideChat: async () => false };
 
 beforeEach(() => {
   state.grantedEnvironments = new Set(["primary"]);
+  state.readableEnvironments.clear();
   state.connectionState = "connected";
   state.draft = {
     text: "Keep my draft",
@@ -445,6 +450,7 @@ describe("mobile task permissions", () => {
   function machineSend(mode: "auto" | "mac" = "auto") {
     state.grantedEnvironments.add("secondary");
     state.grantedEnvironments.add("cloud");
+    state.readableEnvironments.add("cloud");
     state.pendingRequests = { approvals: [], userInputs: [] };
     state.projection = priorReply();
     const target = { ...v2Project, environmentId: EnvironmentId.make("cloud") };
@@ -547,6 +553,18 @@ describe("mobile task permissions", () => {
     state.grantedEnvironments.delete("cloud");
     await pending;
     expect(state.enqueue).not.toHaveBeenCalled();
+    expect(state.clearDraft).not.toHaveBeenCalled();
+  });
+
+  it("preserves the draft when Cloud still permits operations but cannot read the thread", async () => {
+    const { machine, send, onMoved } = machineSend();
+    machine.confirmMac.mockResolvedValue(false);
+    const pending = send();
+    state.readableEnvironments.delete("cloud");
+    await pending;
+    expect(machine.confirmMac).toHaveBeenCalledOnce();
+    expect(state.enqueue).not.toHaveBeenCalled();
+    expect(onMoved).not.toHaveBeenCalled();
     expect(state.clearDraft).not.toHaveBeenCalled();
   });
 

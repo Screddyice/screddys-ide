@@ -1,6 +1,7 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
   chooseRoute,
+  personalChatTarget,
   type Machine,
   linkThreads,
   type Route,
@@ -16,6 +17,8 @@ import { useEffect, useEffectEvent, useState } from "react";
 
 import type { Preferences } from "../persistence/mobile-preferences";
 import { environmentCatalog } from "../connection/catalog";
+import { canHandOffThread } from "./screddy-handoff";
+import { personalRouting, pairedMachines } from "./screddy-handoff-pair";
 import { useAtomCommand } from "./use-atom-command";
 import { useProjects, useServerConfigs, useThreadShells } from "./entities";
 import type { MachineMove } from "./machine-move";
@@ -42,11 +45,11 @@ export function useMachineSwitch() {
   const save = useAtomSet(updateMobilePreferencesAtom);
   return {
     isLoaded: AsyncResult.isSuccess(preferences),
-    saved: AsyncResult.isSuccess(preferences) ? preferences.value.machineSwitch : undefined,
+    saved: AsyncResult.isSuccess(preferences) ? pairedMachines(preferences.value) : undefined,
     update: (change: (current: MachineSwitch) => Partial<MachineSwitch>) =>
       save({
         transform: (current) => ({
-          machineSwitch: { ...current.machineSwitch, ...change(current.machineSwitch ?? {}) },
+          machineSwitch: { ...pairedMachines(current), ...change(pairedMachines(current) ?? {}) },
         }),
       }),
   };
@@ -114,11 +117,47 @@ export function useThreadMachine(
       policy: policyFor(host.environmentId) ?? null,
     })),
   };
-  const route = chooseRoute(routing);
-  const moveFor = (choice: Route | null): MachineMove | null =>
+  const personal = personalRouting(saved?.mac, saved?.cloud);
+  const canTransfer = thread && thread.runtime?.status !== "queued" && canHandOffThread(thread);
+  const macHost = routing.hosts.find((host) => host.environmentId === saved?.mac);
+  const preferred =
+    mode !== "auto" || !thread || !macHost?.isEnabled
+      ? mode
+      : macHost.connectionState === "connected"
+        ? "mac"
+        : macHost.connectionState === "connecting"
+          ? "auto"
+          : "cloud";
+  // Personal pairs only move text between explicitly mapped projects and accounts.
+  const personalRoute = (wanted: RoutingMode): Route | null => {
+    if (!canTransfer || !personal) return null;
+    const target = personalChatTarget(personal, project, projects, connectedEnvironments, wanted);
+    return target
+      ? {
+          kind: "move",
+          machine: target.environmentId === saved?.mac ? "mac" : "cloud",
+          target,
+          note: "Recent conversation only. Files stay here.",
+        }
+      : null;
+  };
+  const mapped = personalRoute(preferred);
+  // A missing or ambiguous mapping must never fall through to file takeover.
+  const standard = chooseRoute(routing);
+  const route: Route | null =
+    mapped ??
+    (personal && standard?.kind === "move"
+      ? {
+          kind: "blocked",
+          machine: standard.machine,
+          note: "Check the paired project before moving this conversation.",
+        }
+      : standard);
+  const moveFor = (choice: Route | null, paired = false): MachineMove | null =>
     choice?.kind === "move"
       ? {
           target: choice.target,
+          ...(paired && personal ? { conversationOnly: true, routing: personal } : {}),
           label: machineName(choice.machine),
           config: configs.get(choice.target.environmentId) ?? null,
           excluded: connectedEnvironments.flatMap(
@@ -151,11 +190,13 @@ export function useThreadMachine(
                 ),
               })),
           },
-    move: moveFor(route),
+    move: moveFor(route, mapped !== null),
     // Ask the same router about Cloud so a silent socket cannot bypass project or privacy rules.
     cloudFallback: () =>
       mode === "auto" && thread && thread.environmentId === saved?.mac
-        ? moveFor(chooseRoute({ ...routing, mode: "cloud" }))
+        ? personal
+          ? moveFor(personalRoute("cloud"), true)
+          : moveFor(chooseRoute({ ...routing, mode: "cloud" }))
         : null,
     confirmMac: async (mac) => {
       setCheckingMac(true);

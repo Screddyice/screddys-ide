@@ -13,6 +13,7 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import type { Preferences } from "../persistence/mobile-preferences";
+import { pairedMachines } from "./screddy-handoff-pair";
 import { useScreddyHandoff } from "./use-screddy-handoff";
 
 const data = vi.hoisted(() => ({
@@ -98,6 +99,13 @@ it("keeps only thread identifiers and revision for a round trip, and checks the 
     });
   connect("offline");
   expect(useScreddyHandoff(origin, original)?.target).toEqual(target);
+  // A mapped pair owns the whole send decision, including a decision to stay.
+  data.extra.screddyRouting = { mac, src, projects: { local: "remote" }, providers: { a: "b" } };
+  expect(useScreddyHandoff(origin, original)).toBeNull();
+  expect(pairedMachines({})).toEqual({ mac, cloud: src });
+  expect(pairedMachines({ handoffPair: { mac } })).toBeUndefined();
+  expect(pairedMachines({ machineSwitch: {} })).toEqual({});
+  delete data.extra.screddyRouting;
   // A saved deselection overrides the personal build, even after a restart.
   prefs = { handoffPair: { mac } };
   expect(useScreddyHandoff(origin, original)).toBeNull();

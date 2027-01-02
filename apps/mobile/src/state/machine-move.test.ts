@@ -78,6 +78,15 @@ const prepare = (
 };
 
 describe("prepareMachineMove", () => {
+  it("keeps automatic moves conversation-only even with file takeover enabled", async () => {
+    const { takeOver, result } = prepare(null, {
+      move: { ...base, config, conversationOnly: true },
+    });
+    const sent = await result;
+    expect(takeOver).not.toHaveBeenCalled();
+    expect("text" in sent && sent.text).toContain("earlier");
+    expect("filesStayed" in sent && sent.filesStayed).toBeNull();
+  });
   it("continues a thread in the folder its files arrived in", async () => {
     const { result } = prepare({
       status: "received",

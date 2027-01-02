@@ -1,4 +1,13 @@
-import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  ProviderDriverKind,
+  type ServerProvider,
+  ProviderInstanceId,
+  EnvironmentId,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -6,6 +15,9 @@ import {
   carryConversation,
   chooseRoute,
   linkThreads,
+  personalChatTarget,
+  pairedModel,
+  chatCanMove,
   readCarriedConversation,
   returnThread,
   type RoutingHost,
@@ -308,5 +320,105 @@ describe("carryConversation", () => {
     const text = carry([turn("user", "old\n".repeat(60_000)), turn("assistant", "newest")], "go")!;
     expect(text.length).toBeLessThan(45_000);
     expect(text).toContain("Assistant: newest");
+  });
+});
+
+describe("personal chat handoff", () => {
+  const config = { mac, src: cloud, projects: { [macProject.id]: cloudProject.id } };
+  const route = (project = macProject, hosts = macAway, projects = base.projects) =>
+    personalChatTarget(config, project, projects, hosts, project === macProject ? "cloud" : "mac");
+  it("never redirects an unselected or same-machine thread as connectivity changes", () => {
+    for (const state of ["offline", "reconnecting", "error", "connected", "connecting"] as const) {
+      const hosts = [host(mac, state), online[1]!];
+      for (const mode of ["auto", "mac"] as const)
+        expect(personalChatTarget(config, macProject, base.projects, hosts, mode)).toBeNull();
+      for (const mode of ["auto", "cloud"] as const)
+        expect(personalChatTarget(config, cloudProject, base.projects, hosts, mode)).toBeNull();
+    }
+  });
+  it("moves in both directions only between paired, enabled hosts with an exact project", () => {
+    expect(route()).toBe(cloudProject);
+    expect(route(macProject, online)).toBe(cloudProject);
+    expect(route(cloudProject, online)).toBe(macProject);
+    expect(route(cloudProject)).toBeNull();
+    expect(route(macProject, [online[0]!, host(cloud, "connecting")])).toBeNull();
+    expect(route(macProject, [host(mac, "offline", { isEnabled: false }), online[1]!])).toBeNull();
+    expect(route(macProject, macAway, [macProject])).toBeNull();
+    expect(
+      route(macProject, macAway, [
+        macProject,
+        { ...cloudProject, id: ProjectId.make("different") },
+      ]),
+    ).toBeNull();
+    expect(
+      route(macProject, macAway, [
+        macProject,
+        { ...cloudProject, archivedAt: macProject.createdAt },
+      ]),
+    ).toBeNull();
+    expect(
+      route(macProject, macAway, [
+        macProject,
+        { ...cloudProject, repositoryIdentity: identity("github.com/acme/other") },
+      ]),
+    ).toBeNull();
+  });
+});
+
+describe("personal provider mapping", () => {
+  const pair = { mac, src: cloud, projects: {}, providers: { local: "personal" } };
+  const profile = (id: string, email = "one@example.com") =>
+    ({
+      instanceId: ProviderInstanceId.make(id),
+      driver: "cursor",
+      installed: true,
+      enabled: true,
+      status: "ready",
+      auth: { status: "authenticated", email },
+      models: [{ slug: "composer" }],
+    }) as unknown as ServerProvider;
+  const enabled = { driver: ProviderDriverKind.make("cursor"), enabled: true };
+  const settings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    providerInstances: {
+      [ProviderInstanceId.make("local")]: enabled,
+      [ProviderInstanceId.make("personal")]: enabled,
+    },
+  };
+  const selected = {
+    instanceId: ProviderInstanceId.make("local"),
+    model: "composer",
+    options: [{ id: "reasoningEffort", value: "high" }],
+  };
+  const resolve = (providers: ServerProvider[]) =>
+    pairedModel(
+      pair,
+      cloudProject,
+      selected,
+      new Map([
+        [mac, [profile("local")]],
+        [cloud, providers],
+      ]),
+      settings,
+    );
+  it("preserves options and maps back without picking the first account", () => {
+    const mapped = resolve([profile("other"), profile("personal")]);
+    expect(mapped).toEqual({ ...selected, instanceId: "personal" });
+    expect(
+      pairedModel(pair, macProject, mapped!, new Map([[mac, [profile("local")]]]), settings),
+    ).toEqual(selected);
+  });
+  it("refuses a different account, unsupported model, or unready provider", () => {
+    expect(resolve([profile("other")])).toBeNull();
+    expect(resolve([profile("personal", "two@example.com")])).toBeNull();
+    expect(resolve([{ ...profile("personal"), models: [] }])).toBeNull();
+    expect(resolve([{ ...profile("personal"), installed: false }])).toBeNull();
+  });
+  it("does not forward excluded history or the texting bridge", () => {
+    expect(
+      chatCanMove(["private"], "chat", [{ role: "user", text: "private", streaming: false }], "hi"),
+    ).toBe(false);
+    expect(chatCanMove([], "Texting Assistant", [], "hi")).toBe(false);
+    expect(chatCanMove([], "chat", [], "hi")).toBe(true);
   });
 });

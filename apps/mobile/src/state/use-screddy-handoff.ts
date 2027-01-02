@@ -18,7 +18,7 @@ import {
 } from "../lib/modelOptions";
 import { useProjects, useServerConfigs, useThreadShell } from "./entities";
 import { mobilePreferencesAtom, updateMobilePreferencesAtom } from "./preferences";
-import { selectedHandoffPair } from "./screddy-handoff-pair";
+import { pairedMachines, selectedHandoffPair } from "./screddy-handoff-pair";
 import { handoffDestination, resumeThreadId } from "./screddy-handoff";
 import { readEnvironmentScope } from "./session";
 import { useRemoteConnectionStatus } from "./use-remote-environment-registry";
@@ -31,7 +31,9 @@ export function useScreddyHandoff(
   const preferences = useAtomValue(mobilePreferencesAtom);
   // A configured machine switch owns both moves and decisions to stay or block.
   // Never let the older phone fallback override a pin or a project restriction.
-  const machines = AsyncResult.isSuccess(preferences) ? preferences.value.machineSwitch : undefined;
+  const machines = AsyncResult.isSuccess(preferences)
+    ? pairedMachines(preferences.value)
+    : undefined;
   const pair =
     AsyncResult.isSuccess(preferences) && !(machines?.mac && machines.cloud)
       ? selectedHandoffPair(preferences.value)
