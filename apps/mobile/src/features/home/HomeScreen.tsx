@@ -700,6 +700,12 @@ export function HomeScreen(props: HomeScreenProps) {
   const graph =
     !hasSearchQuery && (snapshot || searchEnvironmentIds.length > 0) ? (
       <MissionContext
+        coverPortrait={
+          screenMetrics?.hasHinge === true &&
+          screenMetrics.width < 560 &&
+          screenMetrics.height > screenMetrics.width &&
+          !screenMetrics.reservedRegions.some((region) => region.kind === "division")
+        }
         key={props.selectedEnvironmentId ?? "all"}
         onRunningThread={onSelectThread}
         onThread={(target) => {

@@ -20,6 +20,7 @@ type Project = ReturnType<typeof missionContext>["projects"][number];
 type Node = { id: string; title: string; caption: string; color: string; project?: Project };
 export function MissionContext(
   props: ContextInput & {
+    coverPortrait?: boolean;
     snapshot?: DesktopSnapshot | null;
     onRunningThread: (thread: EnvironmentThreadShell) => void;
     onProjectChange: (key: string | null) => void;
@@ -27,7 +28,14 @@ export function MissionContext(
     selectedKey: string | null;
   },
 ) {
-  const { environments, selectedEnvironmentId, scopes, threads, snapshot } = props;
+  const {
+    coverPortrait: cover,
+    environments,
+    selectedEnvironmentId,
+    scopes,
+    threads,
+    snapshot,
+  } = props;
   const { connected, projects } = useMemo(
     () => missionContext({ environments, selectedEnvironmentId, scopes, threads }),
     [environments, selectedEnvironmentId, scopes, threads],
@@ -96,16 +104,30 @@ export function MissionContext(
         borderRadius: 24,
         overflow: "hidden",
         marginHorizontal: 10,
-        marginVertical: 10,
-        paddingVertical: 16,
+        marginVertical: cover ? 6 : 10,
+        paddingVertical: cover ? 10 : 16,
         borderWidth: 1,
         borderColor: "#ffffff30",
       }}
     >
       <MissionBackdrop opacity={0.68} />
-      <View style={{ paddingHorizontal: 16, gap: 4 }}>
-        <Text style={{ ...heading, fontSize: 20 }}>Mission Control</Text>
-        <Text style={muted}>{connected.map((e) => e.label).join("  ·  ") || "Paired Mac"}</Text>
+      <View
+        style={
+          cover
+            ? { flexDirection: "row", alignItems: "center", paddingHorizontal: 12, gap: 8 }
+            : { paddingHorizontal: 16, gap: 4 }
+        }
+      >
+        <Text style={{ ...heading, fontSize: cover ? 18 : 20 }}>Mission Control</Text>
+        <Text
+          style={cover ? { ...muted, flex: 1, textAlign: "right" } : muted}
+          numberOfLines={cover ? 1 : undefined}
+          accessibilityLabel={connected.map((e) => e.label).join(", ") || "Paired Mac"}
+        >
+          {cover && connected.length > 1
+            ? connected.length + " connected"
+            : connected.map((e) => e.label).join("  ·  ") || "Paired Mac"}
+        </Text>
       </View>
       {voice ? (
         <ScreemMode
@@ -163,13 +185,16 @@ export function MissionContext(
           style={{
             marginHorizontal: 10,
             padding: 12,
-            gap: 6,
+            paddingBottom: cover && project ? 6 : 12,
+            gap: cover && project ? 0 : 6,
             backgroundColor: "#081425eb",
             borderRadius: 16,
           }}
         >
           <View style={{ flexDirection: "row", alignItems: "center" }}>
-            <Text style={{ ...heading, flex: 1 }}>{selected.title}</Text>
+            <Text numberOfLines={cover ? 2 : undefined} style={{ ...heading, flex: 1 }}>
+              {selected.title}
+            </Text>
             <Pressable accessibilityRole="button" style={action} onPress={() => setFocus(null)}>
               <Text style={muted}>Close</Text>
             </Pressable>
@@ -186,9 +211,9 @@ export function MissionContext(
                   accessibilityRole="button"
                   onPress={() => props.onThread(t)}
                   style={{
-                    minHeight: 52,
+                    minHeight: cover ? 44 : 52,
                     justifyContent: "center",
-                    paddingVertical: 6,
+                    paddingVertical: cover ? 5 : 6,
                     gap: 3,
                     borderTopWidth: 1,
                     borderColor: "#ffffff20",
