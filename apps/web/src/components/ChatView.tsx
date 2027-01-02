@@ -280,6 +280,8 @@ import {
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
 import { blurtPromptCommand } from "./chat/blurtPromptCommand";
+import { voiceForModel, getEnvironmentSpeechStreamUrl } from "@t3tools/client-runtime/voice-input";
+import { runEnvironmentSpeech } from "../speech/runEnvironmentSpeech";
 import { BlurtVoiceButton } from "./chat/BlurtVoiceButton";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
@@ -2052,7 +2054,19 @@ export default function ChatView(props: ChatViewProps) {
     }
   };
   const sendAppMessageStable = useStableCallback(sendAppMessage);
-  const voiceNeedsAttention = activePendingApproval !== null || activePendingUserInput !== null;
+  const voiceSelection = composerSelectedModelSelection ?? activeThread?.modelSelection;
+  const voiceProvider =
+    multipleModelSelections === null &&
+    canOperateThread &&
+    !activeEnvironmentUnavailable &&
+    !isProviderSubagent
+      ? voiceForModel(selectedProvider ?? undefined, voiceSelection?.model ?? "")
+      : null;
+  const voiceNeedsAttention =
+    activePendingApproval !== null ||
+    activePendingUserInput !== null ||
+    activeThreadShell?.hasPendingApprovals === true ||
+    activeThreadShell?.hasPendingUserInput === true;
   const canStartBlurtVoice =
     isServerThread &&
     canOperateThread &&
@@ -4140,7 +4154,30 @@ export default function ChatView(props: ChatViewProps) {
                                 blurtVoiceControl={
                                   isServerThread && !parentPanel && !backgroundThread ? (
                                     <BlurtVoiceButton
-                                      key={routeThreadKey}
+                                      key={JSON.stringify([
+                                        routeThreadKey,
+                                        voiceSelection?.instanceId,
+                                        voiceSelection?.model,
+                                        voiceProvider,
+                                        runtimeMode,
+                                      ])}
+                                      route={
+                                        voiceProvider
+                                          ? {
+                                              provider: voiceProvider,
+                                              microphone: settings.voiceMicrophone,
+                                              connect: async (signal) => {
+                                                const connection =
+                                                  readPreparedConnection(environmentId);
+                                                if (!connection) throw new Error("Disconnected");
+                                                return runEnvironmentSpeech(
+                                                  getEnvironmentSpeechStreamUrl(connection),
+                                                  { signal },
+                                                );
+                                              },
+                                            }
+                                          : null
+                                      }
                                       canStart={canStartBlurtVoice}
                                       splitPane={props.splitPane === true}
                                       needsAttention={voiceNeedsAttention}

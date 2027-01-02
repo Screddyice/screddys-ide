@@ -17,15 +17,20 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
   private levelEnergy = 0;
   private level = 0;
   private readonly meterOnly: boolean;
+  private readonly realtime: boolean;
 
-  constructor(options?: { readonly processorOptions?: { readonly meterOnly?: boolean } }) {
+  constructor(options?: {
+    readonly processorOptions?: { readonly meterOnly?: boolean; readonly realtime?: boolean };
+  }) {
     super();
+    this.realtime = options?.processorOptions?.realtime === true;
+    if (this.realtime) this.chunk = new Float32Array(1200);
     this.meterOnly = options?.processorOptions?.meterOnly === true;
     this.port.onmessage = ({ data }) => {
       if (data === "start") this.recording = true;
       if (data === "stop") {
         this.recording = false;
-        if (!this.meterOnly && !this.flushed) this.append(this.resampler.flush());
+        if (!this.realtime && !this.meterOnly && !this.flushed) this.append(this.resampler.flush());
         this.flushed = true;
         if (this.length) this.publish();
         // oxlint-disable-next-line unicorn/require-post-message-target-origin -- AudioWorklet MessagePorts do not accept a target origin
@@ -61,6 +66,11 @@ class PcmCaptureProcessor extends AudioWorkletProcessor {
     const mono = new Float32Array(channels[0].length);
     for (const channel of channels)
       for (let i = 0; i < mono.length; i++) mono[i]! += channel[i]! / channels.length;
+    // The voice context already runs at the provider rate. Send short frames for turn detection.
+    if (this.realtime) {
+      this.append(mono);
+      return true;
+    }
     // Metering must not wait for the half-second transcription chunks.
     for (const sample of mono) {
       this.levelEnergy += sample * sample;

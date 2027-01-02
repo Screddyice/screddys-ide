@@ -19,7 +19,9 @@ it("meters microphone-only capture like transcription without emitting PCM", asy
       return true;
     }
   }
-  let Processor!: new (options?: { processorOptions: { meterOnly: boolean } }) => Worklet;
+  let Processor!: new (options?: {
+    processorOptions: { meterOnly?: boolean; realtime?: boolean };
+  }) => Worklet;
   setGlobal("sampleRate", 48_000);
   setGlobal("AudioWorkletProcessor", Worklet);
   setGlobal("registerProcessor", (_name: string, processor: typeof Processor) => {
@@ -61,4 +63,16 @@ it("meters microphone-only capture like transcription without emitting PCM", asy
   );
   microphone.port.onmessage?.({ data: "stop" });
   expect(microphone.port.postMessage).toHaveBeenLastCalledWith("stopped");
+
+  setGlobal("sampleRate", 24_000);
+  const realtime = new Processor({ processorOptions: { realtime: true } });
+  realtime.port.onmessage?.({ data: "start" });
+  realtime.process([[new Float32Array(1199).fill(0.25)]]);
+  expect(realtime.port.postMessage).not.toHaveBeenCalled();
+  realtime.process([[new Float32Array([0.5])]]);
+  expect(realtime.port.postMessage).toHaveBeenCalledTimes(1);
+  const frame = realtime.port.postMessage.mock.calls[0]![0] as Float32Array;
+  expect(frame.length).toBe(1200);
+  expect(frame[0]).toBe(0.25);
+  expect(frame[1199]).toBe(0.5);
 });

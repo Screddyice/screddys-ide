@@ -251,6 +251,7 @@ export function DictationElapsedTime(props: {
 }
 
 function VoiceActionButton(props: {
+  readonly onLongPress?: (() => void) | undefined;
   readonly size?: "regular" | "large";
   readonly accessibilityLabel: string;
   readonly disabled?: boolean;
@@ -273,6 +274,18 @@ function VoiceActionButton(props: {
 
   return (
     <Pressable
+      onLongPress={props.onLongPress}
+      accessibilityHint={props.onLongPress ? "Hold to start voice mode in this thread" : undefined}
+      accessibilityActions={
+        props.onLongPress ? [{ name: "longpress", label: "Start voice mode" }] : undefined
+      }
+      onAccessibilityAction={
+        props.onLongPress
+          ? ({ nativeEvent }) => {
+              if (nativeEvent.actionName === "longpress") props.onLongPress?.();
+            }
+          : undefined
+      }
       accessibilityLabel={props.accessibilityLabel}
       accessibilityRole="button"
       accessibilityState={{ busy: props.loading, disabled: props.disabled }}
@@ -436,13 +449,23 @@ export function ComposerDictationPrimaryAction(props: {
 
 export function ComposerDictationStartAction(props: {
   readonly size?: "regular" | "large";
+  readonly onVoiceMode?: (() => void) | undefined;
   readonly state: VoiceInputState;
   readonly isAvailable: boolean;
   readonly disabled?: boolean;
   readonly onStart: () => void;
   readonly onCancel: () => void;
 }) {
-  if (!props.isAvailable) return null;
+  if (!props.isAvailable)
+    return props.onVoiceMode ? (
+      <VoiceActionButton
+        size={props.size}
+        accessibilityLabel="Start voice mode"
+        icon="mic"
+        disabled={props.disabled}
+        onPress={props.onVoiceMode}
+      />
+    ) : null;
   const openSettings = props.state.phase === "error" && props.state.errorAction === "settings";
   return (
     <VoiceActionButton
@@ -450,6 +473,7 @@ export function ComposerDictationStartAction(props: {
       accessibilityLabel={openSettings ? "Open microphone settings" : "Start dictation"}
       disabled={props.disabled}
       icon="mic"
+      onLongPress={props.onVoiceMode}
       onPress={
         openSettings
           ? () => {

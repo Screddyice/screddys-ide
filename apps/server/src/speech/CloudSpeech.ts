@@ -1,3 +1,5 @@
+import type * as Scope from "effect/Scope";
+import { connectVoice, type VoiceConnection } from "./RealtimeVoice.ts";
 import {
   CloudSpeechApiKey,
   CloudSpeechError,
@@ -8,6 +10,7 @@ import {
   type SecretReference,
   type ServerSettingsError,
   type CloudSpeechKeys,
+  type ThreadVoiceProvider,
   type CloudSpeechProvider,
   EnvironmentSpeechTranscriptionResult,
   type SpeechTranscriptionOptions,
@@ -104,6 +107,9 @@ function openRouterBody(model: string, audio: ArrayBuffer, language: string) {
 export class CloudSpeech extends Context.Service<
   CloudSpeech,
   {
+    readonly openVoice: (
+      provider: ThreadVoiceProvider,
+    ) => Effect.Effect<VoiceConnection, CloudSpeechError | ServerSettingsError, Scope.Scope>;
     readonly configured: Effect.Effect<CloudSpeechKeys, ServerSettingsError>;
     /** OpenRouter's public transcription catalog, cached briefly on this server. */
     readonly models: Effect.Effect<ReadonlyArray<CloudSpeechModel>, CloudSpeechError>;
@@ -177,6 +183,21 @@ export const layer = Layer.effect(
           [provider]: Redacted.isRedacted(key) ? Redacted.value(key) : (key ?? ""),
         },
       });
+    });
+    const openVoice = Effect.fn("CloudSpeech.openVoice")(function* (provider: ThreadVoiceProvider) {
+      const source = (yield* credentials)[provider];
+      if (!source) return yield* new CloudSpeechError({ provider, reason: "missing-key" });
+      if (isSecretReference(source)) yield* resolver.invalidate([source]);
+      const unreadable = () => new CloudSpeechError({ provider, reason: "unreadable-key" });
+      const key = yield* requireSettingsSecret(resolver, source).pipe(Effect.mapError(unreadable));
+      if (!isApiKey(key)) return yield* unreadable();
+      const current = (yield* credentials)[provider];
+      if (!current || !sameCredential(source, current))
+        return yield* new CloudSpeechError({
+          provider,
+          reason: current ? "key-changed" : "missing-key",
+        });
+      return yield* connectVoice(provider, Redacted.make(key));
     });
     const transcribe = Effect.fn("CloudSpeech.transcribe")(
       function* (
@@ -253,6 +274,6 @@ export const layer = Layer.effect(
           }),
         ),
     );
-    return CloudSpeech.of({ configured, models, setKey, transcribe });
+    return CloudSpeech.of({ openVoice, configured, models, setKey, transcribe });
   }),
 );

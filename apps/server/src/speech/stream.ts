@@ -1,8 +1,11 @@
+import * as CloudSpeech from "./CloudSpeech.ts";
+import type { VoiceConnection } from "./RealtimeVoice.ts";
 import {
   AuthOrchestrationOperateScope,
   SPEECH_STREAM_PATH,
   SPEECH_STREAM_MAX_CHUNK_BYTES,
   SpeechStreamCommand,
+  ThreadVoiceCommand,
   SPEECH_MAX_OPTIONS_BYTES,
   type SpeechStreamEvent,
 } from "@t3tools/contracts";
@@ -16,17 +19,20 @@ import * as Socket from "effect/socket/Socket";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as SpeechService from "./SpeechService.ts";
 
+const decodeVoice = Schema.decodeUnknownEffect(Schema.fromJsonString(ThreadVoiceCommand));
 const decodeCommand = Schema.decodeUnknownEffect(Schema.fromJsonString(SpeechStreamCommand));
 
 /** One socket owns one stream. Audio is processed and acknowledged in arrival order. */
 export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
   socket: Socket.Socket,
   speech: Pick<SpeechService.SpeechService["Service"], "startStream">,
+  cloud?: Pick<CloudSpeech.CloudSpeech["Service"], "openVoice">,
 ) {
   const scope = yield* Scope.Scope;
   const writer = yield* socket.writer;
   const send = (event: SpeechStreamEvent) => writer.write(JSON.stringify(event));
   let stream: SpeechService.SpeechStream | undefined;
+  let voice: VoiceConnection | undefined;
   let ended = false;
   const fail = Effect.fn("speech.failSocket")(function* (message: string) {
     if (ended) return;
@@ -40,7 +46,41 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
       if (typeof data === "string") {
         if (new TextEncoder().encode(data).byteLength > SPEECH_MAX_OPTIONS_BYTES)
           return yield* fail("Invalid speech stream command.");
+        if (voice) {
+          const message = yield* decodeVoice(data);
+          const connection = voice;
+          return yield* Effect.try({
+            try: () => connection.write(message),
+            catch: () => "Unexpected voice command" as const,
+          });
+        }
         const command = yield* decodeCommand(data);
+        if (command.type === "conversation") {
+          if (stream || !cloud) return yield* fail("Provider voice is unavailable on this server.");
+          const result = yield* cloud
+            .openVoice(command.provider)
+            .pipe(Scope.provide(scope), Effect.result);
+          if (result._tag === "Failure") {
+            const name = command.provider === "xai" ? "xAI" : "OpenAI";
+            return yield* fail(
+              result.failure._tag === "CloudSpeechError" && result.failure.reason === "missing-key"
+                ? name +
+                    " voice requires a separate API key in the connected server’s Voice settings."
+                : name + " voice access is unavailable. Check Voice settings.",
+            );
+          }
+          voice = result.success;
+          yield* Effect.forever(
+            result.success.next.pipe(
+              Effect.flatMap((frame) => {
+                if (frame instanceof Uint8Array) return writer.write(frame);
+                if (frame.type === "error") return fail(frame.message);
+                return writer.write(JSON.stringify(frame));
+              }),
+            ),
+          ).pipe(Effect.forkScoped, Scope.provide(scope));
+          return;
+        }
         if (command.type === "start") {
           if (stream) return yield* fail("Speech stream already started.");
           stream = yield* speech.startStream(command.options).pipe(Scope.provide(scope));
@@ -55,15 +95,23 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
       } else {
         if (data.byteLength > SPEECH_STREAM_MAX_CHUNK_BYTES)
           return yield* fail("Speech audio chunk is too large.");
+        const connection = voice;
+        if (connection)
+          return yield* Effect.try({
+            try: () => connection.write(data),
+            catch: () => "Invalid voice frame" as const,
+          });
         if (!stream) return yield* fail("Start speech transcription before sending audio.");
         const update = yield* stream.feed(data);
         yield* send({ type: "update", ...update });
       }
     }).pipe(
       Effect.catch((cause) =>
-        Effect.logError("live transcription operation failed", { cause }).pipe(
-          Effect.andThen(fail("Live transcription failed. Please try recording again.")),
-        ),
+        voice
+          ? fail("Voice conversation ended. Start again when ready.")
+          : Effect.logError("live transcription operation failed", { cause }).pipe(
+              Effect.andThen(fail("Live transcription failed. Please try recording again.")),
+            ),
       ),
     );
   };
@@ -93,6 +141,7 @@ export const speechStreamRouteLayer = Layer.unwrap(
   Effect.gen(function* () {
     const auth = yield* EnvironmentAuth.EnvironmentAuth;
     const speech = yield* SpeechService.SpeechService;
+    const cloud = yield* CloudSpeech.CloudSpeech;
     return HttpRouter.add(
       "GET",
       SPEECH_STREAM_PATH,
@@ -105,7 +154,7 @@ export const speechStreamRouteLayer = Layer.unwrap(
         if (!session.success.scopes.includes(AuthOrchestrationOperateScope))
           return HttpServerResponse.empty({ status: 403 });
         const socket = yield* request.upgrade;
-        yield* runSpeechSocket(socket, speech).pipe(Effect.scoped);
+        yield* runSpeechSocket(socket, speech, cloud).pipe(Effect.scoped);
         return HttpServerResponse.empty();
       }),
     );
