@@ -55,7 +55,9 @@ export function MissionActivity(props: {
         <Text style={{ ...muted, paddingBottom: 12 }}>
           {status === "loading"
             ? "Checking Agent Swarm…"
-            : "Agent Swarm unavailable. Showing connected threads only."}
+            : status === "partial"
+              ? "Agent Sync unavailable. External agents may be missing."
+              : "Agent Swarm unavailable. Showing connected threads only."}
         </Text>
       ) : null}
       {expanded && status === "ready" && !view.running ? (

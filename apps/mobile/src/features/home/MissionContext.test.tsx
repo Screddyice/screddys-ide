@@ -284,7 +284,10 @@ it("counts shared sessions once, including agents outside the recent thread list
     windowMs: 30000,
     agents: [agent("shared-session"), agent("external"), agent("done", "finishing")],
     routes: [],
-    sources: [],
+    sources: [
+      { id: "agentSync", status: "ok", detail: null },
+      { id: "routing", status: "unavailable", detail: null },
+    ],
     liveRate: null,
   };
   const container = document.createElement("div");
@@ -334,6 +337,15 @@ it("counts shared sessions once, including agents outside the recent thread list
         ?.click(),
     );
     expect(open).toHaveBeenCalledWith(active);
+    const partial: SwarmSnapshot = {
+      ...snapshot,
+      agents: [],
+      sources: [{ id: "agentSync", status: "unavailable", detail: null }],
+    };
+    await act(async () => registry.set(inventory, AsyncResult.success(partial)));
+    expect(running()?.textContent).toContain("1+ running");
+    expect(container.textContent).toContain("Agent Sync unavailable");
+    await act(async () => registry.set(inventory, AsyncResult.success(snapshot)));
     feed.visible = false;
     await render();
     expect(running()?.textContent).toContain("1+ running");
@@ -349,6 +361,9 @@ it("counts shared sessions once, including agents outside the recent thread list
     await act(async () => registry.set(inventory, AsyncResult.initial<SwarmSnapshot>()));
     expect(container.textContent).toContain("Checking Agent Swarm");
     expect(container.textContent).not.toContain("0 running");
+    await act(async () => registry.set(inventory, AsyncResult.success(partial)));
+    expect(running()?.textContent).toContain("N/A running");
+    expect(container.textContent).not.toContain("No agents running");
     await act(async () =>
       registry.set(inventory, AsyncResult.success({ ...snapshot, agents: [] })),
     );

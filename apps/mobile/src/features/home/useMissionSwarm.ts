@@ -40,10 +40,16 @@ export function useMissionSwarm(
       : inactive,
   );
   const snapshot = enabled && AsyncResult.isSuccess(result) ? result.value : null;
-  const status = snapshot
-    ? "ready"
-    : !isLoaded || (enabled && result._tag === "Initial")
-      ? "loading"
-      : "unavailable";
+  // Token and routing gaps do not affect which agents are visible.
+  const incomplete = snapshot?.sources.some(
+    (source) => source.id === "agentSync" && source.status === "unavailable",
+  );
+  const status = incomplete
+    ? "partial"
+    : snapshot
+      ? "ready"
+      : !isLoaded || (enabled && result._tag === "Initial")
+        ? "loading"
+        : "unavailable";
   return { environmentId, threads, snapshot, status } as const;
 }
