@@ -105,9 +105,10 @@ export function ownedHomeRecovery(input: {
   let restarted = false;
   const restart = Effect.sync(() => {
     restarted = true;
-  }).pipe(Effect.andThen(input.restart));
+  }).pipe(Effect.andThen(input.restart), Effect.as(true));
+  const giveUp = input.giveUp.pipe(Effect.as(false));
   const recover = Effect.suspend(() => {
-    if (attempts >= input.maxAttempts) return input.giveUp;
+    if (attempts >= input.maxAttempts) return giveUp;
     attempts += 1;
     return input.takeOver.pipe(
       Effect.flatMap((result) => {
@@ -118,7 +119,7 @@ export function ownedHomeRecovery(input: {
             return input.pause.pipe(Effect.andThen(restart));
           case "Foreign":
           case "Stuck":
-            return input.giveUp;
+            return giveUp;
         }
       }),
     );

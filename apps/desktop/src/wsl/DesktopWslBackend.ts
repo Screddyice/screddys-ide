@@ -132,6 +132,7 @@ export const layer = Layer.effect(
                   ),
                 ),
               ),
+              Effect.as(false),
             ),
           onReady: () =>
             Ref.set(ownershipRefusedRef, Option.none()).pipe(

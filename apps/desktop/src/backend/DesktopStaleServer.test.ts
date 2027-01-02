@@ -158,7 +158,7 @@ describe("ownedHomeRecovery", () => {
   it.effect("stops the background server that won the race and starts again", () =>
     Effect.gen(function* () {
       const { recover, calls } = recovery([stopped]);
-      yield* recover;
+      expect(yield* recover).toBe(true);
       expect(calls).toEqual(["takeOver", "restart"]);
     }),
   );
@@ -166,8 +166,8 @@ describe("ownedHomeRecovery", () => {
   it.effect("retries while the new owner has not recorded itself yet", () =>
     Effect.gen(function* () {
       const { recover, calls } = recovery([{ _tag: "Kept" }, stopped]);
-      yield* recover;
-      yield* recover;
+      expect(yield* recover).toBe(true);
+      expect(yield* recover).toBe(true);
       expect(calls).toEqual(["takeOver", "restart", "takeOver", "restart"]);
     }),
   );
@@ -179,7 +179,7 @@ describe("ownedHomeRecovery", () => {
         { _tag: "Stuck", pid: 7 },
       ] as const) {
         const { recover, calls } = recovery([result]);
-        yield* recover;
+        expect(yield* recover).toBe(false);
         expect(calls).toEqual(["takeOver", "giveUp"]);
       }
     }),
@@ -228,7 +228,8 @@ describe("ownedHomeRecovery", () => {
   it.effect("gives up once the attempts run out", () =>
     Effect.gen(function* () {
       const { recover, calls } = recovery([stopped]);
-      for (let attempt = 0; attempt < 4; attempt++) yield* recover;
+      for (let attempt = 0; attempt < 3; attempt++) expect(yield* recover).toBe(true);
+      expect(yield* recover).toBe(false);
       expect(calls).toEqual([
         "takeOver",
         "restart",
