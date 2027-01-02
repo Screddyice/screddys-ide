@@ -939,13 +939,18 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                 if (stateDirOwned && !stopRequested) {
                   // Publishing a stop here would reject the renderer's pending session request
                   // even when the ownership handler is about to restart this same instance.
-                  const restarting = yield* spec.onStateDirOwned?.() ?? Effect.succeed(false);
-                  if (!restarting) {
-                    yield* SubscriptionRef.update(state, (latest) => ({
-                      ...latest,
-                      desiredRunning: false,
-                    }));
-                  }
+                  yield* Effect.suspend(
+                    () => spec.onStateDirOwned?.() ?? Effect.succeed(false),
+                  ).pipe(
+                    Effect.onExit((exit) =>
+                      Exit.isSuccess(exit) && exit.value
+                        ? Effect.void
+                        : SubscriptionRef.update(state, (latest) => ({
+                            ...latest,
+                            desiredRunning: false,
+                          })),
+                    ),
+                  );
                   return;
                 }
                 yield* scheduleRestart(reason, exitCode);

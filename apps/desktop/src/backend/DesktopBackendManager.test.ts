@@ -637,6 +637,47 @@ describe("DesktopBackendManager", () => {
     ),
   );
 
+  it.effect.each(["dies", "is interrupted"] as const)(
+    "releases readiness waiters if the ownership handler %s",
+    (failure) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const result =
+            failure === "dies" ? Effect.die(new Error("ownership check failed")) : Effect.interrupt;
+          const allowExit = yield* Deferred.make<void>();
+          const handling = yield* Deferred.make<void>();
+          const instance = yield* makeTestInstance({
+            spawnerLayer: Layer.succeed(
+              ChildProcessSpawner.ChildProcessSpawner,
+              ChildProcessSpawner.make(() =>
+                Effect.succeed(
+                  makeProcess({
+                    exitCode: Deferred.await(allowExit).pipe(
+                      Effect.as(ChildProcessSpawner.ExitCode(SERVER_EXIT_CODE_STATE_DIR_OWNED)),
+                    ),
+                  }),
+                ),
+              ),
+            ),
+            httpClientLayer: layerHttpClient(() => Effect.never),
+            onStateDirOwned: Deferred.succeed(handling, undefined).pipe(Effect.andThen(result)),
+          });
+          yield* instance.start;
+          const pending = yield* instance
+            .waitForReady(Duration.infinity)
+            .pipe(Effect.forkChild({ startImmediately: true }));
+          yield* Deferred.succeed(allowExit, undefined);
+          yield* Deferred.await(handling);
+          yield* TestClock.adjust(Duration.seconds(1));
+          const snapshot = yield* instance.snapshot;
+          assert.isFalse(snapshot.desiredRunning);
+          assert.isFalse(snapshot.restartScheduled);
+          assert.isFalse(yield* Fiber.join(pending));
+          assert.isFalse(yield* instance.waitForReady(Duration.infinity));
+        }).pipe(Effect.provide(TestClock.layer())),
+      ),
+  );
+
   it.effect("keeps readiness waiters across repeated ownership retries", () =>
     Effect.scoped(
       Effect.gen(function* () {
