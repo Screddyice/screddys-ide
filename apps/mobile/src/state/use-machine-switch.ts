@@ -12,7 +12,7 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ScopedThreadRef, ServerConfig } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { useEffect, useEffectEvent } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 import type { Preferences } from "../persistence/mobile-preferences";
 import { environmentCatalog } from "../connection/catalog";
@@ -27,6 +27,7 @@ export const machineName = (machine: Machine) => (machine === "mac" ? "Mac" : "C
 
 export interface MachineSwitchControl {
   readonly mode: RoutingMode;
+  readonly checkingMac?: boolean;
   readonly route: Route;
   readonly select: (mode: RoutingMode) => void;
 }
@@ -79,6 +80,8 @@ export function useThreadMachine(
 ): {
   readonly control: MachineSwitchControl | null;
   readonly move: MachineMove | null;
+  readonly cloudFallback: () => MachineMove | null;
+  readonly confirmMac: (mac: EnvironmentId) => Promise<boolean | null>;
   readonly pin: (destination: ScopedThreadRef) => void;
   readonly remember: (destination: ScopedThreadRef) => void;
   /** Tries the Mac at once; a phone that lost it can otherwise wait minutes to try again. */
@@ -90,11 +93,15 @@ export function useThreadMachine(
   const configs = useServerConfigs();
   const { connectedEnvironments } = useRemoteConnectionStatus();
   const retry = useAtomCommand(environmentCatalog.retryNow, "environment retry");
+  const confirmReachable = useAtomCommand(environmentCatalog.confirmReachable, {
+    reportFailure: false,
+  });
+  const [checkingMac, setCheckingMac] = useState(false);
   const isThisThread = (ref: ScopedThreadRef) =>
     ref.environmentId === thread?.environmentId && ref.threadId === thread.id;
   const mode: RoutingMode = saved?.modes?.find(isThisThread)?.mode ?? "auto";
   const policyFor = (id: EnvironmentId) => policyOf(configs.get(id)) ?? saved?.policies?.[id];
-  const route = chooseRoute({
+  const routing = {
     pair: saved,
     mode,
     project,
@@ -106,7 +113,21 @@ export function useThreadMachine(
       isEnabled: host.isEnabled,
       policy: policyFor(host.environmentId) ?? null,
     })),
-  });
+  };
+  const route = chooseRoute(routing);
+  const moveFor = (choice: Route | null): MachineMove | null =>
+    choice?.kind === "move"
+      ? {
+          target: choice.target,
+          label: machineName(choice.machine),
+          config: configs.get(choice.target.environmentId) ?? null,
+          excluded: connectedEnvironments.flatMap(
+            (host) => policyFor(host.environmentId)?.excluded ?? [],
+          ),
+          links: saved?.links ?? [],
+          threads,
+        }
+      : null;
   const saveMode = (ref: ScopedThreadRef, next: RoutingMode, current: MachineSwitch) => {
     const others = (current.modes ?? []).filter(
       (entry) => entry.environmentId !== ref.environmentId || entry.threadId !== ref.threadId,
@@ -119,6 +140,7 @@ export function useThreadMachine(
         ? null
         : {
             mode,
+            checkingMac,
             route,
             select: (next) =>
               update((current) => ({
@@ -129,19 +151,17 @@ export function useThreadMachine(
                 ),
               })),
           },
-    move:
-      route?.kind === "move"
-        ? {
-            target: route.target,
-            label: machineName(route.machine),
-            config: configs.get(route.target.environmentId) ?? null,
-            excluded: connectedEnvironments.flatMap(
-              (host) => policyFor(host.environmentId)?.excluded ?? [],
-            ),
-            links: saved?.links ?? [],
-            threads,
-          }
+    move: moveFor(route),
+    // Ask the same router about Cloud so a silent socket cannot bypass project or privacy rules.
+    cloudFallback: () =>
+      mode === "auto" && thread && thread.environmentId === saved?.mac
+        ? moveFor(chooseRoute({ ...routing, mode: "cloud" }))
         : null,
+    confirmMac: async (mac) => {
+      setCheckingMac(true);
+      const result = await confirmReachable(mac).finally(() => setCheckingMac(false));
+      return result._tag === "Success" ? result.value : null;
+    },
     lookForMac: () => {
       const mac = connectedEnvironments.find((host) => host.environmentId === saved?.mac);
       const usesCloud = saved?.cloud !== undefined && project?.environmentId === saved.cloud;
