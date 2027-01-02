@@ -97,11 +97,13 @@ export function codexCloudFeed(result: unknown): Feed {
   if (!Array.isArray(page.data))
     throw new CodexCloudError({ message: "Codex Cloud returned an unreadable session list." });
   let incomplete = false;
+  let hasThread = false;
   const sessions: MissionControlAgentRow[] = [];
   for (const thread of rows(page.data)) {
     if (sessions.length === 20) break;
     const id = str(thread.id);
     const environments = rows(thread.environments);
+    if (id) hasThread = true;
     if (!id || !environments.length) {
       incomplete = true;
       continue;
@@ -131,17 +133,20 @@ export function codexCloudFeed(result: unknown): Feed {
       url: safeProviderUrl(thread.url, "chatgpt.com") ?? codexUrl,
     });
   }
-  if (incomplete && sessions.length === 0)
+  if (incomplete && !hasThread)
     throw new CodexCloudError({ message: "Codex Cloud didn’t identify the session environments." });
   const partial = incomplete || (sessions.length < 20 && Boolean(page.nextCursor));
   return {
     rows: sessions,
     partial,
-    detail: partial
-      ? "Some recent cloud sessions could not be checked."
-      : sessions.length
-        ? `Latest ${sessions.length} cloud ${sessions.length === 1 ? "session" : "sessions"} from the signed-in Codex account.`
-        : "No recent cloud sessions on the signed-in Codex account.",
+    detail:
+      incomplete && !sessions.length
+        ? "Codex returned recent sessions but could not confirm their environments."
+        : partial
+          ? "Some recent cloud sessions could not be checked."
+          : sessions.length
+            ? `Latest ${sessions.length} cloud ${sessions.length === 1 ? "session" : "sessions"} from the signed-in Codex account.`
+            : "No recent cloud sessions on the signed-in Codex account.",
   };
 }
 
@@ -474,7 +479,7 @@ export async function loadAgentActivity(
   const operations: { source: Omit<Source, "coverage" | "detail">; read: Promise<Feed> }[] = [
     {
       source: { provider: "openai", label: "Codex Cloud", url: codexUrl },
-      read: readCodexCloud(home).then(codexCloudFeed),
+      read: readCodexCloud(home, now).then(codexCloudFeed),
     },
     {
       source: { provider: "grok", label: "Grok Build on this Mac", url: null },

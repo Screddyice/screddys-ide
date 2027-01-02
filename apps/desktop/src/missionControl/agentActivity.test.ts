@@ -147,16 +147,21 @@ describe("Codex Cloud account activity", () => {
 describe("Codex Cloud list protocol", () => {
   function connection() {
     const sent: string[] = [];
+    const requests: unknown[] = [];
     let closed = false;
     const socket = Object.assign(new EventTarget(), {
-      send: (body: unknown) => sent.push(JSON.parse(String(body)).method),
+      send: (body: unknown) => {
+        const request = JSON.parse(String(body));
+        requests.push(request);
+        sent.push(request.method);
+      },
       close: () => {
         closed = true;
       },
     });
     const receive = (reply: unknown) =>
       socket.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(reply) }));
-    return { socket, sent, receive, closed: () => closed };
+    return { socket, sent, requests, receive, closed: () => closed };
   }
 
   it("lists once after initialization, ignores notifications and never resumes a thread", async () => {
@@ -170,6 +175,73 @@ describe("Codex Cloud list protocol", () => {
     receive({ id: 2, result: { data: [] } });
     await expect(result).resolves.toEqual({ data: [] });
     expect(sent).toEqual(["initialize", "initialized", "thread/list"]);
+    expect(closed()).toBe(true);
+  });
+
+  it("checks missing environments without resuming, reading turns or trusting mismatched IDs", async () => {
+    const { socket, receive, requests, sent } = connection();
+    const result = listCloudThreads(socket);
+    socket.dispatchEvent(new Event("open"));
+    receive({ id: 1, result: {} });
+    const hosted = [{ environmentId: "ccaren_test" }];
+    receive({
+      id: 2,
+      result: {
+        data: [
+          { id: "first", environments: null, name: "Listed title" },
+          { id: "second", environments: null },
+          { id: "third", environments: null },
+          { id: "mac", environments: [{ environmentId: "local" }] },
+          { id: "none", environments: [] },
+        ],
+      },
+    });
+    receive({ id: 5, error: { message: "private response" } });
+    receive({ id: 4, result: { thread: { id: "other", environments: hosted } } });
+    receive({
+      id: 3,
+      result: { thread: { id: "first", environments: hosted, name: "private detail" } },
+    });
+    const feed = codexCloudFeed(await result);
+    expect(sent.slice(3)).toEqual(["thread/read", "thread/read", "thread/read"]);
+    expect(requests.slice(3)).toEqual(
+      ["first", "second", "third"].map((threadId, index) => ({
+        id: 3 + index,
+        method: "thread/read",
+        params: { threadId, includeTurns: false },
+      })),
+    );
+    expect(feed.rows).toMatchObject([{ id: "codex-cloud:first", title: "Listed title" }]);
+    expect(feed.partial).toBe(true);
+    expect(JSON.stringify(feed)).not.toContain("private");
+  });
+
+  it("keeps partial coverage when every valid thread is unloaded", () => {
+    expect(codexCloudFeed({ data: [{ id: "unloaded", environments: null }] })).toMatchObject({
+      rows: [],
+      partial: true,
+    });
+  });
+
+  it("keeps confirmed rows if a metadata read times out", async () => {
+    const { socket, receive, closed } = connection();
+    const deadline = new AbortController();
+    const result = listCloudThreads(socket, deadline.signal);
+    socket.dispatchEvent(new Event("open"));
+    receive({ id: 1, result: {} });
+    receive({
+      id: 2,
+      result: {
+        data: [
+          { id: "known", environments: [{ environmentId: "ccaren_test" }] },
+          { id: "unloaded", environments: null },
+        ],
+      },
+    });
+    deadline.abort();
+    const feed = codexCloudFeed(await result);
+    expect(feed.rows).toMatchObject([{ id: "codex-cloud:known" }]);
+    expect(feed.partial).toBe(true);
     expect(closed()).toBe(true);
   });
 
