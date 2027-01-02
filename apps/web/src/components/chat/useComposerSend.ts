@@ -89,6 +89,9 @@ import { threadEnvironment } from "../../state/threads";
 import { runMobileComposerTransition } from "./draftHeroTransition";
 import { useClientSettingsHydrated } from "../../hooks/useSettings";
 import { environmentPresentations } from "../../state/presentation";
+import { machineAnswers } from "../../lib/machineConnection";
+import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
+import * as Schema from "effect/Schema";
 import {
   approvalRedirectNotice,
   loadBalancingSendWarning,
@@ -142,6 +145,7 @@ import type { useUsageLimitsPanel } from "./useUsageLimitsPanel";
 import type { useWorktreeSetup } from "./useWorktreeSetup";
 
 const ENVIRONMENT_UNAVAILABLE_SEND_TOAST_TRAIL_SIZE = 3;
+const isEnvironmentRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
 
 function readEnvironmentPresentation(environmentId: EnvironmentId) {
   return appAtomRegistry.get(environmentPresentations.presentationsAtom).get(environmentId);
@@ -162,6 +166,7 @@ interface ComposerSendInput {
   readonly environmentId: EnvironmentId;
   readonly routeThreadKey: string;
   readonly currentRouteThreadKeyRef: { readonly current: string | null };
+  readonly transferring: { readonly current: boolean };
   readonly draftId: DraftId | null;
   readonly draftThread: DraftSessionState | null;
   readonly activeThread: EnvironmentThreadShell | undefined;
@@ -240,7 +245,7 @@ interface ComposerSendInput {
   /** Refuses `/side` with this reason and keeps the draft. */
   readonly sideChatDisabledReason: string | null;
   readonly handleNewThreadInActiveProject: () => void;
-  /** Moves the thread to another machine with this message while its own is offline; false if it cannot. */
+  /** Moves the thread to another machine with this message when its own cannot be reached. */
   readonly onOfflineSend?: (message: string) => Promise<"unavailable" | "failed" | "queued">;
   readonly persistThreadSettingsForNextTurn: (input: {
     threadId: ThreadId;
@@ -262,6 +267,7 @@ export function useComposerSend(input: ComposerSendInput) {
     environmentId,
     routeThreadKey,
     currentRouteThreadKeyRef,
+    transferring,
     draftId,
     draftThread,
     activeThread,
@@ -407,11 +413,13 @@ export function useComposerSend(input: ComposerSendInput) {
         }),
       );
     };
-    const offlineText =
-      activeEnvironmentUnavailable &&
+    const takeoverSend =
       onOfflineSend !== undefined &&
       !directAnnotation &&
-      canSubmitOfflineText(true, promptAtSend, draftHasNonPromptContent(composerDraftTarget));
+      canSubmitOfflineText(true, promptAtSend, draftHasNonPromptContent(composerDraftTarget))
+        ? onOfflineSend
+        : null;
+    const offlineText = activeEnvironmentUnavailable && takeoverSend !== null;
     if (
       (!offlineText && !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) ||
       !activeThread ||
@@ -421,6 +429,7 @@ export function useComposerSend(input: ComposerSendInput) {
       (threadDetailLoading && !offlineText) ||
       readPendingEnvironmentChange() !== null ||
       sendInFlightRef.current ||
+      pendingTransfer.current.has(routeThreadKey) ||
       feedbackUploadsInFlightRef.current.has(routeThreadKey)
     ) {
       notifyDirectAnnotationAttached();
@@ -440,31 +449,77 @@ export function useComposerSend(input: ComposerSendInput) {
       });
       return;
     }
-    if (offlineText && onOfflineSend) {
-      if (pendingTransfer.current.has(routeThreadKey)) return;
-      const result = await sendOfflineOnce(
-        pendingTransfer.current,
-        routeThreadKey,
-        onOfflineSend,
-        promptAtSend,
-      );
-      if (result === "failed") return;
-      if (result === "queued") {
-        const here = currentRouteThreadKeyRef.current === routeThreadKey;
-        const latest = here
-          ? promptRef.current
-          : useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt;
-        if (latest === promptAtSend) {
-          setComposerDraftPrompt(composerDraftTarget, "");
-          if (here) {
-            promptRef.current = "";
-            composerRef.current?.resetCursorState();
-          }
+    let reconnected = false;
+    // Held until this send claims the composer, including after the machine reconnects,
+    // so a second send cannot dispatch the same prompt while this one is still deciding.
+    let heldReconnect = false;
+    const releaseReconnect = () => {
+      if (!heldReconnect) return;
+      heldReconnect = false;
+      pendingTransfer.current.delete(routeThreadKey);
+    };
+    if (offlineText) {
+      // A replacement socket may still be opening; give it the chance to answer first.
+      if (readEnvironmentPresentation(environmentId)?.connection.phase === "connecting") {
+        pendingTransfer.current.add(routeThreadKey);
+        heldReconnect = true;
+        const answered = await machineAnswers(environmentId);
+        // A machine switch chosen meanwhile owns the thread now.
+        if (transferring.current || currentRouteThreadKeyRef.current !== routeThreadKey) {
+          releaseReconnect();
+          return;
         }
-        return;
+        if (promptRef.current !== promptAtSend) {
+          releaseReconnect();
+          return;
+        }
+        reconnected = answered;
+        if (
+          reconnected &&
+          (threadDetailLoading ||
+            !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
+            composerRef.current?.getSendContext()?.providerAvailable !== true)
+        ) {
+          toastManager.add(
+            stackedThreadToast({
+              type: "info",
+              title: "Reconnected",
+              description: "Send your message again.",
+            }),
+          );
+          releaseReconnect();
+          return;
+        }
+      }
+      if (!reconnected) {
+        const result = await sendOfflineOnce(
+          pendingTransfer.current,
+          routeThreadKey,
+          takeoverSend,
+          promptAtSend,
+        );
+        if (result === "failed") {
+          releaseReconnect();
+          return;
+        }
+        if (result === "queued") {
+          const here = currentRouteThreadKeyRef.current === routeThreadKey;
+          const latest = here
+            ? promptRef.current
+            : useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt;
+          if (latest === promptAtSend) {
+            setComposerDraftPrompt(composerDraftTarget, "");
+            if (here) {
+              promptRef.current = "";
+              composerRef.current?.resetCursorState();
+            }
+          }
+          releaseReconnect();
+          return;
+        }
       }
     }
-    if (activeEnvironmentUnavailable) {
+    if (activeEnvironmentUnavailable && !reconnected) {
       const toastSlot = environmentUnavailableSendToastSlotRef.current;
       environmentUnavailableSendToastSlotRef.current =
         (toastSlot + 1) % ENVIRONMENT_UNAVAILABLE_SEND_TOAST_TRAIL_SIZE;
@@ -476,6 +531,7 @@ export function useComposerSend(input: ComposerSendInput) {
         }),
         id: `chat-send-environment-unavailable:${toastSlot}`,
       });
+      releaseReconnect();
       return;
     }
     const sendCtx = composerRef.current?.getSendContext();
@@ -495,6 +551,7 @@ export function useComposerSend(input: ComposerSendInput) {
           description: sideChatDisabledReason,
         }),
       );
+      releaseReconnect();
       return;
     }
     if (onSideChat && sendCtx && sideChatCommand && sideChatDisabledReason === null) {
@@ -514,6 +571,7 @@ export function useComposerSend(input: ComposerSendInput) {
             description: "Remove the attachments and context, then send it again.",
           }),
         );
+        releaseReconnect();
         return;
       }
       const started = await onSideChat(sideChatCommand.prompt);
@@ -527,18 +585,22 @@ export function useComposerSend(input: ComposerSendInput) {
         setComposerDraftPrompt(composerDraftTarget, "");
         composerRef.current?.resetCursorState();
       }
+      releaseReconnect();
       return;
     }
     if (answeringQuestion) {
       if (directAnnotation) {
         notifyDirectAnnotationAttached();
+        releaseReconnect();
         return;
       }
       onAdvanceActivePendingUserInput();
+      releaseReconnect();
       return;
     }
     if (!sendCtx?.providerAvailable) {
       notifyDirectAnnotationAttached();
+      releaseReconnect();
       return;
     }
     const multipleModelSelections = sendCtx.multipleModelSelections;
@@ -566,6 +628,7 @@ export function useComposerSend(input: ComposerSendInput) {
           });
     if (multipleModelBlock === "server-outdated") {
       setThreadError(activeThread.id, "Update this server before starting multiple models.");
+      releaseReconnect();
       return;
     }
     if (multipleModelBlock === "needs-new-git-thread") {
@@ -577,6 +640,7 @@ export function useComposerSend(input: ComposerSendInput) {
             "Multiple models need a new thread in a Git project. Each gets its own worktree.",
         }),
       );
+      releaseReconnect();
       return;
     }
     const {
@@ -624,6 +688,7 @@ export function useComposerSend(input: ComposerSendInput) {
           description: `This machine's agent can't read "${strandedThread.title}". Remove it, or switch back to ${owner} to send.`,
         }),
       );
+      releaseReconnect();
       return;
     }
     if (queuedRunEdit.isEditing) {
@@ -642,6 +707,7 @@ export function useComposerSend(input: ComposerSendInput) {
         },
         setThreadError,
       );
+      releaseReconnect();
       return;
     }
     const {
@@ -679,6 +745,7 @@ export function useComposerSend(input: ComposerSendInput) {
             description: "Send a message before you submit feedback.",
           }),
         );
+        releaseReconnect();
         return;
       }
       feedbackUploadsInFlightRef.current.add(routeThreadKey);
@@ -714,6 +781,7 @@ export function useComposerSend(input: ComposerSendInput) {
         feedbackUploadsInFlightRef.current.delete(routeThreadKey);
       });
 
+      releaseReconnect();
       return;
     }
     const composerHoldsOnlyText =
@@ -729,6 +797,7 @@ export function useComposerSend(input: ComposerSendInput) {
       promptRef.current = "";
       clearComposerDraftContent(composerDraftTarget);
       composerRef.current?.resetCursorState();
+      releaseReconnect();
       return;
     }
     // Read once: an arm made while this send is in flight belongs to the next message.
@@ -747,6 +816,7 @@ export function useComposerSend(input: ComposerSendInput) {
           }),
         );
       }
+      releaseReconnect();
       return;
     }
     if (!activeProject) {
@@ -757,6 +827,7 @@ export function useComposerSend(input: ComposerSendInput) {
           description: "This draft no longer points to an available project.",
         }),
       );
+      releaseReconnect();
       return;
     }
     const threadIdForSend = activeThread.id;
@@ -803,6 +874,7 @@ export function useComposerSend(input: ComposerSendInput) {
     });
     if (missingWorktreeBaseBranch) {
       setThreadError(threadIdForSend, "Select a base branch before sending in New worktree mode.");
+      releaseReconnect();
       return;
     }
     // Records bind attachments by the id each side knows: the local id for the optimistic
@@ -833,6 +905,7 @@ export function useComposerSend(input: ComposerSendInput) {
       text: messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
     });
     if (composerRef.current?.validateProviderInput(outgoingMessageText) === false) {
+      releaseReconnect();
       return;
     }
 
@@ -859,12 +932,21 @@ export function useComposerSend(input: ComposerSendInput) {
     })) {
       if ("error" in resolved) {
         setThreadError(threadIdForSend, resolved.error);
+        releaseReconnect();
         return;
       }
-      if (composerRef.current?.validateProviderInput(resolved.text) === false) return;
+      if (composerRef.current?.validateProviderInput(resolved.text) === false) {
+        releaseReconnect();
+        return;
+      }
       multipleTargets.push(resolved);
     }
 
+    if (transferring.current) {
+      releaseReconnect();
+      return;
+    }
+    releaseReconnect();
     sendInFlightRef.current = true;
     const sendGeneration = ++composerSendGenerationRef.current;
     const attachmentCapabilitiesBeforeUpload = readLiveAttachmentCapabilities();
@@ -1184,7 +1266,62 @@ export function useComposerSend(input: ComposerSendInput) {
       ctxSelectedModelSelection.options,
     );
 
+    const fallbackSend =
+      takeoverSend !== null &&
+      !reconnected &&
+      isServerThread &&
+      freshArm === undefined &&
+      !baseBranchForWorktree &&
+      !sendQueuesBehindSetup &&
+      outgoingMessageContext === undefined &&
+      submissionIntent !== "background"
+        ? takeoverSend
+        : null;
+    const moveUnsentMessage = async (send: NonNullable<typeof fallbackSend>) => {
+      setOptimisticUserMessages((existing) => {
+        const next = existing.filter((message) => message.id !== messageIdForSend);
+        return next.length === existing.length ? existing : next;
+      });
+      optimisticBlobPreviews.release(optimisticMessage);
+      resetLocalDispatch();
+      const result =
+        currentRouteThreadKeyRef.current === routeThreadKey
+          ? await sendOfflineOnce(pendingTransfer.current, routeThreadKey, send, promptAtSend)
+          : "unavailable";
+      if (
+        result !== "queued" &&
+        !composerDraftHasUserContent(
+          useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
+        )
+      ) {
+        restoreComposerDraft(composerDraftTarget, sendSnapshot);
+        if (currentRouteThreadKeyRef.current === routeThreadKey) {
+          promptRef.current = messageTextForSend;
+          composerRef.current?.resetCursorState({
+            cursor: collapseExpandedComposerCursor(messageTextForSend, messageTextForSend.length),
+            prompt: messageTextForSend,
+            detectTrigger: true,
+          });
+        }
+      }
+      if (result === "unavailable") {
+        toastManager.add(
+          stackedThreadToast({
+            type: "warning",
+            title: "Not connected: message not sent",
+            description: "Reconnecting to the environment. Try again once it is connected.",
+          }),
+        );
+      }
+      sendInFlightRef.current = false;
+    };
+    if (fallbackSend !== null && !(await machineAnswers(environmentId))) {
+      await moveUnsentMessage(fallbackSend);
+      return;
+    }
+
     let failure: AtomCommandResult<unknown, unknown> | null = null;
+    let compacted = false;
 
     if (failure === null && isServerThread) {
       const settingsResult = await persistThreadSettingsForNextTurn({
@@ -1232,6 +1369,8 @@ export function useComposerSend(input: ComposerSendInput) {
       });
       if (compactResult._tag === "Failure") {
         failure = compactResult;
+      } else {
+        compacted = true;
       }
     }
 
@@ -1369,6 +1508,18 @@ export function useComposerSend(input: ComposerSendInput) {
       }
     }
 
+    // Only a request that never left this device is safe to send on another machine.
+    if (
+      failure !== null &&
+      fallbackSend !== null &&
+      !compacted &&
+      !isAtomCommandInterrupted(failure) &&
+      isEnvironmentRpcUnavailable(squashAtomCommandFailure(failure))
+    ) {
+      await moveUnsentMessage(fallbackSend);
+      return;
+    }
+
     if (failure !== null) {
       if (isLocalDraftThread && draftId && draftThread) {
         restoreFailedDraftThread(
@@ -1452,10 +1603,11 @@ async function sendOfflineOnce(
   send: NonNullable<ComposerSendInput["onOfflineSend"]>,
   prompt: string,
 ) {
+  const held = pending.has(key);
   pending.add(key);
   try {
     return await send(prompt);
   } finally {
-    pending.delete(key);
+    if (!held) pending.delete(key);
   }
 }

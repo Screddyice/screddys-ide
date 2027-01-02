@@ -1,12 +1,22 @@
-import type { EnvironmentId as EnvironmentIdType } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  type AuthSessionState,
+  type EnvironmentId as EnvironmentIdType,
+  type ServerConfig,
+  sessionGrantsScope,
+} from "@t3tools/contracts";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
-import { AVAILABLE_CONNECTION_STATE } from "../connection/model.ts";
+import { AVAILABLE_CONNECTION_STATE, type SupervisorConnectionState } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import {
   PullRequestRoutingPermissions,
@@ -19,6 +29,146 @@ import {
   environmentSessionGenerationAtom,
   followStreamInEnvironment,
 } from "./runtime.ts";
+import { createEnvironmentSessionAtoms } from "./session.ts";
+
+const PROBE_GRACE = "2 seconds";
+// A remote socket can stall for a few seconds and still be alive, so a silent probe waits
+// this long for an answer or a frame before the socket is given up.
+const PROBE_PATIENCE = "8 seconds";
+const REPLACEMENT_TIMEOUT = "10 seconds";
+const RECONNECT_TIMEOUT = "10 seconds";
+const SESSION_GRANTS_TIMEOUT = "6 seconds";
+
+const firstState = (
+  supervisor: EnvironmentSupervisor.EnvironmentSupervisor["Service"],
+  matches: (state: SupervisorConnectionState) => boolean,
+) =>
+  SubscriptionRef.changes(supervisor.state).pipe(
+    Stream.filter(matches),
+    Stream.runHead,
+    Effect.map(Option.getOrThrow),
+  );
+
+/** Connects now instead of waiting out the retry backoff, and reports how that attempt ended. */
+export const reconnectEnvironment = Effect.fn("EnvironmentCatalog.reconnectEnvironment")(function* (
+  timeout: Duration.Input = RECONNECT_TIMEOUT,
+) {
+  const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+  const start = yield* SubscriptionRef.get(supervisor.state);
+  if (start.phase === "connected") return true;
+  if (!start.desired || start.phase === "available") return false;
+  // A retry would restart an attempt that is already under way.
+  if (start.phase !== "connecting") yield* supervisor.retryNow;
+  const settled = yield* firstState(
+    supervisor,
+    (state) => state.phase === "connected" || (state !== start && state.phase !== "connecting"),
+  ).pipe(Effect.timeoutOption(timeout));
+  return Option.isSome(settled) && settled.value.phase === "connected";
+});
+
+/**
+ * Whether the host answers on its socket now. A socket can look connected for many seconds
+ * after its host went away, so a silent one is replaced before this gives up.
+ */
+export const confirmEnvironmentReachable = Effect.fn(
+  "EnvironmentCatalog.confirmEnvironmentReachable",
+)(function* () {
+  const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+  const start = yield* SubscriptionRef.get(supervisor.state);
+  const current = yield* SubscriptionRef.get(supervisor.session);
+  if (start.phase !== "connected" || Option.isNone(current)) {
+    return yield* reconnectEnvironment(REPLACEMENT_TIMEOUT);
+  }
+  const session = current.value;
+  const framesBefore = yield* session.inboundFrames;
+  const probe = yield* Effect.forkScoped(
+    session.probe.pipe(
+      Effect.as(true),
+      Effect.catchCause(() => Effect.succeed(false)),
+    ),
+  );
+  const answered = yield* Fiber.join(probe).pipe(Effect.timeoutOption(PROBE_GRACE));
+  if (Option.isSome(answered) && answered.value) return true;
+  const sameSession = SubscriptionRef.get(supervisor.session).pipe(
+    Effect.map((now) => Option.exists(now, (value) => value === session)),
+  );
+  const receivedFrame = session.inboundFrames.pipe(Effect.map((frames) => frames !== framesBefore));
+  const lateAnswer = Fiber.join(probe).pipe(
+    Effect.flatMap((ok) => (ok ? Effect.succeed(true) : Effect.never)),
+  );
+  const lateFrame = Effect.sleep("100 millis").pipe(
+    Effect.andThen(receivedFrame),
+    Effect.repeat({ while: (received) => !received }),
+    Effect.andThen(sameSession),
+    Effect.flatMap((same) => (same ? Effect.succeed(true) : Effect.never)),
+  );
+  const sessionLost = firstState(
+    supervisor,
+    (state) => state !== start && state.phase !== "connected",
+  );
+  if (Option.isNone(answered)) {
+    // Asking the supervisor to retry would hold a slow host to its 3 second health check.
+    const patient = yield* Effect.raceAllFirst([
+      lateAnswer,
+      lateFrame,
+      sessionLost.pipe(Effect.as("lost" as const)),
+    ]).pipe(Effect.timeoutOption(PROBE_PATIENCE));
+    if (Option.isSome(patient) && patient.value !== "lost") return patient.value;
+  }
+  // The supervisor may already be replacing a socket it found silent.
+  if (!(yield* sameSession)) return yield* reconnectEnvironment(REPLACEMENT_TIMEOUT);
+  yield* supervisor.retryNow;
+  const replaced = sessionLost.pipe(Effect.andThen(reconnectEnvironment(REPLACEMENT_TIMEOUT)));
+  // The supervisor keeps a socket whose own health check answers, and then nothing changes.
+  const kept = Effect.sleep("4 seconds").pipe(
+    Effect.andThen(sameSession),
+    Effect.flatMap((same) => (same ? Effect.succeed(true) : Effect.never)),
+  );
+  const outcome = yield* Effect.raceAllFirst([lateAnswer, lateFrame, kept, replaced]).pipe(
+    Effect.timeoutOption(REPLACEMENT_TIMEOUT),
+  );
+  return Option.getOrElse(outcome, () => false);
+}, Effect.scoped);
+
+/** Waits for the grants a fresh connection fetches, and reports whether it may run threads. */
+export const awaitThreadGrants = Effect.fn("EnvironmentCatalog.awaitThreadGrants")(function* (
+  registry: AtomRegistry.AtomRegistry,
+  sessionAtom: Atom.Atom<AsyncResult.AsyncResult<AuthSessionState, unknown>>,
+  configAtom: Atom.Atom<ServerConfig | null>,
+) {
+  const grants = (result: AsyncResult.AsyncResult<AuthSessionState, unknown>) =>
+    result._tag === "Success" &&
+    sessionGrantsScope(result.value, AuthOrchestrationReadScope) &&
+    sessionGrantsScope(result.value, AuthOrchestrationOperateScope);
+  yield* AtomRegistry.mount(registry, sessionAtom);
+  const initial = registry.get(sessionAtom);
+  if (grants(initial) && !initial.waiting) {
+    // Current grants are enough; the config check below still waits for this connection.
+  } else {
+    // Anything else may belong to the connection that just ended, including a denial.
+    if (!initial.waiting) registry.refresh(sessionAtom);
+  }
+  const settled =
+    grants(initial) && !initial.waiting
+      ? Option.some(initial)
+      : yield* AtomRegistry.toStream(registry, sessionAtom).pipe(
+          Stream.filter(
+            (result) =>
+              grants(result) ||
+              (result !== initial && !AsyncResult.isInitial(result) && !result.waiting),
+          ),
+          Stream.runHead,
+          Effect.timeoutOption(SESSION_GRANTS_TIMEOUT),
+          Effect.map(Option.flatten),
+        );
+  if (!Option.exists(settled, grants)) return false;
+  const config = yield* AtomRegistry.toStream(registry, configAtom).pipe(
+    Stream.filter((value) => value !== null),
+    Stream.runHead,
+    Effect.timeoutOption(SESSION_GRANTS_TIMEOUT),
+  );
+  return Option.isSome(Option.flatten(config));
+}, Effect.scoped);
 
 export interface EnvironmentCatalogState {
   readonly isReady: boolean;
@@ -192,6 +342,33 @@ export function createEnvironmentCatalogAtoms<R, E>(
       ),
   });
 
+  const confirmReachable = createRuntimeCommand(runtime, {
+    label: "environment-catalog:confirm-reachable",
+    scheduler: commandScheduler,
+    execute: (environmentId: EnvironmentIdType) =>
+      EnvironmentRegistry.EnvironmentRegistry.pipe(
+        Effect.flatMap((registry) => registry.run(environmentId, confirmEnvironmentReachable())),
+      ),
+  });
+  const sessions = createEnvironmentSessionAtoms(runtime);
+  const reconnectForThread = createRuntimeCommand(runtime, {
+    label: "environment-catalog:reconnect-for-thread",
+    scheduler: commandScheduler,
+    execute: (environmentId: EnvironmentIdType, atoms) =>
+      EnvironmentRegistry.EnvironmentRegistry.pipe(
+        Effect.flatMap((registry) => registry.run(environmentId, reconnectEnvironment())),
+        Effect.flatMap((connected) =>
+          connected
+            ? awaitThreadGrants(
+                atoms,
+                sessions.sessionStateAtom(environmentId),
+                sessions.initialConfigValueAtom(environmentId),
+              )
+            : Effect.succeed(false),
+        ),
+      ),
+  });
+
   return {
     catalogAtom,
     catalogValueAtom,
@@ -207,6 +384,8 @@ export function createEnvironmentCatalogAtoms<R, E>(
     reorderRoutes,
     removeRelayEnvironments,
     retryNow,
+    confirmReachable,
+    reconnectForThread,
     setEnabled,
   };
 }

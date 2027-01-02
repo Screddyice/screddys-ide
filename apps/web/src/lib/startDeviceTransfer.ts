@@ -26,6 +26,7 @@ import {
   transferCarriesUncommitted,
 } from "./deviceTransfer";
 import { localTransferTranscript, type TransferHistory } from "./deviceTransferHistory";
+import { ensureMachineCanRunThreads } from "./machineConnection";
 import { threadContextAttachment } from "./threadContextAttachment";
 import { randomUUID } from "./utils";
 
@@ -155,8 +156,18 @@ export async function startDeviceTransfer(input: {
   readonly message?: string;
   /** Send the draft as soon as it opens, for a takeover the user did not start by hand. */
   readonly autoSend?: boolean;
+  /** Checked again once the target is connected; false abandons the transfer. */
+  readonly stillWanted?: () => boolean;
 }): Promise<void> {
   const { source, target } = input;
+  if (!(await ensureMachineCanRunThreads(target.environmentId, target.label))) {
+    throw new Error(
+      `${target.label} is unavailable. Check its connection and thread permissions, then try again.`,
+    );
+  }
+  if (input.stillWanted?.() === false) {
+    throw new Error("The thread changed while connecting. Try again.");
+  }
   const [prepared, carried] = await Promise.all([
     prepareSourceBranch(source),
     sourceHistoryFile(source),
