@@ -25,7 +25,7 @@ import {
   deriveThreadRuntime,
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import {
   CommandId,
@@ -171,6 +171,21 @@ function activeComposerDraftKey(thread: {
   return edit === null ? threadKey : queuedEditDraftKey(threadKey, edit.runId);
 }
 
+function draftStillCurrent(threadKey: string, draft: ReturnType<typeof getComposerDraftSnapshot>) {
+  const attachments = draft.attachments;
+  if (appAtomRegistry.get(composerContextImportsAtom)[threadKey]) return false;
+  const current = getComposerDraftSnapshot(threadKey);
+  return (
+    current.text === draft.text &&
+    JSON.stringify(current.context) === JSON.stringify(draft.context) &&
+    JSON.stringify(current.modelSelection) === JSON.stringify(draft.modelSelection) &&
+    current.runtimeMode === draft.runtimeMode &&
+    current.interactionMode === draft.interactionMode &&
+    current.attachments.length === attachments.length &&
+    current.attachments.every((attachment, index) => attachment.id === attachments[index]?.id)
+  );
+}
+
 export function useThreadDraftForThread(input: {
   readonly environmentId?: EnvironmentId;
   readonly threadId?: ThreadId;
@@ -243,6 +258,15 @@ export function useThreadComposerState(input: {
         (message) => message.creation === undefined,
       )
     : [];
+  // A reachability check may outlive a reconnect, a policy change, or the screen itself.
+  const latestMachine = useRef({ key: selectedThreadKey, machine: input.machine });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the pending send needs the committed route after the socket check
+  useLayoutEffect(() => {
+    latestMachine.current = { key: selectedThreadKey, machine: input.machine };
+    return () => {
+      latestMachine.current = { key: null, machine: undefined };
+    };
+  }, [input.machine, selectedThreadKey]);
   const feedbackSubmissions = selectedThreadKey
     ? (feedbackSubmissionsByThreadKey[selectedThreadKey] ?? [])
     : [];
@@ -602,7 +626,7 @@ export function useThreadComposerState(input: {
       return;
     }
     // Moving takes seconds, so the user may have kept typing; send nothing they did not finish.
-    if (getComposerDraftSnapshot(threadKey).text !== draft.text) {
+    if (!draftStillCurrent(threadKey, draft)) {
       finish();
       stop("You changed the message while it was moving. Send it again.");
       return;
@@ -628,7 +652,7 @@ export function useThreadComposerState(input: {
       stop("The message could not be saved on this phone.");
       return;
     }
-    clearComposerDraftContent(threadKey);
+    if (draftStillCurrent(threadKey, draft)) clearComposerDraftContent(threadKey);
     input.machine?.remember(destination);
     input.onMoved?.(destination);
     if (filesStayed !== null) {
@@ -647,6 +671,7 @@ export function useThreadComposerState(input: {
     ) => Promise<boolean | "responded">,
     onWillEnqueue?: () => void,
   ) => {
+    if (movingRef.current) return null;
     if (
       selectedThreadShell &&
       selectedEnvironmentRuntime?.connectionState === "connected" &&
@@ -773,8 +798,71 @@ export function useThreadComposerState(input: {
       Dialog.alert("Message not sent", input.machine.control.route.note);
       return null;
     }
-    if (beforeDispatch === undefined && input.machine?.move) {
-      await moveThread(input.machine.move, { threadKey, draft, text, thread, modelSelection });
+    const machine = input.machine;
+    let move = machine?.move;
+    if (
+      beforeDispatch === undefined &&
+      machine?.control?.mode === "auto" &&
+      machine.control.route.machine === "mac" &&
+      isPlainText(draft) &&
+      selectedThreadQueueCount === 0 &&
+      !isFreshSessionPending(threadKey)
+    ) {
+      // Decide before either outbox owns the request. A timed-out delivery is never safe to repeat.
+      const fallback = machine.cloudFallback();
+      const mac = move?.target.environmentId ?? thread.environmentId;
+      if (fallback || move) {
+        movingRef.current = true;
+        const answered = await machine.confirmMac(mac).finally(() => {
+          movingRef.current = false;
+        });
+        const { key, machine: current } = latestMachine.current;
+        if (
+          key !== threadKey ||
+          current?.control?.mode !== "auto" ||
+          !draftStillCurrent(threadKey, draft) ||
+          getQueuedRunEdit(threadKey) !== null ||
+          isFreshSessionPending(threadKey)
+        )
+          return null;
+        if (answered === null) {
+          Dialog.alert("Message not sent", "Could not check the Mac. Your draft is still here.");
+          return null;
+        }
+        if (answered) {
+          if (!readEnvironmentScope(mac, AuthOrchestrationOperateScope)) return null;
+          if (move) {
+            if (
+              current.move?.target.environmentId !== mac ||
+              current.move.target.id !== move.target.id
+            )
+              return null;
+            move = current.move;
+          }
+        } else if (fallback) {
+          move = current.cloudFallback();
+          if (
+            !move ||
+            move.target.environmentId !== fallback.target.environmentId ||
+            move.target.id !== fallback.target.id ||
+            !readEnvironmentScope(move.target.environmentId, AuthOrchestrationOperateScope)
+          ) {
+            Dialog.alert(
+              "Message not sent",
+              "Cloud is no longer available. Your draft is still here.",
+            );
+            return null;
+          }
+        } else {
+          // Already on Cloud and about to go back to a Mac that just disappeared.
+          if (!readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope))
+            return null;
+          move = null;
+        }
+      }
+    }
+    if (beforeDispatch === undefined && move) {
+      await moveThread(move, { threadKey, draft, text, thread, modelSelection });
       return null;
     }
 
@@ -920,18 +1008,7 @@ export function useThreadComposerState(input: {
       if (!response) return null;
       // A context paste still landing, or any draft or settings change while approvals were
       // declined, means this snapshot is no longer what the user sent.
-      if (appAtomRegistry.get(composerContextImportsAtom)[threadKey]) return null;
-      const current = getComposerDraftSnapshot(threadKey);
-      if (
-        current.text !== draft.text ||
-        JSON.stringify(current.context) !== JSON.stringify(draft.context) ||
-        JSON.stringify(current.modelSelection) !== JSON.stringify(draft.modelSelection) ||
-        current.runtimeMode !== draft.runtimeMode ||
-        current.interactionMode !== draft.interactionMode ||
-        current.attachments.length !== attachments.length ||
-        current.attachments.some((attachment, index) => attachment.id !== attachments[index]?.id)
-      )
-        return null;
+      if (!draftStillCurrent(threadKey, draft)) return null;
       if (response === "responded") {
         clearComposerDraftContent(threadKey);
         return null;

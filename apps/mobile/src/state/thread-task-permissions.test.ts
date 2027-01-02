@@ -420,6 +420,148 @@ describe("mobile task permissions", () => {
     );
   });
 
+  function priorReply(): OrchestrationV2ThreadProjection {
+    return {
+      ...v2Projection,
+      messages: [
+        {
+          id: MessageId.make("source"),
+          threadId: v2Projection.thread.id,
+          text: "Last checkpoint",
+          role: "assistant",
+          createdBy: "agent",
+          creationSource: "provider",
+          createdAt: v2Now,
+          updatedAt: v2Now,
+          runId: null,
+          nodeId: null,
+          streaming: false,
+          attachments: [],
+        },
+      ],
+    };
+  }
+
+  function machineSend(mode: "auto" | "mac" = "auto") {
+    state.grantedEnvironments.add("secondary");
+    state.grantedEnvironments.add("cloud");
+    state.pendingRequests = { approvals: [], userInputs: [] };
+    state.projection = priorReply();
+    const target = { ...v2Project, environmentId: EnvironmentId.make("cloud") };
+    const config = {
+      environment: { capabilities: {} },
+      settings: DEFAULT_SERVER_SETTINGS,
+      providers: [
+        {
+          instanceId: "codex",
+          driver: "codex",
+          enabled: true,
+          installed: true,
+          auth: { status: "authenticated" },
+          models: [{ slug: "gpt-5.4" }],
+        },
+      ],
+    } as unknown as ServerConfig;
+    const confirmMac = vi.fn<() => Promise<boolean | null>>();
+    const machine = {
+      control: {
+        mode,
+        route: { kind: "stay" as const, machine: "mac" as const, note: null },
+        select: vi.fn(),
+      },
+      move: null,
+      cloudFallback: () => ({
+        target,
+        config,
+        label: "Cloud",
+        links: [],
+        threads: [],
+        excluded: [],
+      }),
+      confirmMac,
+      remember: vi.fn(),
+      pin: vi.fn(),
+      lookForMac: vi.fn(),
+    };
+    const onMoved = vi.fn();
+    return {
+      machine,
+      onMoved,
+      send: useThreadComposerState({ ...NO_SIDE_CHATS, machine, onMoved }).onSendMessage,
+    };
+  }
+
+  it("checks the Mac before either outbox owns a send and moves it exactly once on silence", async () => {
+    const { machine, onMoved, send } = machineSend();
+    const probe = Promise.withResolvers<boolean>();
+    machine.confirmMac.mockReturnValue(probe.promise);
+    const pending = send();
+    const second = send();
+    expect(state.enqueue).not.toHaveBeenCalled();
+    probe.resolve(false);
+    await Promise.all([pending, second]);
+    expect(machine.confirmMac).toHaveBeenCalledOnce();
+    expect(state.enqueue).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        environmentId: "cloud",
+        text: expect.stringContaining("Keep my draft"),
+      }),
+    );
+    expect(onMoved).toHaveBeenCalledOnce();
+    expect(state.clearDraft).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a responsive Mac as the only recipient", async () => {
+    const { machine, send } = machineSend();
+    machine.confirmMac.mockResolvedValue(true);
+    await Promise.all([send(), send()]);
+    expect(machine.confirmMac).toHaveBeenCalledOnce();
+    expect(state.enqueue).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ environmentId: "secondary", text: "Keep my draft" }),
+    );
+  });
+
+  it("preserves the draft if it changes during the reachability check", async () => {
+    const { machine, send } = machineSend();
+    machine.confirmMac.mockResolvedValue(false);
+    const pending = send();
+    state.draft = { ...state.draft, text: "Still typing" };
+    await pending;
+    expect(state.clearDraft).not.toHaveBeenCalled();
+    expect(state.enqueue).not.toHaveBeenCalled();
+  });
+
+  it("respects Always Mac without probing or falling back", async () => {
+    const { machine, send } = machineSend("mac");
+    await send();
+    expect(machine.confirmMac).not.toHaveBeenCalled();
+    expect(state.enqueue).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ environmentId: "secondary" }),
+    );
+  });
+
+  it("does not deliver to either machine when Cloud permission disappears during the check", async () => {
+    const { machine, send } = machineSend();
+    machine.confirmMac.mockResolvedValue(false);
+    const pending = send();
+    state.grantedEnvironments.delete("cloud");
+    await pending;
+    expect(state.enqueue).not.toHaveBeenCalled();
+    expect(state.clearDraft).not.toHaveBeenCalled();
+  });
+
+  it("does not replay on the Mac after a Cloud outbox write fails", async () => {
+    const { machine, send, onMoved } = machineSend();
+    machine.confirmMac.mockResolvedValue(false);
+    state.enqueue.mockRejectedValueOnce(new Error("disk full"));
+    await send();
+    expect(state.enqueue).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ environmentId: "cloud" }),
+    );
+    expect(onMoved).not.toHaveBeenCalled();
+    expect(state.clearDraft).not.toHaveBeenCalled();
+  });
+
   it("routes one offline follow-up with the selected model, only after a durable write", async () => {
     state.connectionState = "offline";
     state.pendingRequests = { approvals: [], userInputs: [] };
@@ -439,25 +581,7 @@ describe("mobile task permissions", () => {
     await compose().onSendMessage();
     expect(state.enqueue).not.toHaveBeenCalled();
     expect(state.clearDraft).not.toHaveBeenCalled();
-    state.projection = {
-      ...v2Projection,
-      messages: [
-        {
-          id: MessageId.make("source"),
-          threadId: v2Projection.thread.id,
-          text: "Last checkpoint",
-          role: "assistant",
-          createdBy: "agent",
-          creationSource: "provider",
-          createdAt: v2Now,
-          updatedAt: v2Now,
-          runId: null,
-          nodeId: null,
-          streaming: false,
-          attachments: [],
-        },
-      ],
-    };
+    state.projection = priorReply();
     check.mockReturnValueOnce("No access");
     await compose().onSendMessage();
     expect(state.enqueue).not.toHaveBeenCalled();

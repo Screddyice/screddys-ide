@@ -18,27 +18,29 @@ export function MachineMenu(props: {
   /** True while the thread's work is being brought over. */
   readonly moving: boolean;
 }) {
-  const { mode, route, select } = props.control;
+  const { mode, route, select, checkingMac } = props.control;
   const machine = machineName(route.machine);
-  const status = props.moving
-    ? `Moving to ${machine}…`
-    : route.kind === "move"
-      ? `Next message: ${machine}`
-      : route.kind === "blocked"
-        ? `Can't use ${machine}`
-        : `On ${machine}`;
-  const note = props.moving ? null : route.note;
+  const status = checkingMac
+    ? "Checking Mac…"
+    : props.moving
+      ? `Moving to ${machine}…`
+      : route.kind === "move"
+        ? `Next message: ${machine}`
+        : route.kind === "blocked"
+          ? `Can't use ${machine}`
+          : `On ${machine}`;
+  const note = checkingMac || props.moving ? null : route.note;
   return (
     <Menu
       title="Where this thread runs"
       actions={choices.map((choice) => ({
         ...choice,
         state: choice.id === mode ? ("on" as const) : ("off" as const),
-        attributes: { disabled: props.moving },
+        attributes: { disabled: props.moving || checkingMac === true },
       }))}
       onPressAction={({ nativeEvent }) => {
         const choice = choices.find(({ id }) => id === nativeEvent.event);
-        if (choice) select(choice.id);
+        if (choice && !checkingMac && !props.moving) select(choice.id);
       }}
     >
       <View
