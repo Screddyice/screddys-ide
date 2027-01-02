@@ -39,3 +39,12 @@ export {
   type VoiceTranscriptionErrorCode,
   type VoiceTranscriptionOptions,
 } from "./transcription.ts";
+export {
+  startThreadVoice,
+  voiceForModel,
+  voiceName,
+  voiceDisclosure,
+  type ThreadVoiceDevice,
+  type ThreadVoicePhase,
+  type ThreadVoiceSession,
+} from "./threadVoice.ts";

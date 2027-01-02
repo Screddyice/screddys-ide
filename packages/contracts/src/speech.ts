@@ -348,7 +348,28 @@ const SPEECH_SAMPLE_RATE = 16_000;
 export const SPEECH_STREAM_MAX_CHUNK_BYTES = SPEECH_SAMPLE_RATE * 4;
 export const SPEECH_STREAM_MAX_QUEUED_BYTES = SPEECH_SAMPLE_RATE * 4 * 5 * 60;
 
+export const ThreadVoiceProvider = Schema.Literals(["openai", "xai"]);
+export type ThreadVoiceProvider = typeof ThreadVoiceProvider.Type;
+export const THREAD_VOICE_HZ = 24_000;
+export const THREAD_VOICE_TEXT_LIMIT = 8000;
+const voiceText = TrimmedNonEmptyString.check(Schema.isMaxLength(THREAD_VOICE_TEXT_LIMIT));
+
+// Raw frames in either direction are mono PCM16. The provider never gets an IDE command channel.
+export const ThreadVoiceCommand = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("commit") }),
+  Schema.Struct({ type: Schema.Literal("reply"), text: voiceText }),
+]);
+export type ThreadVoiceCommand = typeof ThreadVoiceCommand.Type;
+export const ThreadVoiceEvent = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("ready") }),
+  Schema.Struct({ type: Schema.Literal("transcript"), text: voiceText }),
+  Schema.Struct({ type: Schema.Literal("spoken") }),
+  Schema.Struct({ type: Schema.Literal("error"), message: Schema.String }),
+]);
+export type ThreadVoiceEvent = typeof ThreadVoiceEvent.Type;
+
 export const SpeechStreamCommand = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("conversation"), provider: ThreadVoiceProvider }),
   Schema.Struct({ type: Schema.Literal("start"), options: SpeechTranscriptionOptions }),
   Schema.Struct({ type: Schema.Literal("finish") }),
 ]);

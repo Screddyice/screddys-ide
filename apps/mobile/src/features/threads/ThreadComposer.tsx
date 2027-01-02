@@ -33,7 +33,10 @@ import {
   isUsageLimitsCommand,
 } from "@t3tools/shared/usageLimits";
 import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/native";
-import type { ReactNode } from "react";
+import { voiceForModel } from "@t3tools/client-runtime/voice-input";
+import { ThreadVoiceMode } from "../voice-input/ThreadVoiceMode";
+import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
+import type { ReactNode, ComponentProps } from "react";
 import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import { I18nManager, Keyboard, Platform, View, type ViewStyle } from "react-native";
 import { composerImageGallery } from "../../lib/composerImageGallery";
@@ -204,6 +207,54 @@ function useCompactComposerEditor(text: ScaledTextRole, value: string) {
       style: { flex: 1 },
     },
   };
+}
+
+// The action is keyed by thread, server, provider, model and permissions. Changing any
+// of these dismisses the sheet and requires fresh consent, even if the route switches back.
+function ThreadVoiceAction({
+  thread,
+  driver,
+  enabled,
+  host,
+  busy,
+  ...dictation
+}: Omit<ComponentProps<typeof ComposerDictationStartAction>, "onVoiceMode"> & {
+  thread: EnvironmentThreadShell;
+  driver: string | undefined;
+  enabled: boolean;
+  host: string | null;
+  busy: boolean;
+}) {
+  const navigation = useNavigation();
+  const provider = enabled ? voiceForModel(driver, thread.modelSelection.model) : null;
+  const [open, setOpen] = useState(false);
+  const { isBusy } = useGlobalVoiceInput();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- leaving the screen ends microphone ownership
+  useEffect(() => navigation.addListener("blur", () => setOpen(false)), [navigation]);
+  return (
+    <>
+      {open && provider && !isBusy ? (
+        <ThreadVoiceMode
+          thread={thread}
+          provider={provider}
+          host={host}
+          busy={busy}
+          close={() => setOpen(false)}
+        />
+      ) : null}
+      <ComposerDictationStartAction
+        {...dictation}
+        onVoiceMode={
+          provider && !isBusy
+            ? () => {
+                Keyboard.dismiss();
+                setOpen(true);
+              }
+            : undefined
+        }
+      />
+    </>
+  );
 }
 
 export interface ThreadComposerProps {
@@ -522,6 +573,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       ) ?? null
     );
   })();
+  const voiceTarget = JSON.stringify([
+    composerOwnerKey,
+    props.selectedThread.runtimeMode,
+    currentModelSelection.instanceId,
+    currentModelSelection.model,
+    selectedProviderStatus?.driver,
+  ]);
   const openDraftDocument = (attachment: ComposerDocumentAttachment) => {
     Keyboard.dismiss();
     navigation.navigate("ThreadAttachment", {
@@ -634,6 +692,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     props.sendBlockedReason ??
     (pendingPastedTextAttachmentCount > 0 ? "Attaching pasted text" : null) ??
     attachmentBlockReason;
+  const canUseVoice =
+    props.canOperateThread &&
+    !props.isDraft &&
+    !props.movingMachine &&
+    !isHandoffDraft(draftAtRender) &&
+    !queuedEdit &&
+    props.connectionState === "connected" &&
+    !modelUnavailable &&
+    !isSubmissionLocked &&
+    !sendBlockedReason &&
+    !voiceInput.isBusy &&
+    !draftAtRender.freshContext;
   const canSend =
     (props.canOperateThread || props.connectionState !== "connected") &&
     hasContent &&
@@ -1121,7 +1191,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 }
               >
                 {modelControl}
-                <ComposerDictationStartAction
+                <ThreadVoiceAction
+                  key={canUseVoice ? voiceTarget : "dictation"}
+                  thread={props.selectedThread}
+                  driver={selectedProviderStatus?.driver}
+                  enabled={canUseVoice}
+                  host={props.environmentLabel}
+                  busy={props.activeThreadBusy}
                   size={usesLargeControls ? "large" : "regular"}
                   state={voiceInput.state}
                   isAvailable={voiceInput.isAvailable}

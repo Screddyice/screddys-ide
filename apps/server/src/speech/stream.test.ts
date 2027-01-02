@@ -5,7 +5,13 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http";
-import { SpeechStreamEvent, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts";
+import {
+  ThreadVoiceEvent,
+  CloudSpeechError,
+  SpeechStreamEvent,
+  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+} from "@t3tools/contracts";
+import type { CloudSpeech } from "./CloudSpeech.ts";
 import type { SpeechService, SpeechStream } from "./SpeechService.ts";
 import { runSpeechSocket } from "./stream.ts";
 import type * as NetAddress from "effect/net/NetAddress";
@@ -42,6 +48,7 @@ function client(url: string) {
 const withServer = Effect.fn("test.speech.withServer")(function* (
   startStream: SpeechService["Service"]["startStream"],
   run: (url: string) => Promise<void>,
+  cloud?: Pick<CloudSpeech["Service"], "openVoice">,
 ) {
   const routes = HttpRouter.add(
     "GET",
@@ -49,7 +56,7 @@ const withServer = Effect.fn("test.speech.withServer")(function* (
     Effect.gen(function* () {
       const request = yield* HttpServerRequest.HttpServerRequest;
       const socket = yield* request.upgrade;
-      yield* runSpeechSocket(socket, { startStream }).pipe(Effect.scoped);
+      yield* runSpeechSocket(socket, { startStream }, cloud).pipe(Effect.scoped);
       return HttpServerResponse.empty();
     }),
   );
@@ -164,6 +171,117 @@ it.live("processes pipelined audio before the finish command", () => {
       } finally {
         connection.socket.close();
       }
+    },
+  ).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest));
+});
+
+function voiceClient(url: string) {
+  const socket = new WebSocket(url);
+  socket.binaryType = "arraybuffer";
+  socket.addEventListener("open", () =>
+    socket.send(JSON.stringify({ type: "conversation", provider: "xai" })),
+  );
+  const decode = Schema.decodeUnknownSync(Schema.fromJsonString(ThreadVoiceEvent));
+  const frames: unknown[] = [];
+  let ready = Promise.withResolvers<void>();
+  socket.addEventListener("message", ({ data }) => {
+    frames.push(data instanceof ArrayBuffer ? new Uint8Array(data) : decode(data));
+    ready.resolve();
+  });
+  socket.addEventListener("close", () => ready.resolve());
+  return {
+    socket,
+    async next() {
+      if (!frames.length) await ready.promise;
+      ready = Promise.withResolvers<void>();
+      return frames.shift();
+    },
+  };
+}
+
+it.live("rejects missing voice access before inviting microphone audio", () =>
+  withServer(
+    () => Effect.die("unexpected dictation"),
+    async (url) => {
+      const client = voiceClient(url);
+      try {
+        expect(await client.next()).toMatchObject({
+          type: "error",
+          message: expect.stringContaining("xAI voice requires a separate API key"),
+        });
+      } finally {
+        client.socket.close();
+      }
+    },
+    {
+      openVoice: (provider) =>
+        Effect.fail(new CloudSpeechError({ provider, reason: "missing-key" })),
+    },
+  ).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.live("delivers voice frames in order across a real socket and releases the provider", () => {
+  const closed = Promise.withResolvers<void>();
+  const committed = Promise.withResolvers<void>();
+  const answered = Promise.withResolvers<void>();
+  let n = 0;
+  const writes: unknown[] = [];
+  return withServer(
+    () => Effect.die("unexpected dictation"),
+    async (url) => {
+      const client = voiceClient(url);
+      try {
+        expect(await client.next()).toEqual({ type: "ready" });
+        client.socket.send(new Uint8Array([1, 2]));
+        client.socket.send(JSON.stringify({ type: "commit" }));
+        expect(await client.next()).toEqual({ type: "transcript", text: "Build" });
+        client.socket.send(JSON.stringify({ type: "reply", text: "Done" }));
+        expect(await client.next()).toEqual(new Uint8Array([3, 4]));
+        expect(await client.next()).toEqual({ type: "spoken" });
+        expect(writes).toEqual([
+          new Uint8Array([1, 2]),
+          { type: "commit" },
+          { type: "reply", text: "Done" },
+        ]);
+      } finally {
+        client.socket.close();
+      }
+      await closed.promise;
+    },
+    {
+      openVoice: (provider) =>
+        Effect.acquireRelease(
+          Effect.succeed({
+            next: Effect.suspend<ThreadVoiceEvent | Uint8Array, never, never>(() => {
+              switch (n++) {
+                case 0:
+                  return Effect.succeed({ type: "ready" } as const);
+                case 1:
+                  return Effect.promise(async () => {
+                    await committed.promise;
+                    return { type: "transcript", text: "Build" } as const;
+                  });
+                case 2:
+                  return Effect.promise(async () => {
+                    await answered.promise;
+                    return new Uint8Array([3, 4]);
+                  });
+                case 3:
+                  return Effect.succeed({ type: "spoken" } as const);
+                default:
+                  return Effect.never;
+              }
+            }),
+            write: (frame) => {
+              if (provider !== "xai") throw new Error("wrong provider");
+              writes.push(frame);
+              if (frame instanceof Uint8Array) return;
+              if (frame.type === "commit") committed.resolve();
+              else answered.resolve();
+            },
+          }),
+          () => Effect.sync(() => closed.resolve()),
+        ),
     },
   ).pipe(Effect.scoped, Effect.provide(NodeHttpServer.layerTest));
 });

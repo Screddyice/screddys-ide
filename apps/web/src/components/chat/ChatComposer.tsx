@@ -3678,7 +3678,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     keepFullHistory={props.keepFullHistory}
                     onToggleKeepFullHistory={props.onToggleKeepFullHistory}
                   >
-                    {props.blurtVoiceControl}
+                    {voiceInputActive ? null : props.blurtVoiceControl}
                     {speechInput.available ? (
                       <>
                         <ComposerSpeechRecordingPill

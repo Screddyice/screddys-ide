@@ -1,3 +1,5 @@
+import "~/index.css";
+import { page } from "vite-plus/test/browser";
 import type { DesktopBridge } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
@@ -134,4 +136,69 @@ it("updates every pane when Blurt mode is turned off in Blurt", async () => {
     if (platform) Object.defineProperty(navigator, "platform", platform);
     else Reflect.deleteProperty(navigator, "platform");
   }
+});
+
+it.each([
+  ["xai", "Grok Voice"],
+  ["openai", "OpenAI Voice"],
+] as const)(
+  "requires consent for %s before connecting and reports unavailable access",
+  async (provider, name) => {
+    const connect = vi.fn().mockRejectedValue(new Error("unavailable"));
+    const onSend = vi.fn();
+    await using screen = await render(
+      <BlurtVoiceButton
+        canStart
+        runs={[]}
+        messages={[]}
+        onSend={onSend}
+        route={{ provider, microphone: "", connect }}
+      />,
+    );
+    await screen.getByRole("button", { name: "Start " + name }).click();
+    await expect
+      .element(page.getByText("Voice API charges may apply.", { exact: false }))
+      .toBeVisible();
+    await page.getByRole("button", { name: "Cancel" }).click();
+    expect(connect).not.toHaveBeenCalled();
+    await screen.getByRole("button", { name: "Start " + name }).click();
+    await page.getByRole("button", { name: "Use " + name }).click();
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector('[role="alert"]')?.textContent).toContain(
+        "Could not connect to voice",
+      ),
+    );
+    await vi.waitFor(() => expect(document.querySelector('[data-slot="dialog-popup"]')).toBeNull());
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(onSend).not.toHaveBeenCalled();
+  },
+);
+
+it("cancels a pending connection when the active thread needs approval", async () => {
+  let complete!: (url: string) => void;
+  const connected = new Promise<string>((resolve) => {
+    complete = resolve;
+  });
+  const connect = vi.fn((_signal: AbortSignal) => connected);
+  const onSend = vi.fn();
+  const renderButton = (needsAttention: boolean) => (
+    <BlurtVoiceButton
+      canStart={!needsAttention}
+      needsAttention={needsAttention}
+      runs={[]}
+      messages={[]}
+      onSend={onSend}
+      route={{ provider: "openai", microphone: "", connect }}
+    />
+  );
+  await using screen = await render(renderButton(false));
+  await screen.getByRole("button", { name: "Start OpenAI Voice" }).click();
+  await page.getByRole("button", { name: "Use OpenAI Voice" }).click();
+  await vi.waitFor(() => expect(connect).toHaveBeenCalledTimes(1));
+  await screen.rerender(renderButton(true));
+  expect(connect.mock.calls[0]![0].aborted).toBe(true);
+  complete("ws://local.invalid");
+  await vi.waitFor(() => expect(document.querySelector('[data-slot="dialog-popup"]')).toBeNull());
+  expect(screen.container.textContent).toContain("Review the request");
+  expect(onSend).not.toHaveBeenCalled();
 });
