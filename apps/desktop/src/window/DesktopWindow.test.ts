@@ -626,6 +626,7 @@ describe("DesktopWindow", () => {
           }
           fake.windowListeners.get("ready-to-show")?.();
           yield* Effect.promise(() => painted.promise);
+          assert.deepEqual(fake.setBackgroundThrottling.mock.calls, [[false]]);
           assert.equal(reveal.mock.calls.length, 1);
           yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
           assert.equal(yield* Ref.get(createCount), 1);
@@ -664,6 +665,7 @@ describe("DesktopWindow", () => {
         assert.equal(fake.setWindowButtonPosition.mock.calls.length, 0);
         fake.webContentsListeners.get("did-finish-load")?.();
         yield* Effect.promise(() => painted.promise);
+        assert.deepEqual(fake.setBackgroundThrottling.mock.calls, [[false]]);
         assert.equal(reveal.mock.calls.length, 1);
         assert.equal(fake.setWindowButtonPosition.mock.calls.length, 1);
       }).pipe(

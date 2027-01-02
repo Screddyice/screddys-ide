@@ -1,4 +1,4 @@
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentThreadShell } from "./shell.ts";
 import type { SwarmThreadInput } from "@t3tools/shared/agentSwarm";
 
 const ACTIVE_RUN_STATUSES: ReadonlySet<string> = new Set([

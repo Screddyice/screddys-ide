@@ -315,6 +315,10 @@
       "types": "./src/state/sharedSettings.ts",
       "default": "./src/state/sharedSettings.ts"
     },
+    "./state/swarm": {
+      "types": "./src/state/swarm.ts",
+      "default": "./src/state/swarm.ts"
+    },
     "./state/shell": {
       "types": "./src/state/shell.ts",
       "default": "./src/state/shell.ts"
