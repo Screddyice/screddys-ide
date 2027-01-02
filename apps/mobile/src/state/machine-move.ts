@@ -1,5 +1,7 @@
 import {
   type CarriedFiles,
+  type PersonalRouting,
+  chatCanMove,
   carryConversation,
   folderOf,
   type MachineLink,
@@ -28,6 +30,8 @@ import type { QueuedThreadCreation } from "./thread-outbox-model";
 export interface MachineMove {
   readonly target: EnvironmentProject;
   readonly label: string;
+  readonly conversationOnly?: boolean;
+  readonly routing?: PersonalRouting;
   readonly config: ServerConfig | null;
   /** Names whose work stays on its machine, from both machines. */
   readonly excluded: readonly string[];
@@ -73,7 +77,11 @@ export async function prepareMachineMove(input: {
   const isFolder = folderOf(target) !== null;
   // The other machine judged the thread after its last reply, so it has not seen this message.
   const texts = [input.text, ...input.messages.map((message) => message.text)];
-  if (isFolder && hasExcludedName(move.excluded, texts)) {
+  if (
+    (move.conversationOnly &&
+      !chatCanMove(move.excluded, thread.title, input.messages, input.text)) ||
+    (isFolder && hasExcludedName(move.excluded, texts))
+  ) {
     return { stop: "This conversation mentions work that never moves between machines." };
   }
   const { instanceId, model } = input.modelSelection;
@@ -117,7 +125,7 @@ export async function prepareMachineMove(input: {
   };
   if (isFolder && repositories.length === 0) {
     work = { status: "folder", opened: [], stayed: [] };
-  } else if (config?.environment.capabilities.workTakeover === true) {
+  } else if (!move.conversationOnly && config?.environment.capabilities.workTakeover === true) {
     const result = await input.takeOver({
       projectId: target.id,
       from: thread.id,
@@ -140,9 +148,10 @@ export async function prepareMachineMove(input: {
   const files: CarriedFiles = isFolder
     ? { opened: work.status === "folder" ? work.opened : [], stayed }
     : work.status === "received" || work.status === "current";
-  const text = carry(files)!;
-  const filesStayed =
-    work.status === "skipped"
+  const text = carry(move.conversationOnly ? false : files)!;
+  const filesStayed = move.conversationOnly
+    ? null
+    : work.status === "skipped"
       ? work.reason
       : work.status === "missing"
         ? "No backup of this thread's files was found."

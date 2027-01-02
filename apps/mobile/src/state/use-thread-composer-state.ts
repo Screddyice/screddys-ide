@@ -9,7 +9,8 @@ import { isPlainText, type MachineMove, prepareMachineMove } from "./machine-mov
 import type { useThreadMachine } from "./use-machine-switch";
 import { useComposerAttachmentActions } from "./use-composer-attachment-actions";
 import * as Dialog from "../components/ui/Dialog";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { pairedModel } from "@t3tools/client-runtime/state/device-routing";
+import { AuthOrchestrationReadScope, AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { readEnvironmentScope } from "./session";
 import { useAtomValue } from "@effect/atom-react";
 import { shouldCompactBeforeSend } from "@t3tools/client-runtime/state/context-window";
@@ -576,14 +577,47 @@ export function useThreadComposerState(input: {
   ) => {
     if (movingRef.current) return;
     const { threadKey, draft, text, thread } = message;
-    const modelSelection = handoffModel(
-      move.config,
-      message.modelSelection,
-      move.target.id,
-      selectedEnvironmentRuntime?.serverConfig,
-    );
+    const dest = move.target.environmentId;
+    const modelSelection = move.routing
+      ? pairedModel(
+          move.routing,
+          move.target,
+          message.modelSelection,
+          new Map([
+            [dest, move.config?.providers ?? []],
+            [thread.environmentId, selectedEnvironmentRuntime?.serverConfig?.providers ?? []],
+          ]),
+          move.config?.settings,
+        )
+      : handoffModel(
+          move.config,
+          message.modelSelection,
+          move.target.id,
+          selectedEnvironmentRuntime?.serverConfig,
+        );
     const stop = (reason: string) =>
       Dialog.alert(`Not moved to the ${move.label}`, `${reason} Your message is still here.`);
+    if (
+      !modelSelection ||
+      !readEnvironmentScope(dest, AuthOrchestrationReadScope) ||
+      !readEnvironmentScope(dest, AuthOrchestrationOperateScope)
+    ) {
+      stop("Check the connection, account and model on the destination.");
+      return;
+    }
+    if (
+      move.conversationOnly &&
+      (activeThreadBusy ||
+        runlessWorkActive ||
+        isCompacting ||
+        queueHeld ||
+        resumableRunId ||
+        queuedRunEdit ||
+        !isHandoffDraft(draft))
+    ) {
+      stop("Finish the current action or choose this machine to keep the message here.");
+      return;
+    }
     if (!isPlainText(draft)) {
       stop("Only plain text can move with a thread.");
       return;

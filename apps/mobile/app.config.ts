@@ -401,6 +401,15 @@ const config: ExpoConfig = {
   extra: {
     appVariant: APP_VARIANT,
     screddyHandoff,
+    ...(screddyHandoff && repoEnv.SCREDDY_HANDOFF_PROJECTS && repoEnv.SCREDDY_HANDOFF_PROVIDERS
+      ? {
+          screddyRouting: {
+            ...screddyHandoff,
+            projects: JSON.parse(repoEnv.SCREDDY_HANDOFF_PROJECTS),
+            providers: JSON.parse(repoEnv.SCREDDY_HANDOFF_PROVIDERS),
+          },
+        }
+      : {}),
     screddyAccountHash,
     secretsFeatureEnabled: ["1", "true"].includes(
       process.env.T3CODE_FEATURE_SECRETS?.trim().toLowerCase() ?? "",

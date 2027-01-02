@@ -1,4 +1,8 @@
 import {
+  resolveProjectProviderInstanceEnabled,
+  type ModelSelection,
+  type ServerSettings,
+  type ServerProvider,
   type EnvironmentId,
   type OrchestrationV2ThreadProjection,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -370,4 +374,111 @@ export function carryConversation(input: {
   }
   if (lines.length === 0) return null;
   return `${[CONTINUED, header, ...lines.reverse()].join("\n")}${REQUEST}${input.request}`;
+}
+
+/** Public IDs selected for a personal build. No discovery by hostname, label or folder name. */
+export interface PersonalChatPair {
+  readonly mac: string;
+  readonly src: string;
+  readonly projects: Readonly<Record<string, string>>;
+}
+
+/** Text only. This does not grant permission to fetch a checkout or publish a backup. */
+export function personalChatTarget(
+  pair: PersonalChatPair | undefined,
+  current: EnvironmentProject | null,
+  projects: readonly EnvironmentProject[],
+  hosts: readonly Pick<RoutingHost, "environmentId" | "connectionState" | "isEnabled">[],
+  selected: RoutingMode,
+): EnvironmentProject | null {
+  if (!current || current.archivedAt || !pair?.mac || !pair.src || pair.mac === pair.src)
+    return null;
+  const mac = hosts.find((h) => h.environmentId === pair.mac);
+  const src = hosts.find((h) => h.environmentId === pair.src);
+  if (!mac?.isEnabled || !src?.isEnabled) return null;
+  // A network change must never pick a destination. The caller supplies the user's choice.
+  const next =
+    selected === "cloud" &&
+    current.environmentId === pair.mac &&
+    src.connectionState === "connected"
+      ? src
+      : selected === "mac" &&
+          current.environmentId === pair.src &&
+          mac.connectionState === "connected"
+        ? mac
+        : null;
+  if (!next) return null;
+  const outbound = next === src;
+  const matches = Object.entries(pair.projects).filter(
+    ([local, remote]) => (outbound ? local : remote) === current.id,
+  );
+  if (matches.length !== 1) return null;
+  const id = matches[0]![outbound ? 1 : 0];
+  const mapped = projects.filter(
+    (p) => p.environmentId === next.environmentId && p.id === id && !p.archivedAt,
+  );
+  const target = mapped[0];
+  if (mapped.length !== 1 || !target) return null;
+  const fromKey = current.repositoryIdentity?.canonicalKey.toLowerCase();
+  const toKey = target.repositoryIdentity?.canonicalKey.toLowerCase();
+  if (fromKey && toKey && fromKey !== toKey) return null;
+  return target;
+}
+
+export type PersonalRouting = PersonalChatPair & {
+  readonly providers: Readonly<Record<string, string>>;
+};
+
+/** An exact account pair is required, even if several providers advertise the same model. */
+export function pairedModel(
+  pair: PersonalRouting | undefined,
+  target: EnvironmentProject,
+  selected: ModelSelection,
+  providers: ReadonlyMap<EnvironmentId, readonly ServerProvider[]>,
+  settings: ServerSettings | undefined,
+): ModelSelection | null {
+  if (
+    !pair ||
+    !settings ||
+    (target.environmentId !== pair.mac && target.environmentId !== pair.src)
+  )
+    return null;
+  const outbound = target.environmentId === pair.src;
+  const entries = Object.entries(pair.providers).filter(
+    ([a, b]) => (outbound ? a : b) === selected.instanceId,
+  );
+  if (entries.length !== 1) return null;
+  const id = entries[0]![outbound ? 1 : 0];
+  const dest = providers.get(target.environmentId)?.find((p) => p.instanceId === id);
+  if (
+    !dest ||
+    !dest.installed ||
+    !dest.enabled ||
+    dest.status !== "ready" ||
+    dest.auth.status !== "authenticated" ||
+    dest.availability === "unavailable" ||
+    !resolveProjectProviderInstanceEnabled(settings, target.id, dest.instanceId) ||
+    !dest.models.some((m) => m.slug === selected.model)
+  )
+    return null;
+  const source = Array.from(providers)
+    .find(([key]) => key === (outbound ? pair.mac : pair.src))?.[1]
+    .find((p) => p.instanceId === selected.instanceId);
+  if (
+    source &&
+    (source.driver !== dest.driver || (source.auth.email && source.auth.email !== dest.auth.email))
+  )
+    return null;
+  return { ...selected, instanceId: dest.instanceId };
+}
+
+/** Explicit exclusions apply to conversation transfers as well as unfinished files. */
+export function chatCanMove(
+  excluded: readonly string[],
+  title: string,
+  messages: readonly Turn[],
+  request: string,
+) {
+  if (title.trim().toLowerCase() === "texting assistant") return false;
+  return !hasExcludedName(excluded, [title, request, ...messages.map((m) => m.text)]);
 }

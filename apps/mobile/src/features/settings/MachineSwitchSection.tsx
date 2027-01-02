@@ -3,6 +3,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
+import { personalRouting } from "../../state/screddy-handoff-pair";
 import { useMachineSwitch } from "../../state/use-machine-switch";
 import { SettingsSection } from "./components/SettingsSection";
 
@@ -27,6 +28,7 @@ export function MachineSwitchSection(props: {
 }) {
   const { isLoaded, saved, update } = useMachineSwitch();
   const ready = saved?.mac !== undefined && saved.cloud !== undefined;
+  const textOnly = ready && personalRouting(saved.mac, saved.cloud) !== undefined;
   return (
     <SettingsSection title="Automatic switching">
       {roles.map(({ machine, label, description }, index) => {
@@ -52,11 +54,13 @@ export function MachineSwitchSection(props: {
         );
       })}
       <Text className="px-4 py-3 text-sm text-foreground-muted">
-        {!props.supported
-          ? "Update Screddy on this machine so it can save and take over unfinished files."
-          : ready
-            ? "Threads switch by themselves when you send a message. Turn on Back up unfinished work on both machines so files move too."
-            : "Choose a Mac and a cloud server to turn this on."}
+        {textOnly
+          ? "Automatic checks your Mac before sending and uses Cloud if your Mac is offline. Only text moves between paired projects. Choose Always Mac or Always Cloud to keep a thread on one machine."
+          : !props.supported
+            ? "Update Screddy on this machine so it can save and take over unfinished files."
+            : ready
+              ? "Automatic checks the Mac before sending an eligible follow-up and uses Cloud if it stops responding. Turn on Back up unfinished work on both machines to move files too."
+              : "Choose a Mac and a cloud server to turn this on."}
       </Text>
     </SettingsSection>
   );
