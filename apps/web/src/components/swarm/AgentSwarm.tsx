@@ -1,3 +1,4 @@
+import { runningSwarmThreads } from "@t3tools/client-runtime/state/swarm";
 import type { SwarmModelFamily } from "@t3tools/contracts";
 import {
   buildSwarmView,
@@ -18,7 +19,6 @@ import { cn } from "../../lib/utils";
 import { useThreadShells } from "../../state/entities";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useSwarmSnapshot } from "../../state/swarm";
-import { runningSwarmThreads } from "./agentSwarm.logic";
 import { SwarmModelIcon } from "./SwarmModelIcon";
 
 /** A live dot; the ring pulses only while tokens are flowing. */

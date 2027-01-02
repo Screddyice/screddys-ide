@@ -1,3 +1,5 @@
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { MissionActivity } from "./MissionActivity";
 import { ScreemMode } from "./ScreemMode";
 import { useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
@@ -19,6 +21,7 @@ type Node = { id: string; title: string; caption: string; color: string; project
 export function MissionContext(
   props: ContextInput & {
     snapshot?: DesktopSnapshot | null;
+    onRunningThread: (thread: EnvironmentThreadShell) => void;
     onProjectChange: (key: string | null) => void;
     onThread: (thread: ContextInput["threads"][number]) => void;
     selectedKey: string | null;
@@ -60,7 +63,14 @@ export function MissionContext(
       project,
     });
   }
-  if (!nodes.length) return null;
+  const activity = connected.length ? (
+    <MissionActivity
+      connected={connected}
+      selectedEnvironmentId={selectedEnvironmentId}
+      onThread={props.onRunningThread}
+    />
+  ) : null;
+  if (!nodes.length) return activity;
   const pages = Math.ceil(nodes.length / pageSize);
   const current = Math.min(page, pages - 1);
   const shown = nodes.slice(current * pageSize, (current + 1) * pageSize);
@@ -111,6 +121,7 @@ export function MissionContext(
         selected={selected}
         onFocus={setFocus}
       />
+      {activity}
       {pages > 1 ? (
         <View
           style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}

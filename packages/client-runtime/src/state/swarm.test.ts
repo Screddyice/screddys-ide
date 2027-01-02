@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { driverOfInstance, runningSwarmThreads } from "./agentSwarm.logic";
+import { driverOfInstance, runningSwarmThreads } from "./swarm.ts";
 
 type ShellInput = Parameters<typeof runningSwarmThreads>[0][number];
 

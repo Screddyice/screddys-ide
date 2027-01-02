@@ -40,6 +40,7 @@ import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
+import { mainWindowBackgroundThrottling } from "./MainWindowThrottling.ts";
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
 import { copyContextMenuImage } from "./ContextMenuImage.ts";
 
@@ -442,7 +443,7 @@ export const make = Effect.gen(function* () {
       ...getWindowTitleBarOptions(shouldUseDarkColors, environment.platform),
       webPreferences: {
         preload: environment.preloadPath,
-        // Hidden-renderer throttling stalls first paint; re-enable it after the first reveal.
+        // Keep first paint live until the first reveal applies the platform policy.
         backgroundThrottling: false,
         contextIsolation: true,
         nodeIntegration: false,
@@ -912,7 +913,9 @@ export const make = Effect.gen(function* () {
         return;
       firstRevealComplete = true;
       pendingMainReveals.delete(window);
-      window.webContents.setBackgroundThrottling(true);
+      window.webContents.setBackgroundThrottling(
+        mainWindowBackgroundThrottling(environment.platform),
+      );
       if (persistedSettings.mainWindowMaximized) window.maximize();
       yield* electronWindow.reveal(window);
       if (environment.platform === "darwin") syncMacosWindowButtons(window);

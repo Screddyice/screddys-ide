@@ -1578,100 +1578,106 @@ describe("PreviewManager", () => {
     ),
   );
 
-  effectIt.effect("keeps every recorded guest unthrottled until its frame capture stops", () =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        const setBackgroundThrottling = vi.fn();
-        const capturePage = vi.fn(async () => ({
-          toJPEG: () => Buffer.from("recording-frame"),
-          getSize: () => ({ width: 1280, height: 720 }),
-        }));
-        const host = makeTestHostWebContents();
-        const firstWebContents = makeTestPreviewWebContents(capturePage, 41, host);
-        const secondWebContents = makeTestPreviewWebContents(capturePage, 42, host);
-        const webContentsById = new Map([
-          [41, firstWebContents],
-          [42, secondWebContents],
-        ]);
-        fromId.mockImplementation((id) =>
-          id === undefined ? null : (webContentsById.get(id) ?? null),
-        );
+  effectIt.effect.each(["darwin", "linux", "win32"] as const)(
+    "restores guest and main window throttling separately on %s after capture",
+    (platform) =>
+      withManager(
+        (manager) =>
+          Effect.gen(function* () {
+            const setBackgroundThrottling = vi.fn();
+            const capturePage = vi.fn(async () => ({
+              toJPEG: () => Buffer.from("recording-frame"),
+              getSize: () => ({ width: 1280, height: 720 }),
+            }));
+            const host = makeTestHostWebContents();
+            const firstWebContents = makeTestPreviewWebContents(capturePage, 41, host);
+            const secondWebContents = makeTestPreviewWebContents(capturePage, 42, host);
+            const webContentsById = new Map([
+              [41, firstWebContents],
+              [42, secondWebContents],
+            ]);
+            fromId.mockImplementation((id) =>
+              id === undefined ? null : (webContentsById.get(id) ?? null),
+            );
 
-        yield* manager.createTab("tab_capture_throttling_1");
-        yield* manager.createTab("tab_capture_throttling_2");
-        yield* manager.registerWebview("tab_capture_throttling_1", 41);
-        yield* manager.registerWebview("tab_capture_throttling_2", 42);
-        yield* manager.setMainWindow({
-          isDestroyed: () => false,
-          once: vi.fn(),
-          webContents: { setBackgroundThrottling },
-        } as never);
+            yield* manager.createTab("tab_capture_throttling_1");
+            yield* manager.createTab("tab_capture_throttling_2");
+            yield* manager.registerWebview("tab_capture_throttling_1", 41);
+            yield* manager.registerWebview("tab_capture_throttling_2", 42);
+            yield* manager.setMainWindow({
+              isDestroyed: () => false,
+              once: vi.fn(),
+              webContents: { setBackgroundThrottling },
+            } as never);
 
-        yield* manager.startRecording("tab_capture_throttling_1");
-        host.displayMediaHandler()?.({ frame: host.mainFrame }, () => {});
-        yield* manager.startRecording("tab_capture_throttling_2");
-        expect(setBackgroundThrottling.mock.calls).toEqual([[false]]);
-        expect(firstWebContents.setBackgroundThrottling.mock.calls).toEqual([[false]]);
-        expect(secondWebContents.setBackgroundThrottling.mock.calls).toEqual([[false]]);
+            yield* manager.startRecording("tab_capture_throttling_1");
+            host.displayMediaHandler()?.({ frame: host.mainFrame }, () => {});
+            yield* manager.startRecording("tab_capture_throttling_2");
+            expect(setBackgroundThrottling.mock.calls).toEqual([[false]]);
+            expect(firstWebContents.setBackgroundThrottling.mock.calls).toEqual([[false]]);
+            expect(secondWebContents.setBackgroundThrottling.mock.calls).toEqual([[false]]);
 
-        yield* manager.stopRecording("tab_capture_throttling_1");
-        expect(setBackgroundThrottling.mock.calls).toEqual([[false]]);
-        expect(firstWebContents.setBackgroundThrottling.mock.calls).toEqual([[false], [true]]);
-        expect(secondWebContents.setBackgroundThrottling.mock.calls).toEqual([[false]]);
+            yield* manager.stopRecording("tab_capture_throttling_1");
+            expect(setBackgroundThrottling.mock.calls).toEqual([[false]]);
+            expect(firstWebContents.setBackgroundThrottling.mock.calls).toEqual([[false], [true]]);
+            expect(secondWebContents.setBackgroundThrottling.mock.calls).toEqual([[false]]);
 
-        yield* manager.stopRecording("tab_capture_throttling_2");
-        expect(setBackgroundThrottling.mock.calls).toEqual([[false], [true]]);
-        expect(secondWebContents.setBackgroundThrottling.mock.calls).toEqual([[false], [true]]);
-      }),
-    ),
+            yield* manager.stopRecording("tab_capture_throttling_2");
+            expect(setBackgroundThrottling.mock.calls).toEqual([[false], [platform !== "darwin"]]);
+            expect(secondWebContents.setBackgroundThrottling.mock.calls).toEqual([[false], [true]]);
+          }),
+        platform,
+      ),
   );
 
   effectIt.effect("does not commit failed starts and retries throttle restoration", () =>
-    withManager((manager) =>
-      Effect.gen(function* () {
-        const setBackgroundThrottling = vi.fn<(enabled: boolean) => void>();
-        const capturePage = vi.fn(async () => ({
-          toJPEG: () => Buffer.from("recording-frame"),
-          getSize: () => ({ width: 1280, height: 720 }),
-        }));
-        fromId.mockReturnValue(makeTestPreviewWebContents(capturePage));
+    withManager(
+      (manager) =>
+        Effect.gen(function* () {
+          const setBackgroundThrottling = vi.fn<(enabled: boolean) => void>();
+          const capturePage = vi.fn(async () => ({
+            toJPEG: () => Buffer.from("recording-frame"),
+            getSize: () => ({ width: 1280, height: 720 }),
+          }));
+          fromId.mockReturnValue(makeTestPreviewWebContents(capturePage));
 
-        yield* manager.createTab("tab_capture_throttling_failure");
-        yield* manager.registerWebview("tab_capture_throttling_failure", 42);
-        yield* manager.setMainWindow({
-          isDestroyed: () => false,
-          once: vi.fn(),
-          webContents: { setBackgroundThrottling },
-        } as never);
+          yield* manager.createTab("tab_capture_throttling_failure");
+          yield* manager.registerWebview("tab_capture_throttling_failure", 42);
+          yield* manager.setMainWindow({
+            isDestroyed: () => false,
+            once: vi.fn(),
+            webContents: { setBackgroundThrottling },
+          } as never);
 
-        setBackgroundThrottling.mockImplementationOnce(() => {
-          throw new Error("start throttling update failed");
-        });
-        const failedStart = yield* Effect.exit(
-          manager.startRecording("tab_capture_throttling_failure"),
-        );
-        expect(Exit.isFailure(failedStart)).toBe(true);
+          setBackgroundThrottling.mockImplementationOnce(() => {
+            throw new Error("start throttling update failed");
+          });
+          const failedStart = yield* Effect.exit(
+            manager.startRecording("tab_capture_throttling_failure"),
+          );
+          expect(Exit.isFailure(failedStart)).toBe(true);
 
-        yield* manager.startRecording("tab_capture_throttling_failure");
-        expect(setBackgroundThrottling.mock.calls).toEqual([[false], [false]]);
+          yield* manager.startRecording("tab_capture_throttling_failure");
+          expect(setBackgroundThrottling.mock.calls).toEqual([[false], [false]]);
 
-        setBackgroundThrottling.mockImplementationOnce(() => {
-          throw new Error("stop throttling update failed");
-        });
-        yield* manager.stopRecording("tab_capture_throttling_failure");
-        expect(setBackgroundThrottling.mock.calls).toEqual([[false], [false], [true], [true]]);
+          setBackgroundThrottling.mockImplementationOnce(() => {
+            throw new Error("stop throttling update failed");
+          });
+          yield* manager.stopRecording("tab_capture_throttling_failure");
+          expect(setBackgroundThrottling.mock.calls).toEqual([[false], [false], [true], [true]]);
 
-        yield* manager.startRecording("tab_capture_throttling_failure");
-        yield* manager.stopRecording("tab_capture_throttling_failure");
-        expect(setBackgroundThrottling.mock.calls).toEqual([
-          [false],
-          [false],
-          [true],
-          [true],
-          [false],
-          [true],
-        ]);
-      }),
+          yield* manager.startRecording("tab_capture_throttling_failure");
+          yield* manager.stopRecording("tab_capture_throttling_failure");
+          expect(setBackgroundThrottling.mock.calls).toEqual([
+            [false],
+            [false],
+            [true],
+            [true],
+            [false],
+            [true],
+          ]);
+        }),
+      "linux",
     ),
   );
 
@@ -1778,7 +1784,7 @@ describe("PreviewManager", () => {
         expect(firstWindowThrottling).not.toHaveBeenCalled();
         expect(replacementWindowThrottling.mock.calls).toEqual([[false]]);
         yield* manager.stopRecording("tab_replaced_window_close");
-        expect(replacementWindowThrottling.mock.calls).toEqual([[false], [true]]);
+        expect(replacementWindowThrottling.mock.calls).toEqual([[false], [false]]);
       }),
     ),
   );

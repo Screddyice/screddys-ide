@@ -697,6 +697,27 @@ export function HomeScreen(props: HomeScreenProps) {
         projectCount: props.projects.length,
       });
 
+  const graph =
+    !hasSearchQuery && (snapshot || searchEnvironmentIds.length > 0) ? (
+      <MissionContext
+        key={props.selectedEnvironmentId ?? "all"}
+        onRunningThread={onSelectThread}
+        onThread={(target) => {
+          const thread = props.contextThreads.find(
+            (t) => t.environmentId === target.environmentId && t.id === target.id,
+          );
+          if (thread) props.onSelectThread(thread);
+        }}
+        snapshot={snapshot}
+        environments={props.environments}
+        selectedEnvironmentId={props.selectedEnvironmentId}
+        scopes={visibleScopes}
+        threads={props.contextThreads}
+        selectedKey={v2ScopedProjectGroup?.key ?? null}
+        onProjectChange={props.onProjectChange}
+      />
+    ) : null;
+
   if (
     !snapshot &&
     !hasAnyThreads &&
@@ -719,6 +740,7 @@ export function HomeScreen(props: HomeScreenProps) {
             }}
           >
             <View className="w-full max-w-[430px]">
+              {graph}
               <EmptyState
                 title={emptyState.title}
                 detail={emptyState.detail}
@@ -751,25 +773,6 @@ export function HomeScreen(props: HomeScreenProps) {
 
   const listHeader = Platform.OS === "ios" ? undefined : <HomeTopContentSpacer />;
 
-  const graph =
-    !hasSearchQuery && (snapshot || searchEnvironmentIds.length > 0) ? (
-      <MissionContext
-        key={props.selectedEnvironmentId ?? "all"}
-        onThread={(target) => {
-          const thread = props.contextThreads.find(
-            (t) => t.environmentId === target.environmentId && t.id === target.id,
-          );
-          if (thread) props.onSelectThread(thread);
-        }}
-        snapshot={snapshot}
-        environments={props.environments}
-        selectedEnvironmentId={props.selectedEnvironmentId}
-        scopes={visibleScopes}
-        threads={props.contextThreads}
-        selectedKey={v2ScopedProjectGroup?.key ?? null}
-        onProjectChange={props.onProjectChange}
-      />
-    ) : null;
   const v2ListHeader = (
     <>
       {listHeader}
