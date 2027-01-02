@@ -1,55 +1,63 @@
-import { useAtomValue } from "@effect/atom-react";
-import {
-  AuthDiagnosticsReadScope,
-  type EnvironmentId,
-  type SwarmSnapshot,
-} from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
-import { useAppActive } from "../../lib/appState";
-import { environmentThreadShells } from "../../state/threads";
-import { serverEnvironment } from "../../state/server";
-import { useEnvironmentScope } from "../../state/session";
-import { useMachineSwitch } from "../../state/use-machine-switch";
-import { useAtomValueWhileVisible, useHomeRouteVisible } from "./home-route-visibility";
-import type { ContextInput } from "./buildMissionContext";
+import { resolveUsageAccess } from "@t3tools/client-runtime/state/usage-access";
+import type { EnvironmentId } from "@t3tools/contracts";
 
-const inactive = Atom.make(AsyncResult.initial<SwarmSnapshot>());
+import { useAppActive } from "../../lib/appState";
+import { useServerConfigs } from "../../state/entities";
+import { mobilePreferencesAtom } from "../../state/preferences";
+import { useEnvironmentQuery } from "../../state/query";
+import { selectedHandoffPair } from "../../state/screddy-handoff-pair";
+import { serverEnvironment } from "../../state/server";
+import { environmentSession } from "../../state/session";
+import { environmentThreadShells } from "../../state/threads";
+import type { ContextInput } from "./buildMissionContext";
+import { useAtomValueWhileVisible, useHomeRouteVisible } from "./home-route-visibility";
 
 export function useMissionSwarm(
-  environments: ContextInput["environments"],
+  connected: ContextInput["environments"],
   selected: EnvironmentId | null,
 ) {
-  const { saved, isLoaded } = useMachineSwitch();
   const active = useAppActive();
   const visible = useHomeRouteVisible() && active;
   const threads = useAtomValueWhileVisible(environmentThreadShells.threadShellsAtom, visible);
-  // Desktop joins the primary machine's inventory with native runs from all connected hosts.
+  const preferences = useEnvironmentQuery(mobilePreferencesAtom);
+  const configs = useServerConfigs();
+  const saved = preferences.data;
+  const pair = saved && selectedHandoffPair(saved);
+  const macs = connected.filter(
+    (host) => configs.get(host.environmentId)?.environment.platform.os === "darwin",
+  );
+  // Match the Mac sidebar's primary inventory. Never guess between several Macs.
   const environmentId =
     selected ??
-    saved?.mac ??
-    (environments.length === 1 ? environments[0]?.environmentId : null) ??
+    saved?.machineSwitch?.mac ??
+    pair?.mac ??
+    (connected.length === 1 ? connected[0]?.environmentId : null) ??
+    (!pair && macs.length === 1 ? macs[0]?.environmentId : null) ??
     null;
-  const connected = environments.some(
-    (host) => host.environmentId === environmentId && host.connectionState === "connected",
+  const reachable = connected.some((host) => host.environmentId === environmentId);
+  const session = useEnvironmentQuery(
+    visible && reachable && environmentId !== null
+      ? environmentSession.sessionStateAtom(environmentId)
+      : null,
   );
-  const allowed = useEnvironmentScope(connected ? environmentId : null, AuthDiagnosticsReadScope);
-  const enabled = visible && connected && allowed && isLoaded;
-  const result = useAtomValue(
+  const access = resolveUsageAccess({
+    connectionPhase: reachable ? "connected" : "offline",
+    session: session.data,
+    hasSessionError: session.error !== null,
+  });
+  const enabled = visible && reachable && access.canReadDiagnostics && preferences.isSuccess;
+  const inventory = useEnvironmentQuery(
     enabled && environmentId !== null
       ? serverEnvironment.swarmSnapshot({ environmentId, input: {} })
-      : inactive,
+      : null,
   );
-  const snapshot = enabled && AsyncResult.isSuccess(result) ? result.value : null;
+  const snapshot = inventory.isSuccess ? inventory.data : null;
   // Token and routing gaps do not affect which agents are visible.
   const incomplete = snapshot?.sources.some(
     (source) => source.id === "agentSync" && source.status === "unavailable",
   );
-  const status = incomplete
-    ? "partial"
-    : snapshot
-      ? "ready"
-      : !isLoaded || (enabled && result._tag === "Initial")
-        ? "loading"
-        : "unavailable";
+  const loading =
+    (!saved && !preferences.error) || access.isPending || (enabled && !inventory.error);
+  const status = incomplete ? "partial" : snapshot ? "ready" : loading ? "loading" : "unavailable";
   return { environmentId, threads, snapshot, status } as const;
 }
