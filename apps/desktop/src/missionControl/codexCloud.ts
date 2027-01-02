@@ -31,7 +31,6 @@ async function readWithProfile(home: string, now: number) {
       NO_COLOR: "1",
     },
     stdio: ["pipe", "pipe", "ignore"],
-    signal: AbortSignal.timeout(12_000),
   });
   const lines = NodeReadline.createInterface({ input: child.stdout });
   const replies = lines[Symbol.asyncIterator]();
@@ -53,6 +52,12 @@ async function readWithProfile(home: string, now: number) {
       return obj(reply.result);
     }
   }
+  const startCliTimeout = () => {
+    const deadline = AbortSignal.timeout(12_000);
+    deadline.addEventListener("abort", stop, { once: true });
+    return () => deadline.removeEventListener("abort", stop);
+  };
+  let cancelCliTimeout = startCliTimeout();
   try {
     await call("initialize", { clientInfo, capabilities: { experimentalApi: true } });
     send({ method: "initialized", params: {} });
@@ -86,6 +91,8 @@ async function readWithProfile(home: string, now: number) {
       originalAccount = account;
       if (access === rejectedAccess || claims.exp <= now / 1000 + 30) continue;
 
+      // A late 401 must leave the CLI available for the one managed refresh.
+      cancelCliTimeout();
       let unauthorized = false;
       const markUnauthorized = () => {
         unauthorized = true;
@@ -96,10 +103,12 @@ async function readWithProfile(home: string, now: number) {
       } catch (error) {
         if (!unauthorized || refreshToken) throw error;
         rejectedAccess = access;
+        cancelCliTimeout = startCliTimeout();
       }
     }
     throw new Error();
   } finally {
+    cancelCliTimeout();
     lines.close();
     child.stdin.end();
     child.kill();

@@ -63,7 +63,10 @@ function profile(tokens: string[], methodOfLogin = "chatgpt") {
     stdout: new NodeStream.PassThrough(),
     kill: vi.fn(),
   });
-  launch.mockReturnValueOnce(client);
+  launch.mockImplementationOnce((_command, _args, { signal }) => {
+    signal?.addEventListener("abort", () => client.emit("exit", null, "SIGTERM"), { once: true });
+    return client;
+  });
   const requests: { method: string; params: Record<string, unknown> }[] = [];
   client.stdin.on("data", (chunk) => {
     const request = JSON.parse(chunk.toString());
@@ -105,6 +108,30 @@ function profile(tokens: string[], methodOfLogin = "chatgpt") {
     return socket;
   });
   return { client, requests, rpcErrors };
+}
+
+function timedProfile(initialMs: number, refreshMs: number) {
+  // Node's native AbortSignal.timeout bypasses fake timers.
+  let elapsed = 0;
+  const deadlines = new Map<AbortController, number>();
+  vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+    const controller = new AbortController();
+    deadlines.set(controller, elapsed + ms);
+    return controller.signal;
+  });
+  const advance = (ms: number) => {
+    elapsed += ms;
+    for (const [controller, at] of deadlines) {
+      if (elapsed >= at) controller.abort();
+    }
+  };
+  const fresh = fixture(future + 100);
+  const { client, requests } = profile([fixture(future), fresh]);
+  client.stdin.prependListener("data", (chunk) => {
+    const { method, params } = JSON.parse(chunk.toString());
+    if (method === "account/read") advance(params.refreshToken ? refreshMs : initialMs);
+  });
+  return { client, requests, fresh, advance, deadlines };
 }
 
 describe("Codex account session", () => {
@@ -151,6 +178,38 @@ describe("Codex account session", () => {
       expect.objectContaining({ protocols: expect.arrayContaining(["openai-bearer." + fresh]) }),
     );
     expect(client.kill).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { initialMs: 2_000, refreshMs: 0 },
+    { initialMs: 0, refreshMs: 2_000 },
+  ])(
+    "retries a late 401 after $initialMs ms of setup and $refreshMs ms of refresh",
+    async ({ initialMs, refreshMs }) => {
+      const { client, requests, fresh, advance, deadlines } = timedProfile(initialMs, refreshMs);
+      rejectUpgrade(401, (socket) => {
+        socket.addEventListener("error", () => advance(11_000), { once: true });
+      });
+      await expect(readCodexCloud(home, now)).resolves.toEqual({ data: [] });
+      expect(requests.filter((r) => r.params?.refreshToken)).toHaveLength(1);
+      expect(connect).toHaveBeenCalledTimes(2);
+      expect(connect.mock.calls[1]?.[1].protocols).toContain("openai-bearer." + fresh);
+      expect(client.kill).toHaveBeenCalledOnce();
+      for (const { signal } of deadlines.keys()) {
+        expect(NodeEvents.EventEmitter.getEventListeners(signal, "abort")).toHaveLength(0);
+      }
+      offline.assertNoPendingInterceptors();
+    },
+  );
+
+  it.each([false, true])("bounds a stalled CLI read (refresh: %s)", async (refresh) => {
+    const { client, requests } = timedProfile(refresh ? 0 : 12_000, refresh ? 12_000 : 0);
+    if (refresh) rejectUpgrade(401);
+    await expect(readCodexCloud(home, now)).rejects.toThrow("sign-in");
+    expect(requests.filter((r) => r.params?.refreshToken)).toHaveLength(refresh ? 1 : 0);
+    expect(connect).toHaveBeenCalledTimes(refresh ? 1 : 0);
+    expect(client.kill).toHaveBeenCalledOnce();
+    offline.assertNoPendingInterceptors();
   });
 
   it.each([true, false])(
