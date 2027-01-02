@@ -44,6 +44,7 @@ export type Bindings = {
   jevCommand?: string | undefined;
   healthCommand?: string | undefined;
   cursorCloud?: boolean;
+  personalCloudAgents?: boolean;
   linearEmail?: string | undefined;
   nebosUrl?: string | undefined;
   contextFile?: string | undefined;
@@ -230,6 +231,7 @@ function parseBindings(raw: Obj): Bindings {
     jevCommand: localPath(raw.jevCommand),
     healthCommand: localPath(raw.healthCommand),
     cursorCloud: raw.cursorCloud === true,
+    ...(raw.personalCloudAgents === true ? { personalCloudAgents: true } : {}),
     claudeWorkspaceDir: localPath(raw.claudeWorkspaceDir),
     restrictedTerms: Array.isArray(raw.restrictedTerms)
       ? raw.restrictedTerms

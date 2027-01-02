@@ -1,23 +1,28 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Reads same-user CLI status and the local Codex metadata index.
-import * as NodeChildProcess from "node:child_process";
+// @effect-diagnostics nodeBuiltinImport:off -- Reads same-user agent history and activity feeds.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttps from "node:https";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
-import * as NodeUtil from "node:util";
 import type {
   MissionControlAgentActivity,
   MissionControlAgentRow,
   MissionControlAgentStatus,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
 
+import { CodexCloudError, readCodexCloud } from "./codexCloud.ts";
+import {
+  isPersonalCloudError,
+  PersonalCloudError,
+  readPersonalCloudAgents,
+} from "./personalCloudAgents.ts";
 import { bindingsAt, connector, obj, rows, str, type Bindings } from "./sources.ts";
 import { safeProviderUrl } from "./triage.ts";
 
 type Source = MissionControlAgentActivity["sources"][number];
 type Feed = { rows: MissionControlAgentRow[]; partial?: boolean; detail?: string };
-const execute = NodeUtil.promisify(NodeChildProcess.execFile);
+const isCodexCloudError = Schema.is(CodexCloudError);
 const codexUrl = "https://chatgpt.com/codex";
 const cursorUrl = "https://cursor.com/agents";
 const claudeUrl = "https://claude.ai/code";
@@ -87,57 +92,56 @@ export function workstreamStatus(
   return Number.isFinite(claim) && claim <= now && now - claim < 30 * 60_000 ? "running" : "queued";
 }
 
-async function cliJson(
-  path: string,
-  args: string[],
-  home: string,
-  env?: NodeJS.ProcessEnv,
-): Promise<unknown> {
-  const command = execute(path, args, {
-    cwd: home,
-    timeout: 12_000,
-    maxBuffer: 2 * 1024 * 1024,
-    env: { ...process.env, ...env, NO_COLOR: "1" },
-  });
-  command.child.stdin?.end();
-  const { stdout } = await command;
-  return JSON.parse(stdout);
-}
-
-async function codexCloud(home: string): Promise<Feed> {
-  const data = obj(
-    await cliJson("/opt/homebrew/bin/codex", ["cloud", "list", "--json", "--limit", "20"], home),
-  );
-  if (!Array.isArray(data.tasks)) throw new Error("Codex Cloud returned no task list");
+export function codexCloudFeed(result: unknown): Feed {
+  const page = obj(result);
+  if (!Array.isArray(page.data))
+    throw new CodexCloudError({ message: "Codex Cloud returned an unreadable session list." });
+  let incomplete = false;
+  const sessions: MissionControlAgentRow[] = [];
+  for (const thread of rows(page.data)) {
+    if (sessions.length === 20) break;
+    const id = str(thread.id);
+    const environments = rows(thread.environments);
+    if (!id || !environments.length) {
+      incomplete = true;
+      continue;
+    }
+    // The hosted list can also include Mac sessions already reported by Agent Sync.
+    if (!environments.every((env) => str(env.environmentId).startsWith("ccaren"))) continue;
+    const state = obj(thread.status);
+    const waiting =
+      Array.isArray(state.activeFlags) &&
+      state.activeFlags.some(
+        (flag) => flag === "waitingOnApproval" || flag === "waitingOnUserInput",
+      );
+    const folder = NodePath.basename(str(thread.cwd));
+    sessions.push({
+      id: `codex-cloud:${id}`,
+      provider: "openai",
+      source: "Codex Cloud",
+      title: trim(thread.name) || `${trim(folder, 80) || "Cloud session"} · ${id.slice(-6)}`,
+      detail: trim(thread.model, 80),
+      status:
+        state.type === "systemError"
+          ? "failed"
+          : state.type === "active" && waiting
+            ? "needs-input"
+            : providerStatus(state.type),
+      updatedAt: timestamp(thread.updatedAt ?? thread.createdAt),
+      url: safeProviderUrl(thread.url, "chatgpt.com") ?? codexUrl,
+    });
+  }
+  if (incomplete && sessions.length === 0)
+    throw new CodexCloudError({ message: "Codex Cloud didn’t identify the session environments." });
+  const partial = incomplete || (sessions.length < 20 && Boolean(page.nextCursor));
   return {
-    rows: rows(data.tasks).flatMap((task) => {
-      const id = str(task.id) || str(task.task_id);
-      if (!id) return [];
-      const reported = safeProviderUrl(task.url, "chatgpt.com");
-      const url =
-        reported?.replace(
-          /^https:\/\/chatgpt\.com\/codex\/tasks\//,
-          "https://chatgpt.com/codex/cloud/tasks/",
-        ) ?? codexUrl;
-      return [
-        {
-          id: `codex-cloud:${id}`,
-          provider: "openai",
-          source: "Codex Cloud",
-          title: trim(task.title) || "Codex Cloud task",
-          detail: trim(task.environment_label ?? task.environmentLabel ?? task.environment, 80),
-          status: providerStatus(task.status ?? task.task_status),
-          updatedAt: timestamp(
-            task.updated_at ?? task.updatedAt ?? task.created_at ?? task.createdAt,
-          ),
-          url,
-        } satisfies MissionControlAgentRow,
-      ];
-    }),
-    partial: Boolean(data.cursor),
-    detail: data.tasks.length
-      ? "Latest tasks from the signed-in Codex account."
-      : "Connected. Codex Cloud returned no tasks.",
+    rows: sessions,
+    partial,
+    detail: partial
+      ? "Some recent cloud sessions could not be checked."
+      : sessions.length
+        ? `Latest ${sessions.length} cloud ${sessions.length === 1 ? "session" : "sessions"} from the signed-in Codex account.`
+        : "No recent cloud sessions on the signed-in Codex account.",
   };
 }
 
@@ -269,6 +273,68 @@ async function grokHistory(home: string, now: number): Promise<Feed> {
         }) satisfies MissionControlAgentRow,
     ),
     detail: "Local Grok Build sessions. A session is running while its newest turn is open.",
+  };
+}
+
+export function personalCloudFeeds(output: string): { grok: Feed; cursor: Feed } {
+  const latest = new Map<string, Record<string, unknown>>();
+  let incomplete = false;
+  for (const line of output.split("\n")) {
+    if (!line.trim()) continue;
+    let run: Record<string, unknown>;
+    try {
+      run = obj(JSON.parse(line));
+    } catch {
+      throw new PersonalCloudError({
+        message: "The Cursor CLI returned an unreadable agent list.",
+      });
+    }
+    const id = str(run.bcId);
+    if (
+      !/^bc-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id) ||
+      !str(run.source) ||
+      !str(run.status)
+    ) {
+      incomplete = true;
+      continue;
+    }
+    const prior = latest.get(id);
+    if (!prior || Number(run.updatedAtMs) > Number(prior.updatedAtMs)) latest.set(id, run);
+  }
+  if (incomplete && !latest.size)
+    throw new PersonalCloudError({ message: "The cloud agent list was missing run details." });
+  const grok: MissionControlAgentRow[] = [];
+  const cursor: MissionControlAgentRow[] = [];
+  for (const [id, run] of latest) {
+    if (run.isArchived || run.status === "ARCHIVED") continue;
+    const bot = run.source === "GROK_BOT";
+    const target = bot ? grok : cursor;
+    target.push({
+      id: "cursor-cloud:" + id,
+      provider: bot ? "grok" : "cursor",
+      source: bot ? "Hosted Grok Bots" : "Cursor Cloud",
+      title: trim(run.name) || (bot ? "Grok Bot run" : "Cursor Cloud agent"),
+      detail: trim(run.modelName, 80),
+      status: run.isKilled ? "stopped" : providerStatus(run.status),
+      updatedAt: timestamp(run.updatedAtMs ?? run.createdAtMs),
+      url: cursorUrl + "/" + id,
+    });
+  }
+  const active = (row: MissionControlAgentRow) =>
+    Number(["running", "queued", "needs-input"].includes(row.status));
+  const feed = (items: MissionControlAgentRow[], label: string): Feed => {
+    const visible = items
+      .sort((a, b) => active(b) - active(a) || (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""))
+      .slice(0, 20);
+    return {
+      rows: visible,
+      partial: incomplete,
+      detail: `${label} · ${visible.length} shown from ${latest.size} recent personal cloud runs.`,
+    };
+  };
+  return {
+    grok: feed(grok, "Cloud jobs launched by Grok Bots"),
+    cursor: feed(cursor, "Cursor agents excluding Grok Bot jobs"),
   };
 }
 
@@ -406,7 +472,10 @@ export async function loadAgentActivity(
 ): Promise<MissionControlAgentActivity> {
   const config = await bindingsAt(baseDir);
   const operations: { source: Omit<Source, "coverage" | "detail">; read: Promise<Feed> }[] = [
-    { source: { provider: "openai", label: "Codex Cloud", url: codexUrl }, read: codexCloud(home) },
+    {
+      source: { provider: "openai", label: "Codex Cloud", url: codexUrl },
+      read: readCodexCloud(home).then(codexCloudFeed),
+    },
     {
       source: { provider: "grok", label: "Grok Build on this Mac", url: null },
       read: Promise.resolve().then(() => grokHistory(home, now)),
@@ -426,29 +495,43 @@ export async function loadAgentActivity(
       detail: "Open the account’s hosted session list.",
       url: claudeUrl,
     },
-    {
+  ];
+  if (config?.personalCloudAgents) {
+    const feeds = readPersonalCloudAgents(home).then(personalCloudFeeds);
+    operations.push(
+      {
+        source: { provider: "grok", label: "Hosted Grok Bots", url: grokUrl },
+        read: feeds.then((result) => result.grok),
+      },
+      {
+        source: { provider: "cursor", label: "Cursor Cloud", url: cursorUrl },
+        read: feeds.then((result) => result.cursor),
+      },
+    );
+  } else {
+    dashboardSources.push({
       provider: "grok",
       label: "Hosted Grok Bots",
       coverage: "dashboard",
       detail: "Direct hosted bot activity is available through the Grok account.",
       url: grokUrl,
-    },
-  ];
-  const cursorKey = config?.cursorCloud ? process.env.CURSOR_API_KEY?.trim() : undefined;
-  if (cursorKey) {
-    operations.push({
-      source: { provider: "cursor", label: "Cursor Cloud", url: cursorUrl },
-      read: cursorCloud(cursorKey),
     });
-  } else {
-    dashboardSources.push({
-      provider: "cursor",
-      label: "Cursor Cloud",
-      coverage: "dashboard",
-      detail:
-        "Open the account’s cloud agents. Enable Cursor Cloud and configure an API key for in-app coverage.",
-      url: cursorUrl,
-    });
+    const cursorKey = config?.cursorCloud ? process.env.CURSOR_API_KEY?.trim() : undefined;
+    if (cursorKey) {
+      operations.push({
+        source: { provider: "cursor", label: "Cursor Cloud", url: cursorUrl },
+        read: cursorCloud(cursorKey),
+      });
+    } else {
+      dashboardSources.push({
+        provider: "cursor",
+        label: "Cursor Cloud",
+        coverage: "dashboard",
+        detail:
+          "Open the account’s cloud agents. Enable Cursor Cloud and configure an API key for in-app coverage.",
+        url: cursorUrl,
+      });
+    }
   }
   const outcomes = await Promise.allSettled(operations.map(({ read }) => read));
   return {
@@ -465,7 +548,10 @@ export async function loadAgentActivity(
           : {
               ...operations[index]!.source,
               coverage: "unavailable",
-              detail: "The local or account feed could not be read.",
+              detail:
+                isCodexCloudError(outcome.reason) || isPersonalCloudError(outcome.reason)
+                  ? outcome.reason.message
+                  : "The local or account feed could not be read.",
             },
       ),
       ...dashboardSources,
